@@ -1,0 +1,107 @@
+/** Reverse form index and interlinear glossing. */
+import { inventory, segment } from './core';
+import { lemmaContext, Morpheme, paradigm, effectiveLemma, primaryGloss, bundleLabel } from './morphology';
+import { read, spell } from './orthography';
+import type { Bundle, LanguageDoc, Word } from './types';
+
+export interface FormEntry {
+  wordId: string;
+  ipa: string;
+  bundle: Bundle | null; // null = dictionary form
+  key: string;
+  morphemes: Morpheme[];
+}
+
+export interface FormIndex {
+  byIpa: Map<string, FormEntry[]>;
+  /** fold(spelling) → entries, for loose matching */
+  count: number;
+}
+
+const idxCache = new WeakMap<LanguageDoc, FormIndex>();
+
+export function formIndex(lang: LanguageDoc): FormIndex {
+  const hit = idxCache.get(lang);
+  if (hit) return hit;
+  const ctx = lemmaContext(lang);
+  const inv = ctx.inv;
+  const byIpa = new Map<string, FormEntry[]>();
+  let count = 0;
+  const add = (e: FormEntry) => {
+    const k = e.ipa;
+    const list = byIpa.get(k);
+    if (list) {
+      if (!list.some((x) => x.wordId === e.wordId && x.key === e.key)) list.push(e);
+    } else byIpa.set(k, [e]);
+    count++;
+  };
+  for (const w of lang.words) {
+    const lemma = effectiveLemma(w, ctx);
+    const cells = paradigm(lang, w, ctx);
+    for (const c of cells) {
+      if (c.form.missing) continue;
+      add({ wordId: w.id, ipa: c.form.ipa, bundle: c.bundle, key: c.key, morphemes: c.form.morphemes });
+    }
+    if (!cells.some((c) => c.form.ipa === lemma))
+      add({ wordId: w.id, ipa: lemma, bundle: null, key: '', morphemes: [{ segs: segment(lemma, inv), gloss: primaryGloss(w), kind: 'stem' }] });
+  }
+  const ix = { byIpa, count };
+  idxCache.set(lang, ix);
+  return ix;
+}
+
+export interface GlossToken {
+  text: string;
+  /** punctuation or whitespace that follows */
+  trail: string;
+  ipa: string;
+  readings: FormEntry[];
+  unknownChars: string[];
+}
+
+export function tokenize(text: string): { word: string; trail: string }[] {
+  const out: { word: string; trail: string }[] = [];
+  const re = /([\p{L}\p{M}'’ʼ\-]+)([^\p{L}\p{M}'’ʼ\-]*)/gu;
+  const lead = text.match(/^[^\p{L}\p{M}]*/u)?.[0] ?? '';
+  if (lead) out.push({ word: '', trail: lead });
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text))) out.push({ word: m[1], trail: m[2] });
+  return out;
+}
+
+export function glossText(lang: LanguageDoc, text: string): GlossToken[] {
+  const ix = formIndex(lang);
+  return tokenize(text).map(({ word, trail }) => {
+    if (!word) return { text: '', trail, ipa: '', readings: [], unknownChars: [] };
+    const r = read(word.replace(/^['’ʼ\-]+|['’ʼ\-]+$/g, ''), lang.orthography);
+    const readings = ix.byIpa.get(r.ipa.normalize('NFC')) ?? [];
+    return { text: word, trail, ipa: r.ipa, readings, unknownChars: r.unknown };
+  });
+}
+
+export interface GlossLine {
+  word: string;
+  morphs: string;
+  gloss: string;
+  ipa: string;
+}
+
+/** Leipzig-style lines for one reading. */
+export function glossLines(lang: LanguageDoc, tok: GlossToken, reading: FormEntry | undefined, word?: Word): GlossLine {
+  if (!reading) return { word: tok.text, morphs: tok.text, gloss: '???', ipa: tok.ipa };
+  const morphs = reading.morphemes.filter((m) => m.segs.length || m.kind === 'stem');
+  const raw = word ? primaryGloss(word) : '';
+  const dotted = raw.replace(/\s+/g, '.');
+  return {
+    word: tok.text,
+    morphs: morphs.map((m) => spell(m.segs.join(''), lang.orthography)).join('-'),
+    gloss: morphs.map((m) => (m.kind === 'stem' && raw ? m.gloss.replace(raw, dotted) : m.gloss)).join('-'),
+    ipa: reading.ipa,
+  };
+}
+
+export function readingLabel(lang: LanguageDoc, e: FormEntry): string {
+  return e.bundle ? bundleLabel(lang, e.bundle) || 'base form' : 'dictionary form';
+}
+
+export { inventory };
