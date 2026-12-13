@@ -89,6 +89,7 @@ export function searchDictionary(lang: LanguageDoc, o: SearchOptions): SearchHit
     const found = ix.byIpa.get(qIpa);
     const allowed = new Set(filtered.map((e) => e.word.id));
     for (const f of found ?? []) {
+      if (f.gap) continue;
       if (!allowed.has(f.wordId) || hits.some((h) => h.entry.word.id === f.wordId)) continue;
       const entry = entries.find((e) => e.word.id === f.wordId);
       if (entry) hits.push({ entry, score: 80, via: f.key });

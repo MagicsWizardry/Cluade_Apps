@@ -67,5 +67,5 @@ export function installAuth(app: FastifyInstance, db: DatabaseSync, opts: { pass
     return { ok: true };
   });
 
-  return { authed, renew };
+  return { authed, renew, setLoginCookie: setCookie };
 }

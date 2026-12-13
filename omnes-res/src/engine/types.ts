@@ -95,6 +95,18 @@ export interface PartOfSpeech {
   fixed?: FixedCategory[];
   /** Pick the class by syllable count: [one syllable, two, three or more…]; the last entry covers longer words. */
   autoClass?: ID[];
+  /** Combinations of categories that have no form (e.g. no future subjunctive). */
+  gaps?: FormGap[];
+}
+
+/**
+ * Forms that don't exist. A form matching every category in `when` has no form, unless `only` is
+ * given: then it exists only with those values (e.g. when mood = imperative, only tense = present).
+ */
+export interface FormGap {
+  id: ID;
+  when: Record<ID, ID[]>;
+  only?: Record<ID, ID[]>;
 }
 
 /** A category that is a fixed property of each word, not a form it changes into. */

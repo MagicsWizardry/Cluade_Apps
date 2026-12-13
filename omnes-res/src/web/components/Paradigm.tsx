@@ -39,7 +39,7 @@ export function ParadigmTable({ lang, word, onCellClick, showIpa = true, checkPh
         key={key}
         className={'cell' + (f.overridden ? ' irregular' : '') + (f.missing ? ' missing' : '')}
         onClick={onCellClick ? () => onCellClick(key, b, f) : undefined}
-        title={(f.overridden ? `Irregular (regular: ${spell(f.regular, lang.orthography)})` : '') + (issues.length ? '\n' + issues.map((i) => i.message).join('\n') : '')}
+        title={f.gap ? `${f.gap} (Set under Grammar → Parts of speech. Tap to give this word the form anyway.)` : (f.overridden ? `Irregular (regular: ${spell(f.regular, lang.orthography)})` : '') + (issues.length ? '\n' + issues.map((i) => i.message).join('\n') : '')}
         style={onCellClick ? undefined : { cursor: 'default' }}
       >
         {f.missing ? (

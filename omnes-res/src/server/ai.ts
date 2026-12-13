@@ -8,6 +8,8 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { DatabaseSync } from 'node:sqlite';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { VERSION } from '../version';
+import { connectedApps, initOAuthTables, oauthTokenValid, revokeApp } from './oauth';
 import {
   kindName,
   buildClause, checkSentence, effectiveLemma, fixedInfo, glossText, grammarSummary, inflect, lemmaContext, migrate, paradigm, posCategories, primaryGloss,
@@ -15,7 +17,6 @@ import {
   type Bundle, type ClauseSpec, type LanguageDoc, type PhraseSpec, type Word,
 } from '../engine';
 
-const VERSION = '0.2.0';
 
 // ------------------------------------------------------------------ tokens
 
@@ -25,6 +26,7 @@ export function initAiTables(db: DatabaseSync) {
   db.exec(`CREATE TABLE IF NOT EXISTS api_tokens (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL UNIQUE, created INTEGER NOT NULL, last_used INTEGER
   )`);
+  initOAuthTables(db);
 }
 
 export function tokenValid(db: DatabaseSync, req: FastifyRequest): boolean {
@@ -32,7 +34,7 @@ export function tokenValid(db: DatabaseSync, req: FastifyRequest): boolean {
   const m = /^Bearer\s+(\S+)$/i.exec(h);
   if (!m) return false;
   const row = db.prepare('SELECT id FROM api_tokens WHERE hash = ?').get(hashToken(m[1])) as { id: string } | undefined;
-  if (!row) return false;
+  if (!row) return oauthTokenValid(db, m[1]); // a connector signed in with OAuth: same reach as a token
   db.prepare('UPDATE api_tokens SET last_used = ? WHERE id = ?').run(Date.now(), row.id);
   return true;
 }
@@ -206,7 +208,7 @@ export function makeTools(db: DatabaseSync): ToolDef[] {
         const w = findWord(lang, String(a.word));
         const b = resolveBundle(lang, w, a.features);
         const f = inflect(lang, w, b);
-        if (f.missing) return { word: describeWord(lang, w).word, features: bundleLabel(lang, b, 'name'), form: null, note: 'This form does not exist.' };
+        if (f.missing) return { word: describeWord(lang, w).word, features: bundleLabel(lang, b, 'name'), form: null, note: f.gap ?? 'This form does not exist.' };
         return { word: describeWord(lang, w).word, features: bundleLabel(lang, b, 'name'), form: spell(f.ipa, lang.orthography), ipa: f.ipa, irregular: f.overridden, gloss: f.morphemes.map((m) => m.gloss).join('-') };
       },
     },
@@ -306,13 +308,13 @@ const asText = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v, nu
 const INSTRUCTIONS =
   'Tools for writing in constructed languages made with Omnes Res. Start with language_overview. Choose words with lookup, build clauses with build_sentence (it applies word order, case and agreement), and run check_sentence on anything you write before showing it. Never invent words: if a word is missing, say so and suggest an English gloss the author could add.';
 
-export function registerAi(app: FastifyInstance, db: DatabaseSync, opts: { cookieAuthed: (req: FastifyRequest) => boolean }) {
+export function registerAi(app: FastifyInstance, db: DatabaseSync, opts: { cookieAuthed: (req: FastifyRequest) => boolean; resourceMetadataUrl?: (req: FastifyRequest) => string }) {
   initAiTables(db);
   const tools = makeTools(db);
   const allowed = (req: FastifyRequest) => opts.cookieAuthed(req) || tokenValid(db, req);
 
   // ---- tokens (browser only)
-  app.get('/api/tokens', async () => db.prepare('SELECT id, name, created, last_used AS lastUsed FROM api_tokens ORDER BY created DESC').all());
+  app.get('/api/tokens', async () => [...connectedApps(db), ...db.prepare('SELECT id, name, created, last_used AS lastUsed FROM api_tokens ORDER BY created DESC').all()]);
   app.post('/api/tokens', async (req) => {
     const { name } = (req.body ?? {}) as { name?: string };
     const token = 'omr_' + randomBytes(24).toString('base64url');
@@ -321,7 +323,9 @@ export function registerAi(app: FastifyInstance, db: DatabaseSync, opts: { cooki
     return { id, token };
   });
   app.delete('/api/tokens/:id', async (req) => {
-    db.prepare('DELETE FROM api_tokens WHERE id = ?').run((req.params as { id: string }).id);
+    const id = (req.params as { id: string }).id;
+    if (id.startsWith('oauth:')) revokeApp(db, id.slice(6));
+    else db.prepare('DELETE FROM api_tokens WHERE id = ?').run(id);
     return { ok: true };
   });
 
@@ -335,7 +339,14 @@ export function registerAi(app: FastifyInstance, db: DatabaseSync, opts: { cooki
 
   // ---- MCP (streamable HTTP, JSON responses)
   const mcp = async (req: FastifyRequest, reply: FastifyReply) => {
-    if (!allowed(req)) return reply.code(401).header('WWW-Authenticate', 'Bearer').send({ error: 'Send an API token: Authorization: Bearer omr_…' });
+    if (!allowed(req)) {
+      // resource_metadata tells OAuth clients (claude.ai connectors) where to sign in.
+      const meta = opts.resourceMetadataUrl?.(req);
+      return reply
+        .code(401)
+        .header('WWW-Authenticate', meta ? `Bearer resource_metadata="${meta}"` : 'Bearer')
+        .send({ error: 'Sign in (OAuth), or send an API token: Authorization: Bearer omr_…' });
+    }
     const body = req.body as any;
     const handle = (m: any) => {
       if (!m || typeof m !== 'object') return { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid request' } };

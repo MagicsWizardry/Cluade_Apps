@@ -10,6 +10,8 @@ export interface FormEntry {
   bundle: Bundle | null; // null = dictionary form
   key: string;
   morphemes: Morpheme[];
+  /** This combination doesn't exist in the language (a part-of-speech gap); the reason. */
+  gap?: string;
 }
 
 export interface FormIndex {
@@ -35,16 +37,22 @@ export function formIndex(lang: LanguageDoc): FormIndex {
     } else byIpa.set(k, [e]);
     count++;
   };
+  // Forms that don't exist are still recognised (so the checker can say so), after every real reading.
+  const gaps: FormEntry[] = [];
   for (const w of lang.words) {
     const lemma = effectiveLemma(w, ctx);
     const cells = paradigm(lang, w, ctx);
     for (const c of cells) {
-      if (c.form.missing) continue;
+      if (c.form.missing) {
+        if (c.form.gap && c.form.regular) gaps.push({ wordId: w.id, ipa: c.form.regular, bundle: c.bundle, key: c.key, morphemes: c.form.morphemes, gap: c.form.gap });
+        continue;
+      }
       add({ wordId: w.id, ipa: c.form.ipa, bundle: c.bundle, key: c.key, morphemes: c.form.morphemes });
     }
     if (!cells.some((c) => c.form.ipa === lemma))
       add({ wordId: w.id, ipa: lemma, bundle: null, key: '', morphemes: [{ segs: segment(lemma, inv), gloss: primaryGloss(w), kind: 'stem' }] });
   }
+  for (const g of gaps) add(g);
   const ix = { byIpa, count };
   idxCache.set(lang, ix);
   return ix;

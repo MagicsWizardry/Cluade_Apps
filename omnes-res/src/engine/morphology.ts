@@ -21,6 +21,7 @@ import type {
   LanguageDoc,
   Operation,
   PartOfSpeech,
+  FormGap,
   ID,
   Word,
 } from './types';
@@ -37,8 +38,10 @@ export interface FormResult {
   regular: string;
   morphemes: Morpheme[];
   overridden: boolean;
-  /** Form explicitly marked as not existing. */
+  /** Form explicitly marked as not existing (by the word, or by the part of speech's gaps). */
   missing: boolean;
+  /** Why it doesn't exist, when a part-of-speech gap removed it ("Verbs have no subjunctive future"). */
+  gap?: string;
   steps: HistoryStep[];
   errors: string[];
 }
@@ -117,6 +120,31 @@ function ruleGloss(lang: LanguageDoc, rule: InflectionRule, b: Bundle): string {
     if (v) parts.push(v.abbr || v.name.toUpperCase());
   }
   return parts.join('.');
+}
+
+// ---------------------------------------------------------------------- gaps
+
+const listed = (r: Record<ID, ID[]> | undefined) => Object.entries(r ?? {}).filter(([, vs]) => vs?.length);
+
+/** The gap (if any) that removes this combination for a part of speech, with the values that caused it. */
+export function gapFor(pos: PartOfSpeech | undefined, b: Bundle): { gap: FormGap; values: Bundle } | undefined {
+  for (const g of pos?.gaps ?? []) {
+    const when = listed(g.when);
+    const only = listed(g.only);
+    if (!when.length && !only.length) continue;
+    if (!when.every(([c, vs]) => b[c] !== undefined && vs.includes(b[c]))) continue;
+    const values: Bundle = Object.fromEntries(when.map(([c]) => [c, b[c]]));
+    if (!only.length) return { gap: g, values };
+    const outside = only.filter(([c, vs]) => b[c] !== undefined && !vs.includes(b[c]));
+    if (outside.length) return { gap: g, values: { ...values, ...Object.fromEntries(outside.map(([c]) => [c, b[c]])) } };
+  }
+  return undefined;
+}
+
+/** "Verbs have no subjunctive future form." */
+export function gapMessage(lang: LanguageDoc, pos: PartOfSpeech | undefined, values: Bundle): string {
+  const what = bundleLabel(lang, values, 'name') || 'such';
+  return `${pos?.name ?? 'This word'}s have no ${what} form.`.replace(/ss have/, 'ses have');
 }
 
 // --------------------------------------------------------------- operations
@@ -431,6 +459,9 @@ export function inflect(lang: LanguageDoc, w: Word, b: Bundle, ctx?: LemmaContex
   const regular = join(flatten(morphs));
   const key = bundleKey(inflectedPart(lang, w, b));
   const ov = w.overrides?.[key];
+  const pos = posOfWord(lang, w);
+  const gap = ov === undefined ? gapFor(pos, full) : undefined;
+  if (gap) return { ipa: '', regular, morphemes: morphs, overridden: false, missing: true, gap: gapMessage(lang, pos, gap.values), steps, errors };
   if (ov !== undefined) {
     const all = bundleLabel(lang, full);
     return {

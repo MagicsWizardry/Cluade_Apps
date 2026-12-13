@@ -6,9 +6,11 @@ import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb } from './db';
+import { VERSION } from '../version';
 import { synthesize, ttsAvailable } from './tts';
 import { initAiTables, registerAi } from './ai';
 import { installAuth } from './auth';
+import { registerOAuth } from './oauth';
 import { registerCheck } from './check';
 import { exportProject, registerBackups } from './backups';
 
@@ -35,17 +37,18 @@ await app.register(fastifyCookie);
 app.addContentTypeParser(/^audio\/.*/, { parseAs: 'buffer' }, (_req, body, done) => done(null, body));
 app.addContentTypeParser('application/octet-stream', { parseAs: 'buffer' }, (_req, body, done) => done(null, body));
 
-const { authed, renew } = installAuth(app, db, { password: PASSWORD, secret: SECRET });
+const { authed, renew, setLoginCookie } = installAuth(app, db, { password: PASSWORD, secret: SECRET });
+const oauth = registerOAuth(app, db, { password: PASSWORD, secret: SECRET, cookieAuthed: authed, setLoginCookie, publicUrl: process.env.OMNES_PUBLIC_URL });
 
 // ---------------------------------------------------------------- session
 
-app.get('/api/health', async () => ({ ok: true }));
+app.get('/api/health', async () => ({ ok: true, version: VERSION }));
 app.get('/api/session', async (req, reply) => {
   renew(req, reply);
   return { authRequired: !!PASSWORD, authenticated: authed(req), tts: ttsAvailable() };
 });
 
-registerAi(app, db, { cookieAuthed: authed });
+registerAi(app, db, { cookieAuthed: authed, resourceMetadataUrl: oauth.resourceMetadataUrl });
 registerCheck(app, db);
 
 // --------------------------------------------------------------- projects
@@ -275,7 +278,16 @@ app.post('/api/import', async (req, reply) => {
 // ----------------------------------------------------------------- static
 
 if (WEB_DIR) {
-  await app.register(fastifyStatic, { root: WEB_DIR, index: 'index.html', maxAge: '1h' });
+  // The page, manifest and icons are always re-checked (an update shows on the next load);
+  // Vite's fingerprinted files under /assets/ never change, so they're cached for good.
+  await app.register(fastifyStatic, {
+    root: WEB_DIR,
+    index: 'index.html',
+    cacheControl: false,
+    setHeaders: (res, path) => {
+      res.header('Cache-Control', /[\\/]assets[\\/]/.test(path) ? 'public, max-age=31536000, immutable' : 'no-cache');
+    },
+  });
 }
 app.setNotFoundHandler((req: FastifyRequest, reply: FastifyReply) => {
   if (req.url.startsWith('/api/') || !WEB_DIR) return reply.code(404).send({ error: 'Not found' });

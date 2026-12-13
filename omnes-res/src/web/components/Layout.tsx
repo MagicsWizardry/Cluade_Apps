@@ -1,4 +1,5 @@
 import { Component, useEffect, useState, type ReactNode } from 'react';
+import { VERSION } from '../../version';
 import { Link, NavLink, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   AudioLines, BookOpen, Boxes, Dices, Download, FolderOpen, GitBranch, Grid3x3, LayoutDashboard, Menu, PenTool,
@@ -175,6 +176,7 @@ export function Layout() {
           <CharPaletteButton />
           {inLang && <SaveIndicator />}
         </header>
+        <UpdateBar />
         <PageErrorBoundary resetKey={loc.pathname}>
           <Outlet />
         </PageErrorBoundary>
@@ -253,4 +255,44 @@ class PageErrorBoundary extends Component<{ resetKey: string; children: ReactNod
       </div>
     );
   }
+}
+
+/** Shows a bar when the server runs a newer version than this page (checked every few minutes and on return). */
+function UpdateBar() {
+  const [newer, setNewer] = useState<string | null>(null);
+  useEffect(() => {
+    let last = 0;
+    const check = async () => {
+      if (Date.now() - last < 30_000) return;
+      last = Date.now();
+      try {
+        const r = await fetch('/api/health', { cache: 'no-store' });
+        const v = ((await r.json()) as { version?: string }).version;
+        if (v && v !== VERSION) setNewer(v);
+      } catch {
+        /* offline: try again later */
+      }
+    };
+    const onVisible = () => document.visibilityState === 'visible' && check();
+    const t = setInterval(check, 5 * 60_000);
+    window.addEventListener('focus', check);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener('focus', check);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, []);
+  if (!newer) return null;
+  return (
+    <div className="banner info row" role="status" style={{ margin: '8px 16px 0', gap: 8 }}>
+      <span className="grow">Omnes Res was updated (version {newer}). Reload to use it; unapplied grammar changes would be lost.</span>
+      <button className="btn sm primary" onClick={() => location.reload()}>
+        Reload
+      </button>
+      <button className="btn ghost sm" onClick={() => setNewer(null)}>
+        Later
+      </button>
+    </div>
+  );
 }

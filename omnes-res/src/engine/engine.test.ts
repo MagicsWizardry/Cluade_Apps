@@ -415,3 +415,35 @@ describe('checking running text', () => {
     expect(k[0].lemmas.length).toBeGreaterThan(0);
   });
 });
+
+describe('forms that do not exist', () => {
+  // Velisi verbs: no future in the first person, and the past exists only in the third person.
+  const G = structuredClone(L);
+  G.grammar.partsOfSpeech.find((p) => p.id === 'verb')!.gaps = [
+    { id: 'g1', when: { tense: ['fut'], person: ['p1'] } },
+    { id: 'g2', when: { tense: ['pst'] }, only: { person: ['p3'] } },
+  ];
+  const ken = G.words.find((w) => w.id === 'w_amun')!;
+  it('removes them from tables with a reason', () => {
+    const cells = paradigm(G, ken);
+    const gone = cells.filter((c) => c.form.missing).map((c) => c.key).sort();
+    expect(gone).toEqual(['person=p1|tense=fut', 'person=p1|tense=pst', 'person=p2|tense=pst']);
+    expect(inflect(G, ken, { tense: 'fut', person: 'p1' }).gap).toBe('Verbs have no future first person form.');
+    expect(inflect(G, ken, { tense: 'pst', person: 'p2' }).gap).toBe('Verbs have no past second person form.');
+    expect(inflect(G, ken, { tense: 'pst', person: 'p3' }).missing).toBe(false);
+  });
+  it('a word can still have one as an exception', () => {
+    const w = { ...ken, overrides: { 'person=p1|tense=fut': 'amuniko' } };
+    expect(inflect(G, w, { tense: 'fut', person: 'p1' })).toMatchObject({ ipa: 'amuniko', missing: false });
+  });
+  it('the checker recognises and flags them; the builder refuses them', () => {
+    const futFirst = inflect(L, ken, { tense: 'fut', person: 'p1' }).ipa; // the form the rules would make
+    const written = spell(futFirst, G.orthography);
+    const r = checkSentence(G, `Amunol ${written}.`);
+    expect(r.issues.some((i) => i.message.includes('no future first person form'))).toBe(true);
+    const b = buildClause(G, { verb: { wordId: ken.id, bundle: { tense: 'fut', person: 'p1' } } });
+    expect(b.errors.join(' ')).toMatch(/no future first person form/);
+    // generated sentences never use them
+    for (const p of generatePairs(G, { count: 200, seed: 3 })) expect(p.conlang).not.toContain(written);
+  });
+});

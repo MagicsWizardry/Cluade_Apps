@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { produce, Draft } from 'immer';
 import { ArrowDown, ArrowUp, Eye, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import {
-  bundleLabel, diffSnapshots, wordClass, read, fixedInfo, GENDERED_VOWEL, BASE_VOWEL, parseBundleKey, posCategories, snapshotForms, spell, uid, dictionaryEntries,
+  bundleLabel, diffSnapshots, wordClass, allBundles, gapFor, read, fixedInfo, GENDERED_VOWEL, BASE_VOWEL, parseBundleKey, posCategories, snapshotForms, spell, uid, dictionaryEntries,
   type FormChange, type Grammar as GrammarT, type InflectionClass, type InflectionRule, type LanguageDoc, type Word,
 } from '../../engine';
 import { useBlocker } from 'react-router-dom';
@@ -165,6 +165,7 @@ function PartsOfSpeech({ g, edit, lang }: { g: GrammarT; edit: Edit; lang: Langu
                 ))}
             </div>
             <FixedCategories p={p} pi={pi} g={g} edit={edit} lang={lang} />
+            <FormGaps p={p} pi={pi} g={g} edit={edit} />
             <AutoClass p={p} pi={pi} g={g} edit={edit} />
           </div>
         );
@@ -236,6 +237,105 @@ function FixedCategories({ p, pi, g, edit, lang }: { p: GrammarT['partsOfSpeech'
       })}
     </div>
   );
+}
+
+/** Combinations of categories that have no form ("no future subjunctive"; "imperative only in the present"). */
+function FormGaps({ p, pi, g, edit }: { p: GrammarT['partsOfSpeech'][number]; pi: number; g: GrammarT; edit: Edit }) {
+  const fixed = new Set((p.fixed ?? []).map((f) => f.categoryId));
+  const cats = p.categoryIds.map((id) => g.categories.find((c) => c.id === id)).filter((c): c is GrammarT['categories'][number] => !!c && !fixed.has(c.id) && c.values.length > 0);
+  if (!cats.length) return null;
+  const draftLang = { grammar: g } as LanguageDoc;
+  const removed = (gi: number) => allBundles(cats).filter((b) => gapFor({ ...p, gaps: [p.gaps![gi]] }, b)).length;
+  const total = allBundles(cats).length;
+  const toggle = (gi: number, part: 'when' | 'only', cid: string, vid: string) =>
+    edit((d) => {
+      const gp = d.partsOfSpeech[pi].gaps![gi];
+      const rec = (gp[part] ??= {});
+      const vs = rec[cid] ?? [];
+      rec[cid] = vs.includes(vid) ? vs.filter((x) => x !== vid) : [...vs, vid];
+      if (!rec[cid].length) delete rec[cid];
+    });
+  const Values = ({ gi, part }: { gi: number; part: 'when' | 'only' }) => (
+    <div className="stack tight">
+      {cats.map((c) => (
+        <div key={c.id} className="row" style={{ gap: 4 }}>
+          <span className="small muted" style={{ width: 90 }}>{c.name}</span>
+          {c.values.map((v) => {
+            const on = !!p.gaps![gi][part]?.[c.id]?.includes(v.id);
+            return (
+              <button key={v.id} className={'chip' + (on ? ' on' : '')} aria-pressed={on} onClick={() => toggle(gi, part, c.id, v.id)}>
+                {v.name}
+              </button>
+            );
+          })}
+        </div>
+      ))}
+    </div>
+  );
+  return (
+    <details open={!!p.gaps?.length}>
+      <summary className="label">Forms that don’t exist{p.gaps?.length ? ` (${p.gaps.length})` : ''}</summary>
+      <div className="stack tight" style={{ marginTop: 6 }}>
+        <span className="hint">Combinations with no form, like “no future subjunctive”. They show as “—” in tables, the quiz and sentence generator skip them, and the checker flags them. A word can still be given one by hand.</span>
+        {(p.gaps ?? []).map((gp, gi) => {
+          const n = removed(gi);
+          const label = (r?: Record<string, string[]>) => bundleLabelMulti(draftLang, r);
+          return (
+            <div key={gp.id} className="rule-card stack tight">
+              <div className="row nowrap">
+                <Seg<'none' | 'only'>
+                  value={gp.only ? 'only' : 'none'}
+                  onChange={(v) => edit((d) => {
+                    const x = d.partsOfSpeech[pi].gaps![gi];
+                    if (v === 'only') x.only ??= {};
+                    else delete x.only;
+                  })}
+                  options={[
+                    { value: 'none', label: 'No form when…' },
+                    { value: 'only', label: '…only exists in' },
+                  ]}
+                />
+                <span className="grow" />
+                <span className="hint nowrap">{n ? `${n} of ${total} forms removed` : 'removes nothing yet'}</span>
+                <button className="btn ghost icon sm" aria-label="Delete this rule" onClick={() => edit((d) => void d.partsOfSpeech[pi].gaps!.splice(gi, 1))}>
+                  <Trash2 />
+                </button>
+              </div>
+              <span className="label">{gp.only ? 'When' : 'No form when'}</span>
+              <Values gi={gi} part="when" />
+              {gp.only && (
+                <>
+                  <span className="label">…it only exists with</span>
+                  <Values gi={gi} part="only" />
+                </>
+              )}
+              <span className="hint">
+                {gp.only
+                  ? `${label(gp.when) || 'Every form'} exists only with ${label(gp.only) || '…'}.`
+                  : label(gp.when)
+                    ? `No ${label(gp.when)} form.`
+                    : 'Pick the values that have no form.'}
+              </span>
+            </div>
+          );
+        })}
+        <button className="btn sm" style={{ alignSelf: 'flex-start' }} onClick={() => edit((d) => void (d.partsOfSpeech[pi].gaps ??= []).push({ id: uid('gap_'), when: {} }))}>
+          <Plus /> Forms that don’t exist
+        </button>
+      </div>
+    </details>
+  );
+}
+
+/** "future or past, first person" from category → values. */
+function bundleLabelMulti(lang: LanguageDoc, r?: Record<string, string[]>): string {
+  return Object.entries(r ?? {})
+    .filter(([, vs]) => vs.length)
+    .map(([cid, vs]) => {
+      const c = lang.grammar.categories.find((x) => x.id === cid);
+      return vs.map((v) => c?.values.find((x) => x.id === v)?.name ?? v).join(' or ');
+    })
+    .join(', ');
 }
 
 /** Pick a word's class by its number of syllables. */

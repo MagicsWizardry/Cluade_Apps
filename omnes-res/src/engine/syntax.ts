@@ -5,7 +5,7 @@
  * engine makes and checks every form.
  */
 import { describeNoun, describeRequirement, fits, markKey, requirement, type MeaningRole } from './meanings';
-import { effectiveLemma, fixedCategoryIds, fixedValues, inflect, lemmaContext, posCategories, primaryGloss, type LemmaContext } from './morphology';
+import { bundleLabel, effectiveLemma, fixedCategoryIds, fixedValues, inflect, lemmaContext, posCategories, primaryGloss, type LemmaContext } from './morphology';
 import { glossLines, glossText, type FormEntry } from './gloss';
 import { spell } from './orthography';
 import { searchDictionary } from './search';
@@ -161,9 +161,10 @@ export interface BuiltClause {
   errors: string[];
 }
 
-function buildWord(lang: LanguageDoc, ctx: LemmaContext, w: Word, bundle: Bundle, role: BuiltWord['role']): BuiltWord {
+function buildWord(lang: LanguageDoc, ctx: LemmaContext, w: Word, bundle: Bundle, role: BuiltWord['role'], errors?: string[]): BuiltWord {
   const b = completeBundle(lang, w, bundle);
   const f = inflect(lang, w, b, ctx);
+  if (f.missing) errors?.push(`“${spell(w.lemma, lang.orthography)}” (${primaryGloss(w)}) has no ${bundleLabel(lang, b, 'name') || 'such'} form${f.gap ? `: ${f.gap}` : '.'}`);
   const tok = { text: spell(f.ipa, lang.orthography), trail: '', ipa: f.ipa, readings: [], unknownChars: [] };
   const entry: FormEntry = { wordId: w.id, ipa: f.ipa, bundle: b, key: '', morphemes: f.morphemes };
   const gl = glossLines(lang, tok, entry, w);
@@ -192,10 +193,10 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
     const w = get(p.wordId);
     if (!w) return null;
     const bundle = completeBundle(lang, w, { ...(p.bundle ?? {}), ...(syn.roleMarking[role] ?? {}) });
-    const head = buildWord(lang, ctx, w, bundle, role);
+    const head = buildWord(lang, ctx, w, bundle, role, errors);
     const mods = (p.modifiers ?? []).flatMap((m) => {
       const mw = get(m.wordId);
-      return mw ? [buildWord(lang, ctx, mw, agreeWith(lang, mw, bundle, m.bundle), 'modifier')] : [];
+      return mw ? [buildWord(lang, ctx, mw, agreeWith(lang, mw, bundle, m.bundle), 'modifier', errors)] : [];
     });
     const poss = p.possessor ? phrase(p.possessor, 'possessor') : null;
     let words = (spec.adjective ?? syn.adjective) === 'before' ? [...mods, head] : [head, ...mods];
@@ -221,16 +222,16 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
     if (mood === 'command') vb = { ...vb, ...(syn.command?.verbBundle ?? {}) };
     if (mood === 'question') vb = { ...vb, ...(syn.question?.verbBundle ?? {}) };
     if (spec.negative) vb = { ...vb, ...(syn.negation?.verbBundle ?? {}) };
-    verbWords = [buildWord(lang, ctx, vw, vb, 'verb')];
+    verbWords = [buildWord(lang, ctx, vw, vb, 'verb', errors)];
     const neg = spec.negative && syn.negation?.particleWordId ? get(syn.negation.particleWordId) : undefined;
     if (neg) {
-      const nw = buildWord(lang, ctx, neg, {}, 'particle');
+      const nw = buildWord(lang, ctx, neg, {}, 'particle', errors);
       verbWords = syn.negation?.position === 'after-verb' ? [...verbWords, nw] : [nw, ...verbWords];
     }
   }
   const advs = (spec.adverbs ?? []).flatMap((a) => {
     const w = get(a.wordId);
-    return w ? [buildWord(lang, ctx, w, a.bundle ?? {}, 'adverb')] : [];
+    return w ? [buildWord(lang, ctx, w, a.bundle ?? {}, 'adverb', errors)] : [];
   });
 
   const order = spec.order ?? (syn.wordOrder === 'free' ? 'SOV' : syn.wordOrder);
@@ -246,7 +247,7 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
   if (mood === 'question' && syn.question?.particleWordId) {
     const q = get(syn.question.particleWordId);
     if (q) {
-      const qw = buildWord(lang, ctx, q, {}, 'particle');
+      const qw = buildWord(lang, ctx, q, {}, 'particle', errors);
       words = syn.question.position === 'start' ? [qw, ...words] : [...words, qw];
     }
   }
@@ -351,6 +352,9 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   const caseLanguage = !!(syn.roleMarking.subject && Object.keys(syn.roleMarking.subject).length) || !!(syn.roleMarking.object && Object.keys(syn.roleMarking.object).length);
   const words = (c: Choice) => primaryGloss(c.word) || spell(c.word.lemma, lang.orthography);
   let penalty = 0;
+
+  // 0. Forms that don't exist in the language (a part-of-speech gap), read anyway.
+  for (const c of ch) if (c.entry.gap) issues.push({ severity: 'error', token: c.tok, message: `“${spell(c.entry.ipa, lang.orthography)}”: ${c.entry.gap}` });
 
   // 1. Genitives (possessors) belong to another noun, found by position preference, not adjacency.
   const genRule = orderRule(syn, 'genitive');
