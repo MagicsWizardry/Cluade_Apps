@@ -87,8 +87,12 @@ src/engine/   pure TypeScript, shared by the browser and the server (unit-tested
   gloss.ts        reverse form index and interlinear glossing
   search.ts       two-way dictionary search
   script.ts       text → glyphs, pen strokes → font outlines
-  diachronic.ts   Phase 2 engine: daughter languages via sound changes
-src/server/   Fastify + SQLite (node:sqlite), login, espeak-ng TTS, recordings, quiz state
+  diachronic.ts   daughter languages, sync, ancestry and descendants
+  syntax.ts       sentence structure: build and check clauses, grammar summary for models
+  english.ts      plain English for generated sentences
+  corpus.ts       sentence-pair generator, corpus alignment, JSONL/TSV export
+src/server/   Fastify + SQLite (node:sqlite), login, espeak-ng TTS, recordings, quiz state,
+              AI tools (HTTP + MCP), API tokens, chat proxy for OpenAI-compatible models
 src/web/      React UI
 ```
 
@@ -96,40 +100,46 @@ Design rules that keep everything connected:
 
 - **Words are stored as sounds (IPA).** Spelling always comes from your romanization table, so changing a spelling rule re-spells every word.
 - **Inflected forms are never stored.** They are computed from the grammar, and only your irregular overrides are saved. A rule change can't leave stale forms behind. When a rule change makes an irregular form regular, the review offers to remove it.
-- **One rule language.** Stem conditions, forbidden sequences, syllable patterns, boundary changes, ablaut and (in Phase 2) historical sound changes all use the same pattern syntax and the same engine.
+- **One rule language.** Stem conditions, forbidden sequences, syllable patterns, boundary changes, ablaut and historical sound changes all use the same pattern syntax and the same engine.
 
 The synthetic voice uses espeak-ng. espeak-ng can't read IPA directly, so at startup the server asks each espeak voice which IPA each of its phoneme names produces. For every word it then picks the voice that covers the most of your sounds. The voice is robotic but usually close. Your own recordings always take priority.
 
-## Phase 2: sound changes and language families (data model in place)
+## Sound changes and language families
 
-The data model already holds everything Phase 2 needs, so no migration will be required:
+- **Sound changes** (per language): ordered rule sets in the same notation or plain English as everywhere else. You can switch individual rules off, add notes, see how many words each rule hits, and test any word. A live table shows what happens to the whole lexicon, including new sounds and sounds that disappear.
+- **Create a daughter language** from a set. Every word is run through the rules and remembers its parent word and each step. Grammar, tags and scripts are copied, and new sounds join the inventory.
+- **Sync with parent** (in the daughter): re-applies the parent's current rules to its current words. Words you haven't edited in the daughter follow along, words you edited by hand are kept (and shown with what the rules would give now), new parent words are added, and words whose parent word was deleted are reported. Words the daughter made up itself are never touched.
+- **Family tree**: the project's languages as a tree, plus a table of related words (cognates) across every generation, with the sound changes between them.
+- **Word history**: an inherited word shows its line back to the oldest ancestor, step by step, and every descendant in daughter languages.
 
-- `LanguageDoc.parentId` and `LanguageDoc.branch { fromLanguageId, soundChangeSetId, createdAt }` describe the family tree.
-- `LanguageDoc.soundChanges: SoundChangeSet[]` holds ordered lists of rules (`{ rule, note, enabled }`) written in the same notation or plain English as everywhere else.
-- `Word.origin = { type: 'inherited', parentLanguageId, parentWordId, history: [{ rule, before, after }] }` records each word's full history, step by step.
-- The engine part already exists and is tested: `deriveDaughter(parent, soundChangeSet, name)` creates a daughter language with every word evolved and its history recorded. New sounds are added to the inventory automatically.
+## Using AI in your languages
 
-Still to build in Phase 2: a sound-change editor with a live before/after table across the lexicon, a "create daughter language" flow, a family tree view, a word history timeline (proto-form → each change → modern form, across generations), and re-running changes when the parent changes.
+The model chooses the words and the sentence structure. Omnes Res builds every form and checks the result, so the output stays correct when you change a rule. No retraining is needed.
 
-### Phase 2, part B: using AI in your languages
+**Sentence structure** (AI & corpus page): word order, adjective and possessor position, which case marks each role, verb agreement, question and negation words, and clause-joining words. It starts guessed from your grammar. The same settings drive the sentence checker, the sentence builder and the training-sentence generator.
 
-The goal, over time, is a local model (e.g. in LM Studio) or Claude that can translate into your languages and write in them freely. It gets there in three steps, each useful on its own.
+**Tools for models.** There are eight tools: `language_overview`, `lookup`, `inflect`, `paradigm`, `analyze`, `check_sentence`, `build_sentence` and `list_languages`. Words can be given by spelling or by English gloss, and features by name ("plural", "past"). They are offered in three ways:
 
-**1. AI-assisted writing (no training needed).** The model chooses the words and the sentence shape, and the engine builds and checks every form. This stays correct when you change a rule, while a trained model would need retraining.
-- A local HTTP API under `/api/ai/…`, guarded by per-device API tokens (a server-side `api_tokens` table that never enters exports): `lookup` (English ↔ conlang, with glosses), `inflect` (word + bundle → form), `paradigm`, `analyze` (sentence → gloss and readings, unknown words), `check` (sentence → problems: unknown words, wrong agreement or case, word order, phonotactics), `build` (a structured clause → a sentence in correct word order), and `context` (a compact grammar summary, style notes and examples, sized for a model's prompt).
-- An **MCP endpoint** (`/mcp`, streamable HTTP) exposing the same tools, so LM Studio, Claude Desktop or Claude Code can call them directly. LM Studio on another PC reaches it over Tailscale.
-- In the scratchpad, an optional "ask a model" panel (pointed at any OpenAI-compatible URL such as LM Studio's) drafts a translation through those tools. Its sentences are checked and marked before you keep them.
+- **MCP** at `https://<your address>/mcp` (streamable HTTP). Create a token under **AI & corpus → Access tokens** and send it as `Authorization: Bearer omr_…`.
+  - **LM Studio** (Program → Install → Edit `mcp.json`):
+    ```json
+    { "mcpServers": { "omnes-res": { "url": "https://servo.your-tailnet.ts.net/mcp", "headers": { "Authorization": "Bearer omr_…" } } } }
+    ```
+  - **Claude Code:** `claude mcp add --transport http omnes-res https://…/mcp --header "Authorization: Bearer omr_…"`
+  - **Claude Desktop / claude.ai:** add a custom connector with the `/mcp` address. It must be reachable from the internet over HTTPS, e.g. HexOS Anywhere.
+- **Plain HTTP:** `POST /api/ai/tools/<name>` with the arguments as JSON (same token). `GET /api/ai/tools` lists them.
+- **Inside the app:** set an OpenAI-compatible model address under **AI & corpus** (LM Studio: `http://<pc>:1234/v1` with its server running). The **Translation** page then gets an **Ask a model** panel. The server runs the tool loop, and you add the result to your text with one click. The request goes from the server to the model, so use an address the server can reach.
 
-**2. Training corpus.** Every scratchpad text gets a status (draft or approved), a type (narration, description, dialogue, question, command), worldbuilding tags, and a source (you, an AI you approved, or the generator). On approval the text's aligned lines (conlang, English, IPA, gloss, word ids) are frozen. If you later change the grammar, the app flags approved lines whose forms no longer match, so you can update or keep them.
+**Corpus.** On the Translation page, every text has a live grammar check (with one-click fixes) and a **Training corpus** section: approve the text, mark its kind (narration, description, dialogue, question, command) and who wrote it, and add tags. Approval freezes the aligned lines (sentence, English, IPA, gloss). If you later edit the text or the grammar changes, the page tells you to approve again.
 
-**3. Sentence-pair generator and export.** This builds grammatically correct English/conlang pairs from your dictionary and rules, at the scale of tens of thousands, for fine-tuning.
-- **Syntax settings:** word order, modifier and genitive position, which case each clause role takes, verb agreement, and how questions, commands and negation are formed.
-- **Sentence templates:** typed frames with slots ("subject verb object", "where is X?", dialogue lines…) and an English frame, filled from the dictionary. Bundles left open vary (tense, number, person) so the whole paradigm is covered.
-- **Variety controls:** weights per sentence type, a sentence-length range, joined clauses with connector words, and topic steering by tag kind (places, history, beliefs, people, culture, nature) so the data reflects your world. The settings use a fixed seed, so runs can be reproduced.
-- **Export:** JSONL in chat format (`{"messages":[…]}` for LM Studio / Unsloth / Axolotl), plain pairs, or TSV. Translation in both directions, plus "write in the language" prompts. Your approved corpus is mixed in, and deduplication and a coverage report (which words and forms appear, and how often) are included.
-- **Caveat:** generated text is correct but plain. Your own approved writing is what teaches style, so the export weights it more heavily.
+**Training sentences.** The AI & corpus page generates grammatically correct English/conlang pairs from your dictionary. You can set how many and the seed (the same seed gives the same set), plus:
+- **Mix and length:** the share of each sentence type, the shortest and longest sentence, and how often two clauses are joined.
+- **Topics:** favor words with chosen tags, such as places, history or beliefs.
+- **Formats:** JSONL in chat format (LM Studio, Unsloth, Axolotl), JSONL pairs, or TSV.
+- **Directions:** English → your language, your language → English, or both.
+- **Extras:** optionally the gloss in each answer, and your approved texts mixed in several times over.
 
-The data model for all of this is already in `src/engine/types.ts` (`Syntax`, `Tag.kind`, `Text.status/genre/source/approved`, `CorpusLine`, `SentenceTemplate`, `GeneratorSettings`, `AiSettings`). All fields are optional, so current data needs no migration.
+Every generated sentence passes the checker, and a coverage report lists words that never appear. Generated sentences are correct but plain, and can be odd in meaning ("the river sang the temple") because words aren't yet marked for what they can do. Your approved writing is what teaches style.
 
 Fine-tuning itself happens outside the app. With an Nvidia GPU, a LoRA on an 8B model (e.g. with Unsloth) is practical at home. AMD works but needs more setup, especially on Windows.
 

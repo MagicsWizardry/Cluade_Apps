@@ -1,0 +1,560 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { Bot, Copy, Download, KeyRound, Plus, Trash2 } from 'lucide-react';
+import { Draft } from 'immer';
+import {
+  approvedPairs, checkSentence, coverage, defaultGeneratorSettings, exportPairs, generatePairs, guessSyntax, posCategories, primaryGloss, resolveSyntax, spell,
+  type ClauseRole, type GeneratorSettings, type LanguageDoc, type SentencePair, type Syntax,
+} from '../../engine';
+import { api, ApiError } from '../api';
+import { toast, update, useLang } from '../store';
+import { Field, NumberInput, Seg, download } from '../components/ui';
+import { SENTENCE_TYPES } from '../components/AiPanels';
+
+export default function AiCorpus() {
+  const lang = useLang();
+  return (
+    <div className="content">
+      <div className="page-head">
+        <div>
+          <h1>AI &amp; corpus</h1>
+          <p className="muted">
+            Let a model write in {lang.name} with your dictionary and grammar, keep the texts you approve as a corpus, and export sentence pairs for training your own model.
+          </p>
+        </div>
+      </div>
+      <div className="split even">
+        <div className="stack loose">
+          <SyntaxCard />
+          <CorpusCard />
+        </div>
+        <div className="stack loose">
+          <ConnectCard />
+          <PairsCard />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ syntax
+
+const ROLES: { role: ClauseRole; label: string }[] = [
+  { role: 'subject', label: 'Subject' },
+  { role: 'object', label: 'Object' },
+  { role: 'indirect', label: 'Indirect object' },
+  { role: 'possessor', label: 'Possessor' },
+  { role: 'location', label: 'Place' },
+  { role: 'instrument', label: 'Instrument' },
+];
+
+function SyntaxCard() {
+  const lang = useLang();
+  const g = lang.grammar;
+  const syn = resolveSyntax(lang);
+  const edit = (fn: (s: Draft<Syntax>) => void, key?: string) =>
+    update((d) => {
+      d.grammar.syntax ??= guessSyntax(d as LanguageDoc);
+      fn(d.grammar.syntax);
+    }, key);
+  const [test, setTest] = useState('');
+  const res = useMemo(() => (test.trim() ? checkSentence(lang, test) : null), [lang, test]);
+  const nounCats = g.categories.filter((c) => syn.posMap.noun.some((p) => g.partsOfSpeech.find((x) => x.id === p)?.categoryIds.includes(c.id)));
+  const verbPos = g.partsOfSpeech.find((p) => p.id === syn.posMap.verb);
+  const verbCats = posCategories(lang, verbPos);
+  const particles = lang.words.filter((w) => w.posId === syn.posMap.particle || w.posId === syn.posMap.adverb);
+  const wordSelect = (value: string | undefined, onChange: (v: string | undefined) => void, label: string) => (
+    <select className="input sm" value={value ?? ''} onChange={(e) => onChange(e.target.value || undefined)} aria-label={label}>
+      <option value="">none</option>
+      {particles.map((w) => (
+        <option key={w.id} value={w.id}>
+          {spell(w.lemma, lang.orthography)} — {primaryGloss(w)}
+        </option>
+      ))}
+    </select>
+  );
+
+  return (
+    <div className="card stack">
+      <div className="row between">
+        <h3>Sentence structure</h3>
+        {!g.syntax && <span className="hint">Guessed from your grammar; change anything.</span>}
+      </div>
+      <Field label="Word order">
+        <select className="input sm" value={syn.wordOrder} onChange={(e) => edit((s) => void (s.wordOrder = e.target.value as Syntax['wordOrder']))}>
+          {['SOV', 'SVO', 'VSO', 'VOS', 'OVS', 'OSV', 'free'].map((o) => (
+            <option key={o} value={o}>
+              {o === 'free' ? 'free (not checked)' : `${o} — ${o.split('').map((c) => ({ S: 'subject', O: 'object', V: 'verb' })[c]).join(', ')}`}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <div className="fields">
+        <Field label="Adjectives go">
+          <Seg value={syn.adjective} options={[{ value: 'before', label: 'before the noun' }, { value: 'after', label: 'after' }]} onChange={(v) => edit((s) => void (s.adjective = v))} />
+        </Field>
+        <Field label="Possessors go">
+          <Seg value={syn.genitive} options={[{ value: 'before', label: 'before the noun' }, { value: 'after', label: 'after' }]} onChange={(v) => edit((s) => void (s.genitive = v))} />
+        </Field>
+      </div>
+      {nounCats.length > 0 && (
+        <div className="stack tight">
+          <span className="label">How each role is marked on the noun</span>
+          {ROLES.map(({ role, label }) => {
+            const m = syn.roleMarking[role] ?? {};
+            const [cid, vid] = Object.entries(m)[0] ?? ['', ''];
+            return (
+              <div key={role} className="row nowrap">
+                <span className="small" style={{ width: 120, flex: 'none' }}>
+                  {label}
+                </span>
+                <select
+                  className="input sm"
+                  value={cid && vid ? `${cid}=${vid}` : ''}
+                  onChange={(e) =>
+                    edit((s) => {
+                      const [c, v] = e.target.value.split('=');
+                      if (c && v) s.roleMarking[role] = { [c]: v };
+                      else delete s.roleMarking[role];
+                    })
+                  }
+                >
+                  <option value="">not marked / not used</option>
+                  {nounCats.map((c) =>
+                    c.values.map((v) => (
+                      <option key={c.id + v.id} value={`${c.id}=${v.id}`}>
+                        {c.name}: {v.name}
+                      </option>
+                    )),
+                  )}
+                </select>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {verbCats.length > 0 && (
+        <div className="stack tight">
+          <span className="label">The verb agrees with its subject in</span>
+          <div className="row">
+            {verbCats.map((c) => {
+              const on = syn.verbAgreesWith.includes(c.id);
+              return (
+                <label key={c.id} className="check small">
+                  <input type="checkbox" checked={on} onChange={() => edit((s) => void (s.verbAgreesWith = on ? s.verbAgreesWith.filter((x) => x !== c.id) : [...s.verbAgreesWith, c.id]))} />
+                  {c.name}
+                </label>
+              );
+            })}
+          </div>
+          {verbCats
+            .filter((c) => syn.verbAgreesWith.includes(c.id) && !nounCats.includes(c))
+            .map((c) => (
+              <div key={c.id} className="row nowrap">
+                <span className="small" style={{ width: 220, flex: 'none' }}>
+                  {c.name} for a noun subject
+                </span>
+                <select
+                  className="input sm"
+                  value={syn.nounAgreement[c.id] ?? ''}
+                  onChange={(e) =>
+                    edit((s) => {
+                      s.nounAgreement ??= {};
+                      if (e.target.value) s.nounAgreement[c.id] = e.target.value;
+                      else delete s.nounAgreement[c.id];
+                    })
+                  }
+                >
+                  <option value="">—</option>
+                  {c.values.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ))}
+        </div>
+      )}
+      <div className="fields">
+        <Field label="Question word">
+          {wordSelect(syn.question?.particleWordId, (v) => edit((s) => void (s.question = { ...(s.question ?? {}), particleWordId: v })), 'Question word')}
+        </Field>
+        <Field label="…placed at the">
+          <Seg value={syn.question?.position ?? 'end'} options={[{ value: 'start', label: 'start' }, { value: 'end', label: 'end' }]} onChange={(v) => edit((s) => void (s.question = { ...(s.question ?? {}), position: v }))} />
+        </Field>
+        <Field label="Negation word">
+          {wordSelect(syn.negation?.particleWordId, (v) => edit((s) => void (s.negation = { ...(s.negation ?? {}), particleWordId: v })), 'Negation word')}
+        </Field>
+        <Field label="…placed">
+          <Seg
+            value={syn.negation?.position ?? 'before-verb'}
+            options={[{ value: 'before-verb', label: 'before the verb' }, { value: 'after-verb', label: 'after' }]}
+            onChange={(v) => edit((s) => void (s.negation = { ...(s.negation ?? {}), position: v }))}
+          />
+        </Field>
+      </div>
+      <Field label="Words that join clauses" hint="Used to split sentences when checking, and to join clauses in generated sentences. Found automatically from glosses like “and”, “but”.">
+        <div className="chips">
+          {lang.words
+            .filter((w) => w.posId === syn.posMap.particle)
+            .map((w) => {
+              const on = syn.connectorWordIds.includes(w.id);
+              return (
+                <button key={w.id} className={'chip' + (on ? ' on' : '')} onClick={() => edit((s) => void (s.connectorWordIds = on ? syn.connectorWordIds.filter((x) => x !== w.id) : [...syn.connectorWordIds, w.id]))}>
+                  <span className="lang">{spell(w.lemma, lang.orthography)}</span> {primaryGloss(w)}
+                </button>
+              );
+            })}
+        </div>
+      </Field>
+      <Field label="Style notes for models" hint="Tone, register, idioms, things to avoid. Sent to the model with the grammar summary.">
+        <textarea
+          className="input"
+          value={lang.ai?.styleNotes ?? ''}
+          onChange={(e) => update((d) => void ((d.ai ??= { styleNotes: '', exampleTextIds: [], templates: [] }).styleNotes = e.target.value), 'style')}
+          placeholder="e.g. Formal speech drops the subject. Poetry puts the verb first."
+        />
+      </Field>
+      <Field label="Test a sentence">
+        <input className="input lang" value={test} onChange={(e) => setTest(e.target.value)} placeholder="Type a sentence to check" />
+      </Field>
+      {res && (
+        <div className="stack tight small">
+          <span className="mono">{res.gloss}</span>
+          {res.issues.length === 0 ? <span style={{ color: 'var(--ok)' }}>Looks right.</span> : res.issues.map((i, k) => <span key={k} className={i.severity === 'error' ? 'err' : 'muted'}>{i.message}{i.suggestion ? ` → ${i.suggestion}` : ''}</span>)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ----------------------------------------------------------------- connect
+
+function CopyBox({ text, label }: { text: string; label?: string }) {
+  return (
+    <div className="stack tight">
+      {label && <span className="label">{label}</span>}
+      <div className="row nowrap" style={{ alignItems: 'flex-start' }}>
+        <pre className="mono small grow" style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-all', background: 'var(--panel-2)', padding: 8, borderRadius: 6 }}>
+          {text}
+        </pre>
+        <button className="btn ghost icon sm" aria-label="Copy" onClick={() => navigator.clipboard.writeText(text).then(() => toast('Copied'))}>
+          <Copy />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function ConnectCard() {
+  const [tokens, setTokens] = useState<{ id: string; name: string; created: number; lastUsed: number | null }[]>([]);
+  const [fresh, setFresh] = useState<string | null>(null);
+  const [name, setName] = useState('');
+  const [model, setModel] = useState({ baseUrl: '', model: '', hasKey: false });
+  const [models, setModels] = useState<string[]>([]);
+  const [key, setKey] = useState('');
+  const reload = () => api.tokens().then(setTokens, () => {});
+  useEffect(() => {
+    reload();
+    api.aiModel().then(setModel, () => {});
+  }, []);
+  const origin = window.location.origin;
+  const tok = fresh ?? 'omr_…your token…';
+  const lmStudio = JSON.stringify({ mcpServers: { 'omnes-res': { url: `${origin}/mcp`, headers: { Authorization: `Bearer ${tok}` } } } }, null, 2);
+  const claudeCode = `claude mcp add --transport http omnes-res ${origin}/mcp --header "Authorization: Bearer ${tok}"`;
+  const saveModel = async (m: Partial<typeof model> & { apiKey?: string | null }) => {
+    await api.setAiModel(m);
+    setModel(await api.aiModel());
+  };
+  return (
+    <div className="card stack">
+      <div className="row">
+        <Bot style={{ width: 18 }} />
+        <h3>Connect a model</h3>
+      </div>
+      <p className="hint">
+        Models get eight tools: overview, lookup, inflect, paradigm, analyze, check a sentence, and build a sentence. They work for every language on this server. The model chooses the
+        words; Omnes Res makes and checks the forms.
+      </p>
+
+      <span className="label">1 · Access tokens</span>
+      <p className="hint">Each device or app gets its own token. Delete one to cut it off.</p>
+      <div className="row nowrap">
+        <input className="input sm grow" value={name} onChange={(e) => setName(e.target.value)} placeholder="Name, e.g. LM Studio on my PC" />
+        <button
+          className="btn sm"
+          onClick={async () => {
+            const r = await api.createToken(name || 'Model');
+            setFresh(r.token);
+            setName('');
+            reload();
+          }}
+        >
+          <KeyRound /> New token
+        </button>
+      </div>
+      {fresh && (
+        <div className="banner info stack tight">
+          <span className="small">Copy this token now; it won’t be shown again.</span>
+          <CopyBox text={fresh} />
+        </div>
+      )}
+      {tokens.map((t) => (
+        <div key={t.id} className="row between small">
+          <span>
+            {t.name} <span className="faint">· {t.lastUsed ? `used ${new Date(t.lastUsed).toLocaleDateString()}` : 'never used'}</span>
+          </span>
+          <button className="btn ghost icon sm" aria-label="Delete token" onClick={() => api.deleteToken(t.id).then(reload)}>
+            <Trash2 />
+          </button>
+        </div>
+      ))}
+
+      <span className="label">2 · Add Omnes Res to your app (MCP)</span>
+      <p className="hint">
+        LM Studio: Program → Install → Edit mcp.json, and add this. The address must be one the PC can reach (your Tailscale or HexOS Anywhere address works).
+      </p>
+      <CopyBox text={lmStudio} />
+      <p className="hint">Claude Code:</p>
+      <CopyBox text={claudeCode} />
+      <p className="hint">
+        Claude Desktop and claude.ai: add a custom connector with the address <span className="mono">{origin}/mcp</span>. It needs an HTTPS address reachable from the internet, such as
+        HexOS Anywhere.
+      </p>
+
+      <span className="label">3 · A model for the Translation page (optional)</span>
+      <p className="hint">
+        Any OpenAI-compatible server. LM Studio: start its server (Developer tab), then use <span className="mono">http://your-pc:1234/v1</span>. The request goes from this server to
+        the model, so use an address the server can reach.
+      </p>
+      <Field label="Address">
+        <input className="input sm" defaultValue={model.baseUrl} key={model.baseUrl} placeholder="http://192.168.1.20:1234/v1" onBlur={(e) => e.target.value !== model.baseUrl && saveModel({ baseUrl: e.target.value })} />
+      </Field>
+      <div className="row nowrap" style={{ alignItems: 'flex-end' }}>
+        <Field label="Model" className="grow">
+          {models.length ? (
+            <select className="input sm" value={model.model} onChange={(e) => saveModel({ model: e.target.value })}>
+              <option value="">choose…</option>
+              {models.map((m) => (
+                <option key={m}>{m}</option>
+              ))}
+            </select>
+          ) : (
+            <input className="input sm" defaultValue={model.model} key={model.model} placeholder="model name" onBlur={(e) => e.target.value !== model.model && saveModel({ model: e.target.value })} />
+          )}
+        </Field>
+        <button
+          className="btn sm"
+          disabled={!model.baseUrl}
+          onClick={async () => {
+            try {
+              const list = await api.aiModels();
+              setModels(list);
+              toast(list.length ? `Connected: ${list.length} models` : 'Connected, but it lists no models');
+            } catch (e) {
+              toast(e instanceof ApiError ? e.message : String(e));
+            }
+          }}
+        >
+          Test
+        </button>
+      </div>
+      <Field label="API key" hint={model.hasKey ? 'A key is saved. Type a new one to replace it.' : 'Only if the service needs one. LM Studio doesn’t.'}>
+        <div className="row nowrap">
+          <input className="input sm grow" type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder={model.hasKey ? '••••••••' : ''} />
+          <button className="btn sm" disabled={!key} onClick={() => saveModel({ apiKey: key }).then(() => setKey(''))}>
+            Save
+          </button>
+          {model.hasKey && (
+            <button className="btn ghost sm" onClick={() => saveModel({ apiKey: null })}>
+              Remove
+            </button>
+          )}
+        </div>
+      </Field>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ corpus
+
+function CorpusCard() {
+  const lang = useLang();
+  const approved = lang.texts.filter((t) => t.status === 'approved' && t.approved);
+  const lines = approved.reduce((n, t) => n + t.approved!.lines.length, 0);
+  return (
+    <div className="card stack">
+      <h3>Your corpus</h3>
+      <p className="small">
+        {approved.length} of {lang.texts.length} texts approved · {lines} aligned {lines === 1 ? 'line' : 'lines'}
+      </p>
+      <p className="hint">Approve texts on the Translation page. They become examples for models and the most valuable training data: they teach your style, not just your rules.</p>
+      <div className="stack tight">
+        {lang.texts.slice(0, 30).map((t) => (
+          <Link key={t.id} to={`/l/${lang.id}/scratchpad/${t.id}`} className="row between word-row" style={{ textDecoration: 'none', padding: '6px 8px' }}>
+            <span>{t.title || 'Untitled'}</span>
+            <span className={'small ' + (t.status === 'approved' ? '' : 'muted')}>{t.status === 'approved' ? `approved · ${t.genre ?? 'no kind'}` : 'draft'}</span>
+          </Link>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------- pairs
+
+function PairsCard() {
+  const lang = useLang();
+  const s: GeneratorSettings = { ...defaultGeneratorSettings(), ...(lang.ai?.generator ?? {}) };
+  const set = (fn: (g: GeneratorSettings) => void) =>
+    update((d) => {
+      d.ai ??= { styleNotes: '', exampleTextIds: [], templates: [] };
+      d.ai.generator = { ...defaultGeneratorSettings(), ...(d.ai.generator ?? {}) };
+      fn(d.ai.generator);
+    }, 'gen');
+  const [corpusWeight, setCorpusWeight] = useState(3);
+  const [dirs, setDirs] = useState<'both' | 'to-conlang' | 'to-english'>('both');
+  const [withGloss, setWithGloss] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const preview = useMemo(() => generatePairs(lang, { ...s, count: 12 }), [lang, JSON.stringify(s)]);
+  const [stats, setStats] = useState<ReturnType<typeof coverage> | null>(null);
+
+  const run = () => {
+    setBusy(true);
+    setTimeout(() => {
+      try {
+        const gen = generatePairs(lang, s);
+        const all: SentencePair[] = [...gen, ...(s.includeApprovedCorpus ? approvedPairs(lang) : [])];
+        setStats(coverage(lang, all));
+        const ext = s.format === 'tsv' ? 'tsv' : 'jsonl';
+        const out = exportPairs(lang, all, { format: s.format, corpusWeight, withGloss, directions: dirs === 'both' ? ['to-conlang', 'to-english'] : [dirs] });
+        download(`${lang.name.replace(/\W+/g, '-')}-pairs-${all.length}.${ext}`, out, s.format === 'tsv' ? 'text/tab-separated-values' : 'application/jsonl');
+        if (gen.length < s.count) toast(`Made ${gen.length} distinct sentences; add more words for more variety`);
+      } finally {
+        setBusy(false);
+      }
+    }, 20);
+  };
+
+  return (
+    <div className="card stack">
+      <h3>Training sentences</h3>
+      <p className="hint">
+        Builds English/{lang.name} sentence pairs from your dictionary with correct grammar, for fine-tuning a model (for example with Unsloth or LM Studio). Generated sentences are
+        correct but plain; your approved texts add your style.
+      </p>
+      <div className="fields">
+        <Field label="How many">
+          <NumberInput value={s.count} min={10} max={200000} step={1000} onChange={(v) => set((g) => void (g.count = v))} />
+        </Field>
+        <Field label="Seed" hint="Same seed, same sentences">
+          <NumberInput value={s.seed} min={1} onChange={(v) => set((g) => void (g.seed = v))} />
+        </Field>
+        <Field label="Shortest (words)">
+          <NumberInput value={s.minWords} min={1} max={30} onChange={(v) => set((g) => void (g.minWords = v))} />
+        </Field>
+        <Field label="Longest (words)">
+          <NumberInput value={s.maxWords} min={2} max={60} onChange={(v) => set((g) => void (g.maxWords = v))} />
+        </Field>
+      </div>
+      <div className="stack tight">
+        <span className="label">Mix of sentence types</span>
+        {SENTENCE_TYPES.filter((t) => t.value !== 'other').map((t) => (
+          <div key={t.value} className="row nowrap">
+            <span className="small" style={{ width: 100, flex: 'none' }}>
+              {t.label}
+            </span>
+            <input
+              type="range"
+              min={0}
+              max={5}
+              className="grow"
+              value={s.typeWeights[t.value] ?? 0}
+              onChange={(e) => set((g) => void (g.typeWeights = { ...g.typeWeights, [t.value]: Number(e.target.value) }))}
+              aria-label={t.label}
+            />
+            <span className="small muted" style={{ width: 16 }}>
+              {s.typeWeights[t.value] ?? 0}
+            </span>
+          </div>
+        ))}
+        <div className="row nowrap">
+          <span className="small" style={{ width: 100, flex: 'none' }}>
+            Two clauses
+          </span>
+          <input type="range" min={0} max={0.8} step={0.05} className="grow" value={s.compoundChance} onChange={(e) => set((g) => void (g.compoundChance = Number(e.target.value)))} aria-label="Joined clauses" />
+          <span className="small muted" style={{ width: 32 }}>
+            {Math.round(s.compoundChance * 100)}%
+          </span>
+        </div>
+      </div>
+      {lang.tags.length > 0 && (
+        <Field label="Favor topics" hint="Words with these tags are used four times as often, e.g. your world’s places, history and beliefs.">
+          <div className="chips">
+            {lang.tags.map((tg) => {
+              const on = s.topicTagIds.includes(tg.id);
+              return (
+                <button key={tg.id} className={'chip' + (on ? ' on' : '')} onClick={() => set((g) => void (g.topicTagIds = on ? g.topicTagIds.filter((x) => x !== tg.id) : [...g.topicTagIds, tg.id]))}>
+                  <span className="tag-dot" style={{ background: tg.color }} /> {tg.name}
+                </button>
+              );
+            })}
+          </div>
+        </Field>
+      )}
+      <div className="stack tight">
+        <span className="label">Sample</span>
+        {preview.length === 0 ? (
+          <p className="hint">Add nouns and verbs with English glosses to generate sentences.</p>
+        ) : (
+          preview.map((p, i) => (
+            <div key={i} className="small" style={{ borderBottom: '1px solid var(--line)', paddingBottom: 4 }}>
+              <div className="lang" style={{ fontWeight: 600 }}>
+                {p.conlang}
+              </div>
+              <div>{p.english}</div>
+              <div className="mono faint" style={{ fontSize: '0.75rem' }}>
+                {p.gloss} · {p.type}
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+      <div className="fields">
+        <Field label="Format">
+          <select className="input sm" value={s.format} onChange={(e) => set((g) => void (g.format = e.target.value as GeneratorSettings['format']))}>
+            <option value="jsonl-chat">JSONL chat (LM Studio, Unsloth, Axolotl)</option>
+            <option value="jsonl-pairs">JSONL pairs</option>
+            <option value="tsv">TSV spreadsheet</option>
+          </select>
+        </Field>
+        <Field label="Directions">
+          <select className="input sm" value={dirs} onChange={(e) => setDirs(e.target.value as typeof dirs)}>
+            <option value="both">Both, alternating</option>
+            <option value="to-conlang">English → {lang.name}</option>
+            <option value="to-english">
+              {lang.name} → English
+            </option>
+          </select>
+        </Field>
+      </div>
+      <label className="check small">
+        <input type="checkbox" checked={s.includeApprovedCorpus} onChange={(e) => set((g) => void (g.includeApprovedCorpus = e.target.checked))} /> Include my approved texts, repeated
+        <input type="number" className="input sm" style={{ width: 56 }} min={1} max={20} value={corpusWeight} onChange={(e) => setCorpusWeight(Math.max(1, Number(e.target.value) || 1))} /> times
+      </label>
+      <label className="check small">
+        <input type="checkbox" checked={withGloss} onChange={(e) => setWithGloss(e.target.checked)} /> Put the gloss under each answer (teaches the model the grammar)
+      </label>
+      <button className="btn primary" disabled={busy || preview.length === 0} onClick={run}>
+        <Download /> {busy ? 'Building…' : `Build and download ${s.count.toLocaleString()} sentences`}
+      </button>
+      {stats && (
+        <p className="hint">
+          {stats.pairs.toLocaleString()} pairs ({Object.entries(stats.byType).map(([k, v]) => `${v} ${k}`).join(', ')}). Uses {stats.wordsUsed} of {stats.wordsTotal} words
+          {stats.unusedWords.length > 0 && <> — never used: {stats.unusedWords.slice(0, 12).map((w) => primaryGloss(w)).join(', ')}{stats.unusedWords.length > 12 ? '…' : ''} (add English glosses, or check their part of speech)</>}.
+        </p>
+      )}
+    </div>
+  );
+}

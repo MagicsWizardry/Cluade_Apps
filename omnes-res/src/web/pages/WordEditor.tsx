@@ -11,7 +11,7 @@ import { confirmDialog, Field, Modal, TextInput } from '../components/ui';
 import { PlayButton, Recordings, ScriptText, SoundInput, WordPicker } from '../components/lang';
 import { ParadigmTable } from '../components/Paradigm';
 import { newDerivedWord } from './WordBuilding';
-import { ancestry, reflexes, type Word as W } from '../../engine';
+import { ancestry, reflexes, resolveSyntax, type Word as W } from '../../engine';
 import { useFamilyDocs, useProjectLanguages } from '../family';
 
 /** Where an inherited word came from, generation by generation, and what it became in daughter languages. */
@@ -302,6 +302,16 @@ export function WordEditor({ word, onBack }: { word: Word; onBack?: () => void }
               ))}
             </select>
           </Field>
+          {word.posId === resolveSyntax(lang).posMap.verb && (
+            <Field label="Takes an object?" hint="Used when building and generating sentences">
+              <select className="input" value={word.valency ?? 'either'} onChange={(e) => edit((w) => void (w.valency = e.target.value === 'either' ? undefined : (e.target.value as W['valency'])))}>
+                <option value="either">sometimes (either)</option>
+                <option value="transitive">yes (“see something”)</option>
+                <option value="intransitive">no (“sleep”)</option>
+                <option value="ditransitive">two (“give someone something”)</option>
+              </select>
+            </Field>
+          )}
         </div>
       </div>
 

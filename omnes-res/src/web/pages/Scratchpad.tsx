@@ -5,6 +5,7 @@ import { glossLines, glossText, readingLabel, searchDictionary, uid, type GlossT
 import { toast, update, useLang, useStore } from '../store';
 import { confirmDialog, Empty, TextInput, useDebounced } from '../components/ui';
 import { insertText, ScriptText } from '../components/lang';
+import { AskModel, CorpusControls, SentenceIssues } from '../components/AiPanels';
 import { QuickAdd } from '../components/QuickAdd';
 
 interface Row {
@@ -133,6 +134,8 @@ export default function Scratchpad() {
                 <label>Free translation</label>
                 <textarea className="input" value={text.translation} onChange={(e) => editText((t) => void (t.translation = e.target.value), 'tr' + text.id)} placeholder="What it means" />
               </div>
+              <SentenceIssues text={text} edit={editText} />
+              <CorpusControls text={text} edit={editText} />
             </div>
           <div className="gloss-col"><div className="card stack sticky-col">
             <div className="card-head">
@@ -241,6 +244,7 @@ export default function Scratchpad() {
               ))}
               {lookup && lookupHits.length === 0 && <p className="hint">No word for “{lookup}” yet.</p>}
             </div>
+            <AskModel text={text} edit={editText} lang={lang} />
         </div>
       )}
       {adding && <QuickAdd items={[{ ipa: adding.ipa }]} onClose={() => setAdding(null)} />}

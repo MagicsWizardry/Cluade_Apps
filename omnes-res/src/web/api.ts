@@ -59,6 +59,14 @@ export const api = {
   quiz: (id: string) => req<QuizItem[]>('GET', `/api/languages/${id}/quiz`),
   saveQuiz: (id: string, items: QuizItem[]) => req('PUT', `/api/languages/${id}/quiz`, { items }),
   resetQuiz: (id: string) => req('DELETE', `/api/languages/${id}/quiz`),
+  tokens: () => req<{ id: string; name: string; created: number; lastUsed: number | null }[]>('GET', '/api/tokens'),
+  createToken: (name: string) => req<{ id: string; token: string }>('POST', '/api/tokens', { name }),
+  deleteToken: (id: string) => req('DELETE', `/api/tokens/${id}`),
+  aiModel: () => req<{ baseUrl: string; model: string; hasKey: boolean }>('GET', '/api/ai/model'),
+  setAiModel: (m: { baseUrl?: string; model?: string; apiKey?: string | null }) => req('PUT', '/api/ai/model', m),
+  aiModels: () => req<string[]>('GET', '/api/ai/models'),
+  aiChat: (language: string, messages: { role: 'user' | 'assistant'; content: string }[]) =>
+    req<{ reply: string; trace: { tool: string; args: unknown; result: string; ok: boolean }[] }>('POST', '/api/ai/chat', { language, messages }),
   import: (data: unknown, projectId?: string) =>
     req<{ projectId: string; languageIds: string[] }>('POST', `/api/import${projectId ? `?projectId=${projectId}` : ''}`, data),
   exportUrl: (projectId: string, opts: { audio?: boolean; language?: string } = {}) =>

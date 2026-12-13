@@ -16,6 +16,7 @@ import Dictionary from './pages/Dictionary';
 import Scratchpad from './pages/Scratchpad';
 import SoundChanges from './pages/SoundChanges';
 import Family from './pages/Family';
+import AiCorpus from './pages/AiCorpus';
 import Quiz from './pages/Quiz';
 import ExportPage from './pages/Export';
 import Characters from './pages/Characters';
@@ -141,6 +142,7 @@ function App() {
             />
             <Route path="sound-changes" element={<SoundChanges />} />
             <Route path="family" element={<Family />} />
+            <Route path="ai" element={<AiCorpus />} />
             <Route path="quiz" element={<Quiz />} />
             <Route path="export" element={<ExportPage />} />
           </Route>
