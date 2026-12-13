@@ -1,9 +1,36 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { RefreshCw } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { spell, uid, validate, type Word } from '../../engine';
+import { dictionaryEntries, generateWords, seededRng, spell, uid, validate, type LanguageDoc, type Word } from '../../engine';
 import { toast, update, useLang } from '../store';
 import { Modal } from './ui';
-import { SoundInput } from './lang';
+import { PlayButton, SoundInput } from './lang';
+
+/** A row of generated words for a part of speech; tap one to use it. */
+function Candidates({ lang, posId, onPick, current }: { lang: LanguageDoc; posId: string; onPick: (ipa: string) => void; current: string }) {
+  const [seed, setSeed] = useState(() => Math.floor(Math.random() * 1e6));
+  const pos = lang.grammar.partsOfSpeech.find((p) => p.id === posId);
+  const words = useMemo(() => {
+    const avoid = new Set([...dictionaryEntries(lang).map((e) => e.lemma), ...lang.generatorLocked]);
+    return generateWords(lang, { count: 8, rng: seededRng(seed), profile: pos?.generator, avoid });
+  }, [lang.phonology, lang.phonotactics, lang.words, seed, pos]);
+  if (!words.length) return <p className="hint">Add syllable patterns on the Word generator page to get suggestions.</p>;
+  return (
+    <div className="row wrap tight candidates">
+      {words.map((w) => (
+        <span key={w} className={'chip-pick' + (w === current ? ' on' : '')}>
+          <button className="btn sm" onClick={() => onPick(w)} title={'/' + w + '/'}>
+            {spell(w, lang.orthography)}
+          </button>
+          <PlayButton ipa={w} />
+        </span>
+      ))}
+      <button className="btn ghost icon sm" aria-label="More suggestions" title="More suggestions" onClick={() => setSeed(seed + 1)}>
+        <RefreshCw />
+      </button>
+    </div>
+  );
+}
 
 export interface QuickAddItem {
   ipa: string;
@@ -12,7 +39,7 @@ export interface QuickAddItem {
 }
 
 /** Add one or more words to the dictionary with a gloss and part of speech. */
-export function QuickAdd({ items, onClose, onAdded, openAfter }: { items: QuickAddItem[]; onClose: () => void; onAdded?: (ids: string[]) => void; openAfter?: boolean }) {
+export function QuickAdd({ items, onClose, onAdded, openAfter, suggest }: { items: QuickAddItem[]; onClose: () => void; onAdded?: (ids: string[]) => void; openAfter?: boolean; suggest?: boolean }) {
   const lang = useLang();
   const nav = useNavigate();
   const firstPos = lang.grammar.partsOfSpeech[0]?.id ?? '';
@@ -93,6 +120,12 @@ export function QuickAdd({ items, onClose, onAdded, openAfter }: { items: QuickA
                   </select>
                 </div>
               </div>
+              {suggest && (
+                <div className="stack tight">
+                  <span className="label">Suggestions from your sound rules</span>
+                  <Candidates lang={lang} posId={r.posId} current={r.ipa} onPick={(v) => setRows(rows.map((x, j) => (j === i ? { ...x, ipa: v } : x)))} />
+                </div>
+              )}
               {issues.map((x) => (
                 <div key={x.message} className="err">
                   {spell(r.ipa, lang.orthography)}: {x.message}

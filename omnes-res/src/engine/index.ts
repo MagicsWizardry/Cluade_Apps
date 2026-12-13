@@ -13,3 +13,4 @@ export * from './defaults';
 export * from './syntax';
 export * from './english';
 export * from './corpus';
+export * from './vocab';

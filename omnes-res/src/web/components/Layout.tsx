@@ -3,7 +3,7 @@ import { Link, NavLink, Outlet, useLocation, useNavigate, useParams } from 'reac
 import {
   AudioLines, BookOpen, Boxes, Dices, Download, FolderOpen, GitBranch, Grid3x3, LayoutDashboard, Menu, PenTool,
   Redo2, ScrollText, Sparkles, Undo2, Moon, Sun, Type, LogOut,
-  Shuffle, Network, Bot,
+  Shuffle, Network, Bot, ListChecks,
 } from 'lucide-react';
 import { useStore } from '../store';
 import { api } from '../api';
@@ -17,6 +17,7 @@ const SECTIONS = [
   { path: 'grammar', label: 'Grammar', icon: Grid3x3 },
   { path: 'word-building', label: 'Word-building', icon: GitBranch },
   { path: 'dictionary', label: 'Dictionary', icon: BookOpen },
+  { path: 'vocabulary', label: 'Vocabulary gaps', icon: ListChecks },
   { path: 'scratchpad', label: 'Translation', icon: ScrollText },
   { path: 'sound-changes', label: 'Sound changes', icon: Shuffle },
   { path: 'family', label: 'Family tree', icon: Network },

@@ -441,6 +441,8 @@ export interface LanguageDoc {
   generatorLocked: string[];
   /** Phase 2: settings for AI-assisted writing and training-data generation. */
   ai?: AiSettings;
+  /** Vocabulary gap finder: English words the author decided not to need, and saved source texts. */
+  vocab?: { ignored: string[]; sources: { id: ID; title: string; text: string; added: number }[] };
 }
 
 export interface Project {

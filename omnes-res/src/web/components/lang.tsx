@@ -68,14 +68,21 @@ export function SoundInput(props: {
   const ref = useRef<HTMLInputElement>(null);
   const inv = inventory(lang);
 
+  // The last value this input sent out; any other value came from outside (e.g. a picked suggestion) and is shown.
+  const sent = useRef<string | null>(null);
   useEffect(() => {
-    if (!focused) setText(mode === 'ipa' ? props.value : spell(props.value, lang.orthography));
+    if (!focused || props.value !== sent.current) {
+      setText(mode === 'ipa' ? props.value : spell(props.value, lang.orthography));
+      sent.current = props.value;
+    }
   }, [props.value, mode, lang.orthography, focused]);
 
   const unknown = mode === 'spelling' ? [...new Set(read(text, lang.orthography).unknown)] : [];
   const onText = (t: string) => {
     setText(t);
-    props.onChange(mode === 'ipa' ? t.normalize('NFC') : read(t, lang.orthography).ipa.normalize('NFC'));
+    const ipa = mode === 'ipa' ? t.normalize('NFC') : read(t, lang.orthography).ipa.normalize('NFC');
+    sent.current = ipa;
+    props.onChange(ipa);
   };
 
   return (

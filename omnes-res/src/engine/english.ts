@@ -40,7 +40,7 @@ export function meaningOf(vm: Map<string, ValueMeaning>, b: Bundle): ValueMeanin
   return out;
 }
 
-const PLURALS: Record<string, string> = {
+export const PLURALS: Record<string, string> = {
   man: 'men', woman: 'women', child: 'children', person: 'people', foot: 'feet', tooth: 'teeth', mouse: 'mice', fish: 'fish', sheep: 'sheep', deer: 'deer',
   wolf: 'wolves', knife: 'knives', leaf: 'leaves', life: 'lives', wife: 'wives', ox: 'oxen', goose: 'geese', elf: 'elves', half: 'halves', thief: 'thieves', loaf: 'loaves',
 };
@@ -57,7 +57,7 @@ export function pluralize(noun: string): string {
   return [...words, p].join(' ');
 }
 
-const PAST: Record<string, string> = {
+export const PAST: Record<string, string> = {
   be: 'was', have: 'had', do: 'did', go: 'went', see: 'saw', sing: 'sang', come: 'came', take: 'took', give: 'gave', make: 'made', know: 'knew', eat: 'ate',
   drink: 'drank', run: 'ran', speak: 'spoke', write: 'wrote', find: 'found', tell: 'told', say: 'said', think: 'thought', hold: 'held', stand: 'stood', sit: 'sat',
   fall: 'fell', fly: 'flew', swim: 'swam', break: 'broke', bring: 'brought', buy: 'bought', build: 'built', catch: 'caught', feel: 'felt', fight: 'fought',

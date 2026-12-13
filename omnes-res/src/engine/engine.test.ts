@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  bestBase, findGaps, coreCoverage, SWADESH_207, LEIPZIG_JAKARTA_100,
   sampleLanguage, inventory, segment, applyRulesToString, toNotation, parseRule, spell, read, syllabify,
   validate, generateWords, seededRng, inflect, paradigm, lemmaContext, effectiveLemma, glossText, glossLines,
   searchDictionary, snapshotForms, diffSnapshots, pronounce, deriveDaughter, textToGlyphs, strokeToPolygons,
@@ -249,5 +250,35 @@ describe('sentence pairs and corpus', () => {
     const out = exportPairs(L, generatePairs(L, { count: 4 }), { format: 'jsonl-chat' }).trim().split('\n');
     expect(out.length).toBe(4);
     expect(JSON.parse(out[0]).messages[2].role).toBe('assistant');
+  });
+});
+
+describe('vocabulary gaps', () => {
+  it('folds English forms to the dictionary form', () => {
+    const cases: [string, string][] = [['rivers', 'river'], ['walked', 'walk'], ['loved', 'love'], ['went', 'go'], ['better', 'good'], ['biggest', 'big'], ["singers'", 'singer'], ["Arwen's", 'arwen'], ['wolves', 'wolf'], ['cities', 'city'], ['running', 'run'], ['making', 'make'], ['seen', 'see'], ['dies', 'die']];
+    for (const [w, b] of cases) expect(bestBase(w)).toBe(b);
+  });
+  it('lists missing words with names and common words marked', () => {
+    const r = findGaps(L, 'The singers walked to the old house by the rivers. Arwen saw the bright sun and the moons. The dogs were running toward Arwen\'s house.');
+    const by = new Map(r.words.map((w) => [w.base, w]));
+    expect(by.has('singer')).toBe(false);
+    expect(by.has('river')).toBe(false);
+    expect(by.get('Arwen')!.count).toBe(2);
+    expect(by.get('dog')!.forms).toEqual(['dogs']);
+    expect(by.get('Arwen')!.isName).toBe(true);
+    expect(by.get('the')!.isFunction).toBe(true);
+    expect(by.get('the')!.pos).toBe('');
+    expect(by.get('run')!.pos).toBe('verb');
+    expect(by.get('old')!.pos).toBe('adjective');
+    expect(by.get('moon')!.pos).toBe('noun');
+    const ignored = { ...L, vocab: { ignored: ['dog'], sources: [] } };
+    expect(findGaps(ignored, 'the dogs').words.some((w) => w.base === 'dog')).toBe(false);
+  });
+  it('measures core list coverage', () => {
+    expect(SWADESH_207.length).toBe(207);
+    expect(LEIPZIG_JAKARTA_100.length).toBe(100);
+    const cov = coreCoverage(L, SWADESH_207).filter((c) => c.covered).map((c) => c.item.english);
+    expect(cov).toContain('river');
+    expect(cov).not.toContain('seed');
   });
 });

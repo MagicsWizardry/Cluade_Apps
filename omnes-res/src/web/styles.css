@@ -1457,3 +1457,55 @@ ul.tree ul > li::before {
 .cognate-changed {
   font-weight: 700;
 }
+
+/* vocabulary gaps */
+.gap-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.gap-row:last-child {
+  border-bottom: 0;
+}
+.names-group summary {
+  cursor: pointer;
+  color: var(--muted, inherit);
+  padding: 6px 0;
+}
+.core-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 4px 12px;
+}
+.core-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  border-bottom: 1px solid var(--line);
+}
+.core-item.done {
+  opacity: 0.7;
+}
+.core-item .ok-icon {
+  width: 14px;
+  height: 14px;
+  color: var(--ok, green);
+  vertical-align: -2px;
+}
+.chip-pick {
+  display: inline-flex;
+  align-items: center;
+}
+.chip-pick.on .btn {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+@media (max-width: 600px) {
+  .gap-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
