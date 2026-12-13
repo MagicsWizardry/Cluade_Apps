@@ -1,0 +1,457 @@
+/**
+ * Phase 2: tools for AI models. The same tools are offered three ways:
+ *  - a plain HTTP API under /api/ai/... (cookie login or an API token)
+ *  - an MCP endpoint at /mcp (streamable HTTP, JSON responses), for LM Studio, Claude and others
+ *  - a chat proxy (/api/ai/chat) that runs a tool loop against any OpenAI-compatible model
+ * The model picks words and structure; the engine makes and checks every form.
+ */
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { DatabaseSync } from 'node:sqlite';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import {
+  buildClause, checkSentence, effectiveLemma, glossText, grammarSummary, inflect, lemmaContext, migrate, paradigm, posCategories, primaryGloss,
+  readingLabel, searchDictionary, spell, bundleLabel,
+  type Bundle, type ClauseSpec, type LanguageDoc, type PhraseSpec, type Word,
+} from '../engine';
+
+const VERSION = '0.2.0';
+
+// ------------------------------------------------------------------ tokens
+
+const hashToken = (t: string) => createHash('sha256').update(t).digest('hex');
+
+export function initAiTables(db: DatabaseSync) {
+  db.exec(`CREATE TABLE IF NOT EXISTS api_tokens (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL UNIQUE, created INTEGER NOT NULL, last_used INTEGER
+  )`);
+}
+
+export function tokenValid(db: DatabaseSync, req: FastifyRequest): boolean {
+  const h = req.headers.authorization ?? '';
+  const m = /^Bearer\s+(\S+)$/i.exec(h);
+  if (!m) return false;
+  const row = db.prepare('SELECT id FROM api_tokens WHERE hash = ?').get(hashToken(m[1])) as { id: string } | undefined;
+  if (!row) return false;
+  db.prepare('UPDATE api_tokens SET last_used = ? WHERE id = ?').run(Date.now(), row.id);
+  return true;
+}
+
+// --------------------------------------------------------------- languages
+
+class ToolError extends Error {}
+
+function loader(db: DatabaseSync) {
+  const cache = new Map<string, { version: number; doc: LanguageDoc }>();
+  const list = () =>
+    db.prepare('SELECT l.id, l.name, l.version, l.word_count AS words, l.parent_id AS parent, p.name AS project FROM languages l JOIN projects p ON p.id = l.project_id ORDER BY p.name, l.name').all() as {
+      id: string; name: string; version: number; words: number; parent: string | null; project: string;
+    }[];
+  const load = (ref?: string): LanguageDoc => {
+    const all = list();
+    let row = ref ? all.find((l) => l.id === ref) ?? all.find((l) => l.name.toLowerCase() === ref.trim().toLowerCase()) : all.length === 1 ? all[0] : undefined;
+    if (!row && ref) row = all.find((l) => l.name.toLowerCase().startsWith(ref.trim().toLowerCase()));
+    if (!row) throw new ToolError(ref ? `No language called “${ref}”. Languages: ${all.map((l) => l.name).join(', ')}` : `Say which language. Languages: ${all.map((l) => l.name).join(', ')}`);
+    const hit = cache.get(row.id);
+    if (hit && hit.version === row.version) return hit.doc;
+    const r = db.prepare('SELECT doc FROM languages WHERE id = ?').get(row.id) as { doc: string };
+    const doc = migrate(JSON.parse(r.doc));
+    cache.set(row.id, { version: row.version, doc });
+    return doc;
+  };
+  return { list, load };
+}
+
+const norm = (s: string) => s.trim().toLowerCase();
+
+/** Find a word by id, by its spelling, by its IPA, or by an English gloss. */
+function findWord(lang: LanguageDoc, ref: string, posHint?: string): Word {
+  const ctx = lemmaContext(lang);
+  const r = norm(ref);
+  const byId = lang.words.find((w) => w.id === ref);
+  if (byId) return byId;
+  const posOk = (w: Word) => !posHint || lang.grammar.partsOfSpeech.some((p) => p.id === w.posId && (norm(p.name) === norm(posHint) || norm(p.abbr) === norm(posHint)));
+  const cands = lang.words.filter((w) => {
+    const l = effectiveLemma(w, ctx);
+    return norm(spell(l, lang.orthography)) === r || l === ref.trim();
+  });
+  const conlang = cands.filter(posOk)[0] ?? cands[0];
+  if (conlang) return conlang;
+  const eng = lang.words.filter((w) => w.meanings.some((m) => norm(m.gloss) === r || norm(m.gloss) === 'to ' + r));
+  const e = eng.filter(posOk)[0] ?? eng[0];
+  if (e) return e;
+  throw new ToolError(`No word “${ref}” in ${lang.name}. Use lookup to find words, or ask the author to add it.`);
+}
+
+/** Turn {"number": "plural", "case": "acc"} into category/value ids, accepting names, ids or abbreviations. */
+function resolveBundle(lang: LanguageDoc, w: Word, f: Record<string, string> | undefined): Bundle {
+  if (!f) return {};
+  const pos = lang.grammar.partsOfSpeech.find((p) => p.id === w.posId);
+  const cats = posCategories(lang, pos);
+  const out: Bundle = {};
+  for (const [k, v] of Object.entries(f)) {
+    const c = cats.find((c) => c.id === k || norm(c.name) === norm(k)) ?? lang.grammar.categories.find((c) => c.id === k || norm(c.name) === norm(k));
+    if (!c) throw new ToolError(`“${k}” isn’t a category of ${pos?.name ?? 'this word'}. It has: ${cats.map((c) => c.name).join(', ') || 'no categories'}.`);
+    const val = c.values.find((x) => x.id === v || norm(x.name) === norm(String(v)) || norm(x.abbr) === norm(String(v)));
+    if (!val) throw new ToolError(`“${v}” isn’t a value of ${c.name}. Values: ${c.values.map((x) => `${x.name} (${x.abbr})`).join(', ')}.`);
+    out[c.id] = val.id;
+  }
+  return out;
+}
+
+function describeWord(lang: LanguageDoc, w: Word) {
+  const ctx = lemmaContext(lang);
+  const pos = lang.grammar.partsOfSpeech.find((p) => p.id === w.posId);
+  const lemma = effectiveLemma(w, ctx);
+  return {
+    id: w.id,
+    word: spell(lemma, lang.orthography),
+    ipa: lemma,
+    partOfSpeech: pos?.name ?? '',
+    meanings: w.meanings.map((m) => (m.definition ? `${m.gloss} — ${m.definition}` : m.gloss)),
+    inflectsFor: posCategories(lang, pos).map((c) => ({ category: c.name, values: c.values.map((v) => v.name) })),
+    ...(w.valency ? { valency: w.valency } : {}),
+    tags: w.tags.map((t) => lang.tags.find((x) => x.id === t)?.name ?? t),
+  };
+}
+
+// ------------------------------------------------------------------- tools
+
+interface ToolDef {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  run: (args: any) => unknown;
+}
+
+const langProp = { language: { type: 'string', description: 'Language name or id. Optional when there is only one language.' } };
+const featuresProp = {
+  type: 'object',
+  additionalProperties: { type: 'string' },
+  description: 'Grammatical features by category name, e.g. {"number": "plural", "tense": "past"}. Names or abbreviations both work.',
+};
+const phraseSchema = {
+  type: 'object',
+  properties: {
+    word: { type: 'string', description: 'The word: its spelling, its English gloss, or its id.' },
+    features: featuresProp,
+    adjectives: { type: 'array', items: { type: 'string' }, description: 'Adjectives describing this noun (spelling or English gloss).' },
+    possessor: { type: 'object', description: 'A noun phrase that owns this one, same shape as this object.' },
+  },
+  required: ['word'],
+};
+
+export function makeTools(db: DatabaseSync): ToolDef[] {
+  const L = loader(db);
+  const phrase = (lang: LanguageDoc, p: any, posHint?: string): PhraseSpec | undefined => {
+    if (!p) return undefined;
+    if (typeof p === 'string') p = { word: p };
+    const w = findWord(lang, String(p.word), posHint);
+    return {
+      wordId: w.id,
+      bundle: resolveBundle(lang, w, p.features),
+      modifiers: (p.adjectives ?? []).map((a: string) => ({ wordId: findWord(lang, a, 'adj').id })),
+      possessor: phrase(lang, p.possessor, 'n'),
+    };
+  };
+  return [
+    {
+      name: 'list_languages',
+      description: 'List the constructed languages on this server.',
+      inputSchema: { type: 'object', properties: {} },
+      run: () => L.list().map((l) => ({ id: l.id, name: l.name, project: l.project, words: l.words, parent: l.parent ?? undefined })),
+    },
+    {
+      name: 'language_overview',
+      description: 'A compact grammar summary: spelling, parts of speech and their categories, word order, case and agreement, style notes, vocabulary and example texts. Read this first.',
+      inputSchema: { type: 'object', properties: { ...langProp, maxWords: { type: 'number', description: 'How many vocabulary entries to include (default 300).' } } },
+      run: (a) => grammarSummary(L.load(a.language), { maxWords: a.maxWords ?? 300 }),
+    },
+    {
+      name: 'lookup',
+      description: 'Search the dictionary in English or in the language. Also finds inflected forms.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          ...langProp,
+          query: { type: 'string' },
+          direction: { type: 'string', enum: ['both', 'english', 'conlang'], description: 'english = query is English; conlang = query is in the language.' },
+          limit: { type: 'number' },
+        },
+        required: ['query'],
+      },
+      run: (a) => {
+        const lang = L.load(a.language);
+        return searchDictionary(lang, { query: String(a.query), direction: a.direction ?? 'both', includeForms: true })
+          .slice(0, a.limit ?? 12)
+          .map((h) => ({ ...describeWord(lang, h.entry.word), ...(h.via ? { matchedForm: h.via } : {}) }));
+      },
+    },
+    {
+      name: 'inflect',
+      description: 'Get the correct form of a word for given features, e.g. the plural accusative of "river".',
+      inputSchema: { type: 'object', properties: { ...langProp, word: { type: 'string' }, features: featuresProp }, required: ['word'] },
+      run: (a) => {
+        const lang = L.load(a.language);
+        const w = findWord(lang, String(a.word));
+        const b = resolveBundle(lang, w, a.features);
+        const f = inflect(lang, w, b);
+        if (f.missing) return { word: describeWord(lang, w).word, features: bundleLabel(lang, b, 'name'), form: null, note: 'This form does not exist.' };
+        return { word: describeWord(lang, w).word, features: bundleLabel(lang, b, 'name'), form: spell(f.ipa, lang.orthography), ipa: f.ipa, irregular: f.overridden, gloss: f.morphemes.map((m) => m.gloss).join('-') };
+      },
+    },
+    {
+      name: 'paradigm',
+      description: 'Every inflected form of a word.',
+      inputSchema: { type: 'object', properties: { ...langProp, word: { type: 'string' } }, required: ['word'] },
+      run: (a) => {
+        const lang = L.load(a.language);
+        const w = findWord(lang, String(a.word));
+        return { ...describeWord(lang, w), forms: paradigm(lang, w).map((c) => ({ features: bundleLabel(lang, c.bundle, 'name') || 'base', form: c.form.missing ? null : spell(c.form.ipa, lang.orthography) })) };
+      },
+    },
+    {
+      name: 'analyze',
+      description: 'Gloss a text word by word: every possible reading of each word, with Leipzig glosses. Unknown words are marked.',
+      inputSchema: { type: 'object', properties: { ...langProp, text: { type: 'string' } }, required: ['text'] },
+      run: (a) => {
+        const lang = L.load(a.language);
+        const ctx = lemmaContext(lang);
+        return glossText(lang, String(a.text))
+          .filter((t) => t.text)
+          .map((t) => ({
+            word: t.text,
+            known: t.readings.length > 0,
+            readings: t.readings.map((r) => {
+              const w = ctx.byId.get(r.wordId);
+              return { dictionaryForm: w ? spell(effectiveLemma(w, ctx), lang.orthography) : '?', meaning: w ? primaryGloss(w) : '?', form: readingLabel(lang, r), gloss: r.morphemes.map((m) => m.gloss).join('-') };
+            }),
+          }));
+      },
+    },
+    {
+      name: 'check_sentence',
+      description: 'Check a sentence against the dictionary and grammar: unknown words, word order, case, agreement. Returns problems with suggested corrections and a gloss. Always check sentences before giving them to the user.',
+      inputSchema: { type: 'object', properties: { ...langProp, text: { type: 'string' } }, required: ['text'] },
+      run: (a) => {
+        const lang = L.load(a.language);
+        const r = checkSentence(lang, String(a.text));
+        return { ok: r.ok, gloss: r.gloss, problems: r.issues.map((i) => ({ severity: i.severity, word: i.token >= 0 ? r.tokens[i.token]?.text : undefined, message: i.message, suggestion: i.suggestion })) };
+      },
+    },
+    {
+      name: 'build_sentence',
+      description:
+        'Build a correct clause from words and roles. The engine applies word order, case, agreement and question/command/negation forms. Words can be given by spelling or English gloss. Example: {"verb": {"word": "see", "features": {"tense": "past"}}, "subject": {"word": "singer"}, "object": {"word": "river", "features": {"number": "plural"}, "adjectives": ["bright"]}}',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          ...langProp,
+          verb: phraseSchema,
+          subject: { ...phraseSchema, description: 'Leave out to drop the subject (the verb features then carry person).' },
+          object: phraseSchema,
+          indirect: phraseSchema,
+          location: phraseSchema,
+          instrument: phraseSchema,
+          adverbs: { type: 'array', items: { type: 'string' } },
+          negative: { type: 'boolean' },
+          mood: { type: 'string', enum: ['statement', 'question', 'command'] },
+        },
+        required: ['verb'],
+      },
+      run: (a) => {
+        const lang = L.load(a.language);
+        const spec: ClauseSpec = {
+          verb: phrase(lang, a.verb, 'v')!,
+          subject: phrase(lang, a.subject, 'n'),
+          object: phrase(lang, a.object, 'n'),
+          indirect: phrase(lang, a.indirect, 'n'),
+          location: phrase(lang, a.location, 'n'),
+          instrument: phrase(lang, a.instrument, 'n'),
+          adverbs: (a.adverbs ?? []).map((x: string) => ({ wordId: findWord(lang, x, 'adv').id })),
+          negative: !!a.negative,
+          mood: a.mood ?? 'statement',
+        };
+        const b = buildClause(lang, spec);
+        return { sentence: b.text, ipa: b.ipa, morphemes: b.morphs, gloss: b.gloss, ...(b.errors.length ? { errors: b.errors } : {}) };
+      },
+    },
+  ];
+}
+
+function runTool(tools: ToolDef[], name: string, args: unknown): { ok: boolean; result: unknown } {
+  const t = tools.find((x) => x.name === name);
+  if (!t) return { ok: false, result: `Unknown tool ${name}` };
+  try {
+    return { ok: true, result: t.run(args ?? {}) };
+  } catch (e) {
+    return { ok: false, result: e instanceof ToolError ? e.message : `Error: ${(e as Error).message}` };
+  }
+}
+
+const asText = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v, null, 1));
+
+// ------------------------------------------------------------------ routes
+
+const INSTRUCTIONS =
+  'Tools for writing in constructed languages made with Omnes Res. Start with language_overview. Choose words with lookup, build clauses with build_sentence (it applies word order, case and agreement), and run check_sentence on anything you write before showing it. Never invent words: if a word is missing, say so and suggest an English gloss the author could add.';
+
+export function registerAi(app: FastifyInstance, db: DatabaseSync, opts: { cookieAuthed: (req: FastifyRequest) => boolean }) {
+  initAiTables(db);
+  const tools = makeTools(db);
+  const allowed = (req: FastifyRequest) => opts.cookieAuthed(req) || tokenValid(db, req);
+
+  // ---- tokens (browser only)
+  app.get('/api/tokens', async () => db.prepare('SELECT id, name, created, last_used AS lastUsed FROM api_tokens ORDER BY created DESC').all());
+  app.post('/api/tokens', async (req) => {
+    const { name } = (req.body ?? {}) as { name?: string };
+    const token = 'omr_' + randomBytes(24).toString('base64url');
+    const id = randomUUID();
+    db.prepare('INSERT INTO api_tokens (id, name, hash, created) VALUES (?, ?, ?, ?)').run(id, String(name || 'Model').slice(0, 80), hashToken(token), Date.now());
+    return { id, token };
+  });
+  app.delete('/api/tokens/:id', async (req) => {
+    db.prepare('DELETE FROM api_tokens WHERE id = ?').run((req.params as { id: string }).id);
+    return { ok: true };
+  });
+
+  // ---- plain HTTP tools
+  app.get('/api/ai/tools', async () => tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })));
+  app.post('/api/ai/tools/:name', async (req, reply) => {
+    const r = runTool(tools, (req.params as { name: string }).name, req.body);
+    if (!r.ok) return reply.code(400).send({ error: r.result });
+    return r.result;
+  });
+
+  // ---- MCP (streamable HTTP, JSON responses)
+  const mcp = async (req: FastifyRequest, reply: FastifyReply) => {
+    if (!allowed(req)) return reply.code(401).header('WWW-Authenticate', 'Bearer').send({ error: 'Send an API token: Authorization: Bearer omr_…' });
+    const body = req.body as any;
+    const handle = (m: any) => {
+      if (!m || typeof m !== 'object') return { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid request' } };
+      if (m.id === undefined || m.id === null) return null; // notification
+      const ok = (result: unknown) => ({ jsonrpc: '2.0', id: m.id, result });
+      switch (m.method) {
+        case 'initialize': {
+          const supported = ['2025-06-18', '2025-03-26', '2024-11-05'];
+          const asked = m.params?.protocolVersion;
+          return ok({
+            protocolVersion: supported.includes(asked) ? asked : supported[0],
+            capabilities: { tools: { listChanged: false } },
+            serverInfo: { name: 'omnes-res', title: 'Omnes Res', version: VERSION },
+            instructions: INSTRUCTIONS,
+          });
+        }
+        case 'ping':
+          return ok({});
+        case 'tools/list':
+          return ok({ tools: tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })) });
+        case 'tools/call': {
+          const r = runTool(tools, m.params?.name, m.params?.arguments);
+          return ok({ content: [{ type: 'text', text: asText(r.result) }], isError: !r.ok });
+        }
+        case 'resources/list':
+          return ok({ resources: [] });
+        case 'prompts/list':
+          return ok({ prompts: [] });
+        default:
+          return { jsonrpc: '2.0', id: m.id, error: { code: -32601, message: `Method not found: ${m.method}` } };
+      }
+    };
+    const out = Array.isArray(body) ? body.map(handle).filter(Boolean) : handle(body);
+    if (!out || (Array.isArray(out) && out.length === 0)) return reply.code(202).send();
+    reply.header('Mcp-Session-Id', (req.headers['mcp-session-id'] as string) || randomUUID());
+    return reply.type('application/json').send(out);
+  };
+  app.post('/mcp', mcp);
+  app.get('/mcp', async (_req, reply) => reply.code(405).header('Allow', 'POST').send());
+  app.delete('/mcp', async (_req, reply) => reply.code(200).send());
+
+  // ---- model settings and chat proxy
+  const getModel = () => {
+    const row = db.prepare("SELECT value FROM meta WHERE key = 'ai_model'").get() as { value: string } | undefined;
+    return row ? (JSON.parse(row.value) as { baseUrl: string; model: string; apiKey?: string }) : { baseUrl: '', model: '' };
+  };
+  app.get('/api/ai/model', async () => {
+    const m = getModel();
+    return { baseUrl: m.baseUrl, model: m.model, hasKey: !!m.apiKey };
+  });
+  app.put('/api/ai/model', async (req) => {
+    const b = (req.body ?? {}) as { baseUrl?: string; model?: string; apiKey?: string | null };
+    const cur = getModel();
+    const next = {
+      baseUrl: String(b.baseUrl ?? cur.baseUrl).trim().replace(/\/+$/, ''),
+      model: String(b.model ?? cur.model).trim(),
+      apiKey: b.apiKey === null ? undefined : b.apiKey ? String(b.apiKey) : cur.apiKey,
+    };
+    db.prepare("INSERT INTO meta (key, value) VALUES ('ai_model', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(next));
+    return { ok: true };
+  });
+  app.get('/api/ai/models', async (_req, reply) => {
+    const m = getModel();
+    if (!m.baseUrl) return reply.code(400).send({ error: 'Set the model address first' });
+    try {
+      const r = await fetch(`${m.baseUrl}/models`, { headers: m.apiKey ? { Authorization: `Bearer ${m.apiKey}` } : {}, signal: AbortSignal.timeout(8000) });
+      const j = (await r.json()) as { data?: { id: string }[] };
+      return (j.data ?? []).map((x) => x.id);
+    } catch (e) {
+      return reply.code(502).send({ error: `Couldn’t reach ${m.baseUrl}: ${(e as Error).message}` });
+    }
+  });
+
+  app.post('/api/ai/chat', async (req, reply) => {
+    const { language, messages } = (req.body ?? {}) as { language?: string; messages?: { role: string; content: string }[] };
+    const m = getModel();
+    if (!m.baseUrl || !m.model) return reply.code(400).send({ error: 'Choose a model under AI & corpus first' });
+    const oaTools = tools
+      .filter((t) => t.name !== 'list_languages')
+      .map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.inputSchema } }));
+    let overview = '';
+    try {
+      overview = grammarSummary(loader(db).load(language), { maxWords: 250 });
+    } catch (e) {
+      return reply.code(400).send({ error: (e as Error).message });
+    }
+    const convo: any[] = [
+      {
+        role: 'system',
+        content: `${INSTRUCTIONS}\nThe language is ${language ? `“${language}”` : 'the only one on the server'}; pass it as "language" to every tool.\nWhen you give a translation, put each sentence of the language on its own line starting with "» ", followed by a line with the English.\n\n${overview}`,
+      },
+      ...(messages ?? []),
+    ];
+    const trace: { tool: string; args: unknown; result: string; ok: boolean }[] = [];
+    for (let round = 0; round < 10; round++) {
+      let res: Response;
+      try {
+        res = await fetch(`${m.baseUrl}/chat/completions`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...(m.apiKey ? { Authorization: `Bearer ${m.apiKey}` } : {}) },
+          body: JSON.stringify({ model: m.model, messages: convo, tools: oaTools, temperature: 0.4 }),
+          signal: AbortSignal.timeout(180_000),
+        });
+      } catch (e) {
+        return reply.code(502).send({ error: `Couldn’t reach the model at ${m.baseUrl}: ${(e as Error).message}`, trace });
+      }
+      if (!res.ok) return reply.code(502).send({ error: `The model answered ${res.status}: ${(await res.text()).slice(0, 400)}`, trace });
+      const j = (await res.json()) as any;
+      const msg = j.choices?.[0]?.message;
+      if (!msg) return reply.code(502).send({ error: 'The model sent no answer', trace });
+      convo.push(msg);
+      const calls = msg.tool_calls ?? [];
+      if (!calls.length) return { reply: msg.content ?? '', trace };
+      for (const c of calls) {
+        let args: unknown = {};
+        try {
+          args = JSON.parse(c.function?.arguments || '{}');
+        } catch {
+          /* keep {} */
+        }
+        if (args && typeof args === 'object' && !(args as any).language && language) (args as any).language = language;
+        const r = runTool(tools, c.function?.name, args);
+        const text = asText(r.result);
+        trace.push({ tool: c.function?.name, args, result: text.slice(0, 2000), ok: r.ok });
+        convo.push({ role: 'tool', tool_call_id: c.id, content: text });
+      }
+    }
+    return { reply: 'The model kept calling tools without answering. Try a simpler request.', trace };
+  });
+}

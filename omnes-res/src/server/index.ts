@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb } from './db';
 import { synthesize, ttsAvailable } from './tts';
+import { initAiTables, registerAi, tokenValid } from './ai';
 
 const PORT = Number(process.env.PORT ?? 8080);
 const DATA_DIR = resolve(process.env.DATA_DIR ?? './data');
@@ -15,6 +16,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const WEB_DIR = [join(here, '../web'), resolve('dist/web')].find((d) => existsSync(join(d, 'index.html')));
 
 const db = openDb(DATA_DIR);
+initAiTables(db);
 
 function meta(key: string, init: () => string): string {
   const row = db.prepare('SELECT value FROM meta WHERE key = ?').get(key) as { value: string } | undefined;
@@ -43,6 +45,7 @@ function authed(req: FastifyRequest): boolean {
 app.addHook('onRequest', async (req, reply) => {
   if (!req.url.startsWith('/api/')) return;
   if (req.url.startsWith('/api/session') || req.url.startsWith('/api/login') || req.url.startsWith('/api/health')) return;
+  if (req.url.startsWith('/api/ai/tools') && tokenValid(db, req)) return;
   if (!authed(req)) return reply.code(401).send({ error: 'Login required' });
 });
 
@@ -72,6 +75,8 @@ app.post('/api/logout', async (_req, reply) => {
   reply.clearCookie('omnes_session', { path: '/' });
   return { ok: true };
 });
+
+registerAi(app, db, { cookieAuthed: authed });
 
 // --------------------------------------------------------------- projects
 
