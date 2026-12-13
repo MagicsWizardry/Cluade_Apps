@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, Plus, Trash2, Wand2 } from 'lucide-react';
+import { AlertTriangle, ArrowDown, ArrowUp, Plus, Trash2, Wand2 } from 'lucide-react';
 import {
   BACKNESS, HEIGHTS, MANNERS, MODIFIERS, NATURAL_CLASSES, OTHER_CONSONANTS, PLACES, VOWELS,
   chartCell, describe, groupMembers, read, spell, uid, type LanguageDoc, type StressRule,
@@ -162,68 +162,108 @@ function CustomSound() {
 
 function Inventory({ lang }: { lang: LanguageDoc }) {
   const spellingOf = (ipa: string) => lang.orthography.entries.find((e) => e.ipa === ipa)?.spelling ?? '';
-  const total = lang.phonology.phonemes.reduce((s, p) => s + p.weight, 0) || 1;
+  const total = round1(lang.phonology.phonemes.reduce((s, p) => s + Math.max(0, p.weight), 0));
+  const off = lang.phonology.phonemes.length > 0 && Math.abs(total - 100) >= 0.05;
   return (
-    <div className="scroll-x">
-      <table className="tbl compact">
-        <thead>
-          <tr>
-            <th>Sound</th>
-            <th>Spelled</th>
-            <th style={{ minWidth: 150 }}>How common</th>
-            <th className="hide-mobile">Description</th>
-            <th />
-          </tr>
-        </thead>
-        <tbody>
-          {lang.phonology.phonemes.map((p, i) => (
-            <tr key={p.ipa}>
-              <td className="lang" style={{ fontSize: '1.15rem' }}>
-                <span className="row nowrap" style={{ gap: 4 }}>
-                  <PlayButton ipa={p.ipa} />
-                  {p.ipa}
-                </span>
-              </td>
-              <td>
-                <TextInput
-                  className="sm lang"
-                  value={spellingOf(p.ipa)}
-                  onChange={(v) =>
-                    update((d) => {
-                      const e = d.orthography.entries.find((x) => x.ipa === p.ipa);
-                      if (e) e.spelling = v;
-                      else d.orthography.entries.push({ ipa: p.ipa, spelling: v });
-                    })
-                  }
-                />
-              </td>
-              <td>
-                <div className="row nowrap">
-                  <input
-                    type="range"
-                    min={0}
-                    max={10}
-                    step={0.5}
-                    value={p.weight}
-                    aria-label={`Weight of ${p.ipa}`}
-                    onChange={(e) => update((d) => void (d.phonology.phonemes[i].weight = Number(e.target.value)), 'w' + p.ipa)}
-                  />
-                  <span className="tiny faint nowrap" style={{ width: 34 }}>
-                    {Math.round((p.weight / total) * 100)}%
-                  </span>
-                </div>
-              </td>
-              <td className="hide-mobile small muted">{describe(p.ipa)}</td>
-              <td>
-                <button className="btn ghost icon sm" onClick={() => toggleSound(p.ipa)} aria-label={`Remove ${p.ipa}`}>
-                  <Trash2 />
-                </button>
-              </td>
+    <div className="stack tight">
+      <div className="scroll-x">
+        <table className="tbl compact">
+          <thead>
+            <tr>
+              <th>Sound</th>
+              <th>Spelled</th>
+              <th style={{ minWidth: 150 }}>How common</th>
+              <th className="hide-mobile">Description</th>
+              <th />
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {lang.phonology.phonemes.map((p, i) => (
+              <tr key={p.ipa}>
+                <td className="lang" style={{ fontSize: '1.15rem' }}>
+                  <span className="row nowrap" style={{ gap: 4 }}>
+                    <PlayButton ipa={p.ipa} />
+                    {p.ipa}
+                  </span>
+                </td>
+                <td>
+                  <TextInput
+                    className="sm lang"
+                    value={spellingOf(p.ipa)}
+                    onChange={(v) =>
+                      update((d) => {
+                        const e = d.orthography.entries.find((x) => x.ipa === p.ipa);
+                        if (e) e.spelling = v;
+                        else d.orthography.entries.push({ ipa: p.ipa, spelling: v });
+                      })
+                    }
+                  />
+                </td>
+                <td>
+                  <PercentInput
+                    value={p.weight}
+                    label={`How common ${p.ipa} is, in percent`}
+                    onChange={(v) => update((d) => void (d.phonology.phonemes[i].weight = v), 'w' + p.ipa)}
+                  />
+                </td>
+                <td className="hide-mobile small muted">{describe(p.ipa)}</td>
+                <td>
+                  <button className="btn ghost icon sm" onClick={() => toggleSound(p.ipa)} aria-label={`Remove ${p.ipa}`}>
+                    <Trash2 />
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {off && (
+        <div className="banner" role="status">
+          <AlertTriangle style={{ width: 16, flex: 'none' }} />
+          <span style={{ flex: '1 1 160px' }}>These add up to {total}%, not 100%.</span>
+          <button className="btn sm" onClick={scaleTo100}>
+            Scale to 100%
+          </button>
+        </div>
+      )}
     </div>
+  );
+}
+
+const round1 = (n: number) => Math.round(n * 10) / 10;
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/** Rescale all weights so they add up to 100, keeping their proportions. */
+function scaleTo100() {
+  update((d) => {
+    const ps = d.phonology.phonemes;
+    const sum = ps.reduce((s, p) => s + Math.max(0, p.weight), 0);
+    for (const p of ps) p.weight = sum > 0 ? round2((Math.max(0, p.weight) / sum) * 100) : round2(100 / ps.length);
+  });
+}
+
+/** Typable percentage; keeps the text while typing so "0." or an empty box don't jump. */
+function PercentInput({ value, onChange, label }: { value: number; onChange: (v: number) => void; label: string }) {
+  const [text, setText] = useState<string | null>(null);
+  return (
+    <span className="row nowrap" style={{ gap: 4 }}>
+      <input
+        className="input sm"
+        style={{ width: 72, textAlign: 'right' }}
+        inputMode="decimal"
+        aria-label={label}
+        value={text ?? String(value)}
+        onFocus={(e) => e.target.select()}
+        onChange={(e) => {
+          const t = e.target.value.replace(',', '.');
+          setText(t);
+          const n = Number(t);
+          if (t.trim() !== '' && Number.isFinite(n) && n >= 0) onChange(round2(n));
+        }}
+        onBlur={() => setText(null)}
+      />
+      <span className="small muted">%</span>
+    </span>
   );
 }
 
@@ -476,7 +516,7 @@ export default function Phonology() {
             <div className="card-head">
               <div>
                 <h2>Your sounds</h2>
-                <p className="hint">Weights control how often the generator uses each sound.</p>
+                <p className="hint">Type how common each sound is, in percent. 0 means the generator never uses it.</p>
               </div>
               <PlaySequenceButton items={lang.phonology.phonemes.map((p) => p.ipa)} label="Hear all, one by one" />
             </div>
