@@ -127,7 +127,8 @@ export function sampleLanguage(projectId: string): LanguageDoc {
         {
           id: 'slot_case', name: 'Case',
           rules: [
-            { id: 'r3', when: { case: ['acc'] }, op: op('suffix', 'n') },
+            { id: 'r3', when: { case: ['acc'] }, condition: 'V#', op: op('suffix', 'n') },
+            { id: 'r3b', when: { case: ['acc'] }, op: op('suffix', 'en') },
             { id: 'r4', when: { case: ['gen'] }, op: op('suffix', 'ʃa') },
           ],
         },
@@ -197,7 +198,7 @@ export function migrate(doc: LanguageDoc): LanguageDoc {
   d.texts ??= [];
   d.soundChanges ??= [];
   d.generatorLocked ??= [];
-  d.grammar = { sandhi: [], derivations: [], compounds: [], ...d.grammar };
-  d.words = d.words.map((w) => ({ overrides: {}, stems: {}, tags: [], origin: { type: 'root' }, ...w }));
+  d.grammar = { ...d.grammar, sandhi: d.grammar.sandhi ?? [], derivations: d.grammar.derivations ?? [], compounds: d.grammar.compounds ?? [] };
+  d.words = d.words.map((w) => ({ ...w, overrides: w.overrides ?? {}, stems: w.stems ?? {}, tags: w.tags ?? [], origin: w.origin ?? { type: 'root' } }));
   return d;
 }

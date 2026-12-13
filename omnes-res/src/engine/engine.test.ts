@@ -80,7 +80,8 @@ describe('phonotactics', () => {
 describe('inflection', () => {
   it('suffix slots with stem conditions', () => {
     expect(form('w_talo', { number: 'pl', case: 'nom' })).toBe('talor');
-    expect(form('w_talo', { number: 'pl', case: 'acc' })).toBe('talorn');
+    expect(form('w_talo', { number: 'pl', case: 'acc' })).toBe('taloren');
+    expect(form('w_talo', { number: 'sg', case: 'acc' })).toBe('talon');
     expect(form('w_mirat', { number: 'pl', case: 'acc' })).toBe('miratʃin');
     expect(form('w_mirat', { number: 'sg', case: 'gen' })).toBe('miratʃa');
   });
@@ -133,7 +134,7 @@ describe('glossing and search', () => {
   it('searches both directions', () => {
     expect(searchDictionary(L, { query: 'river', direction: 'both' })[0].entry.word.id).toBe('w_mirat');
     expect(searchDictionary(L, { query: 'tal', direction: 'conlang' })[0].entry.word.id).toBe('w_talo');
-    expect(searchDictionary(L, { query: 'talorn', direction: 'conlang', includeForms: true })[0].entry.word.id).toBe('w_talo');
+    expect(searchDictionary(L, { query: 'taloren', direction: 'conlang', includeForms: true })[0].entry.word.id).toBe('w_talo');
     expect(searchDictionary(L, { query: '', direction: 'both', tagIds: ['tag_north'] }).length).toBe(1);
   });
 });

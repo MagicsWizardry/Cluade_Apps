@@ -1,0 +1,422 @@
+import { useMemo, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { AlertTriangle, ArrowLeft, GitBranch, Plus, Trash2, X } from 'lucide-react';
+import { Draft } from 'immer';
+import {
+  bundleLabel, effectiveLemma, inventory, lemmaContext, pronounce, primaryGloss, redundantOverrides, spell, uid, validate,
+  type Bundle, type FormResult, type Word,
+} from '../../engine';
+import { toast, update, useLang } from '../store';
+import { confirmDialog, Field, Modal, TextInput } from '../components/ui';
+import { PlayButton, Recordings, ScriptText, SoundInput, WordPicker } from '../components/lang';
+import { ParadigmTable } from '../components/Paradigm';
+import { newDerivedWord } from './WordBuilding';
+
+const TAG_COLORS = ['#5b5bd6', '#2f8f5b', '#b4690e', '#c2362f', '#0e7c86', '#8a3ffc', '#d6409f', '#6e6a5f'];
+
+function OverrideModal({ word, cell, onClose }: { word: Word; cell: { key: string; bundle: Bundle; form: FormResult }; onClose: () => void }) {
+  const lang = useLang();
+  const [v, setV] = useState(cell.form.overridden ? cell.form.ipa : cell.form.regular);
+  const set = (val: string | null) => {
+    update((d) => {
+      const w = d.words.find((x) => x.id === word.id)!;
+      if (val === null) delete w.overrides[cell.key];
+      else w.overrides[cell.key] = val;
+      w.updated = Date.now();
+    });
+    onClose();
+  };
+  return (
+    <Modal
+      title={bundleLabel(lang, cell.bundle, 'name')}
+      onClose={onClose}
+      footer={
+        <>
+          {cell.form.overridden && (
+            <button className="btn" onClick={() => set(null)}>
+              Back to regular
+            </button>
+          )}
+          <button className="btn" onClick={() => set('')}>
+            Form doesn’t exist
+          </button>
+          <button className="btn primary" onClick={() => set(v)} disabled={v === cell.form.regular && !cell.form.overridden}>
+            Save as irregular
+          </button>
+        </>
+      }
+    >
+      <div className="stack">
+        <p className="muted small">
+          Regular form: <b className="lang">{spell(cell.form.regular, lang.orthography)}</b> <span className="ipa">/{cell.form.regular}/</span>
+        </p>
+        {cell.form.steps.length > 0 && (
+          <div className="hint">
+            {cell.form.steps.map((s, i) => (
+              <div key={i}>
+                {s.before.replace(/\+/g, '-')} → {s.after.replace(/\+/g, '-')} ({s.rule})
+              </div>
+            ))}
+          </div>
+        )}
+        <Field label="Irregular form">
+          <SoundInput value={v} onChange={setV} autoFocus onEnter={() => set(v)} />
+        </Field>
+      </div>
+    </Modal>
+  );
+}
+
+function Tags({ word }: { word: Word }) {
+  const lang = useLang();
+  const [name, setName] = useState('');
+  const toggle = (id: string) =>
+    update((d) => {
+      const w = d.words.find((x) => x.id === word.id)!;
+      w.tags = w.tags.includes(id) ? w.tags.filter((t) => t !== id) : [...w.tags, id];
+    });
+  const create = () => {
+    const n = name.trim();
+    if (!n) return;
+    const existing = lang.tags.find((t) => t.name.toLowerCase() === n.toLowerCase());
+    if (existing) {
+      if (!word.tags.includes(existing.id)) toggle(existing.id);
+    } else {
+      const id = uid('tag_');
+      update((d) => {
+        d.tags.push({ id, name: n, color: TAG_COLORS[d.tags.length % TAG_COLORS.length] });
+        d.words.find((x) => x.id === word.id)!.tags.push(id);
+      });
+    }
+    setName('');
+  };
+  return (
+    <div className="stack tight">
+      <div className="chips">
+        {lang.tags.map((t) => (
+          <button key={t.id} className={'chip' + (word.tags.includes(t.id) ? ' on' : '')} onClick={() => toggle(t.id)}>
+            <span className="tag-dot" style={{ background: t.color }} /> {t.name}
+          </button>
+        ))}
+      </div>
+      <div className="row nowrap">
+        <input className="input sm" value={name} placeholder="New tag (e.g. archaic, coastal dialect)" onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && create()} />
+        <button className="btn sm" onClick={create} disabled={!name.trim()}>
+          <Plus /> Tag
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function WordEditor({ word, onBack }: { word: Word; onBack?: () => void }) {
+  const lang = useLang();
+  const nav = useNavigate();
+  const [cell, setCell] = useState<{ key: string; bundle: Bundle; form: FormResult } | null>(null);
+  const ctx = useMemo(() => lemmaContext(lang), [lang]);
+  const inv = inventory(lang);
+  const lemma = effectiveLemma(word, ctx);
+  const issues = validate(lemma, lang, inv);
+  const pron = pronounce(lemma, lang, inv);
+  const pos = lang.grammar.partsOfSpeech.find((p) => p.id === word.posId);
+  const classes = lang.grammar.classes.filter((c) => c.posId === word.posId);
+  const cls = lang.grammar.classes.find((c) => c.id === word.classId);
+  const children = lang.words.filter((w) => (w.origin.type === 'derived' && w.origin.sourceId === word.id) || (w.origin.type === 'compound' && w.origin.sourceIds.includes(word.id)));
+  const derivations = lang.grammar.derivations.filter((d) => d.fromPosId === word.posId);
+  const redundant = useMemo(() => redundantOverrides(lang, word), [lang, word]);
+  const origin = word.origin;
+  const src = origin.type === 'derived' ? lang.words.find((w) => w.id === origin.sourceId) : undefined;
+  const parts = origin.type === 'compound' ? origin.sourceIds.map((id) => lang.words.find((w) => w.id === id)) : [];
+
+  const edit = (fn: (w: Draft<Word>) => void, key?: string) =>
+    update((d) => {
+      const w = d.words.find((x) => x.id === word.id);
+      if (w) {
+        fn(w);
+        w.updated = Date.now();
+      }
+    }, key ? key + word.id : undefined);
+
+  const remove = async () => {
+    const msg = children.length ? `Delete this word? ${children.length} words are built from it; they’ll keep their current form.` : 'Delete this word?';
+    if (!(await confirmDialog(msg, { danger: true, ok: 'Delete' }))) return;
+    update((d) => {
+      const c2 = lemmaContext(lang);
+      for (const ch of d.words) {
+        if (children.some((c) => c.id === ch.id)) {
+          ch.lemma = effectiveLemma(ch as Word, c2);
+          ch.lemmaAuto = false;
+        }
+      }
+      d.words = d.words.filter((w) => w.id !== word.id);
+    });
+    toast('Word deleted');
+    nav(`/l/${lang.id}/dictionary`);
+  };
+
+  const derive = (ruleId: string) => {
+    const rule = lang.grammar.derivations.find((d) => d.id === ruleId)!;
+    const w = newDerivedWord(rule, word, lang.grammar.classes);
+    update((d) => {
+      d.words.push(w);
+      d.words[d.words.length - 1].lemma = effectiveLemma(w, lemmaContext({ ...lang, words: [...lang.words, w] }));
+    });
+    nav(`/l/${lang.id}/dictionary/${w.id}`);
+  };
+
+  return (
+    <div className="stack">
+      <div className="card stack">
+        <div className="row between top">
+          <div className="row top" style={{ gap: 6 }}>
+            {onBack && (
+              <button className="btn ghost icon show-mobile" onClick={onBack} aria-label="Back to list">
+                <ArrowLeft />
+              </button>
+            )}
+            <div className="stack tight">
+              <div className="row" style={{ gap: 10 }}>
+                <span className="lang" style={{ fontSize: '2rem', fontWeight: 700, lineHeight: 1.1 }}>
+                  {spell(lemma, lang.orthography) || '—'}
+                </span>
+                <PlayButton ipa={pron.text} word={word} size="md" />
+              </div>
+              <div className="row">
+                <span className="ipa">/{pron.text}/</span>
+                {pos && <span className="chip">{pos.name}</span>}
+                {lang.scripts.map((s) => (
+                  <ScriptText key={s.id} script={s} ipa={lemma} lang={lang} size={26} />
+                ))}
+              </div>
+            </div>
+          </div>
+          <button className="btn ghost danger icon" onClick={remove} aria-label="Delete word" title="Delete word">
+            <Trash2 />
+          </button>
+        </div>
+        {issues.length > 0 && (
+          <div className="banner">
+            <AlertTriangle style={{ width: 16 }} />
+            {issues.map((i) => i.message).join(' · ')}
+          </div>
+        )}
+        <div className="fields">
+          <Field label={word.lemmaAuto ? 'Word (built automatically)' : 'Word'}>
+            {word.lemmaAuto ? (
+              <div className="row nowrap">
+                <span className="lang input" style={{ display: 'flex', alignItems: 'center', background: 'var(--bg-2)' }}>
+                  {spell(lemma, lang.orthography)}
+                </span>
+                <button className="btn sm" onClick={() => edit((w) => {
+                  w.lemma = lemma;
+                  w.lemmaAuto = false;
+                })}>
+                  Edit
+                </button>
+              </div>
+            ) : (
+              <SoundInput value={word.lemma} onChange={(v) => edit((w) => void (w.lemma = v), 'lemma')} />
+            )}
+          </Field>
+          <Field label="Part of speech">
+            <select className="input" value={word.posId} onChange={(e) => edit((w) => {
+              w.posId = e.target.value;
+              w.classId = lang.grammar.classes.find((c) => c.posId === e.target.value)?.id;
+            })}>
+              {lang.grammar.partsOfSpeech.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Inflection class">
+            <select className="input" value={word.classId ?? ''} onChange={(e) => edit((w) => void (w.classId = e.target.value || undefined))}>
+              <option value="">none (doesn’t inflect)</option>
+              {classes.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+        </div>
+      </div>
+
+      <div className="card stack">
+        <div className="card-head">
+          <h3>Meanings</h3>
+        </div>
+        {word.meanings.map((m, i) => (
+          <div key={i} className="rule-row">
+            <div className="fields">
+              <Field label={i === 0 ? 'Gloss (short, used in translations)' : 'Gloss'}>
+                <TextInput value={m.gloss} onChange={(v) => edit((w) => void (w.meanings[i].gloss = v))} placeholder="e.g. river" />
+              </Field>
+              <Field label="Definition / notes">
+                <TextInput value={m.definition ?? ''} onChange={(v) => edit((w) => void (w.meanings[i].definition = v))} placeholder="optional" />
+              </Field>
+            </div>
+            {word.meanings.length > 1 && (
+              <button className="btn ghost icon sm" style={{ marginTop: 22 }} aria-label="Remove meaning" onClick={() => edit((w) => void w.meanings.splice(i, 1))}>
+                <X />
+              </button>
+            )}
+          </div>
+        ))}
+        <button className="btn sm ghost" style={{ alignSelf: 'flex-start' }} onClick={() => edit((w) => void w.meanings.push({ gloss: '' }))}>
+          <Plus /> Another meaning
+        </button>
+        <Field label="Tags">
+          <Tags word={word} />
+        </Field>
+        <Field label="Notes">
+          <TextInput multiline value={word.notes ?? ''} onChange={(v) => edit((w) => void (w.notes = v))} placeholder="Usage, etymology, example sentences…" />
+        </Field>
+      </div>
+
+      {cls && pos && pos.categoryIds.length > 0 && (
+        <div className="card stack">
+          <div className="card-head">
+            <div>
+              <h3>Forms</h3>
+              <p className="hint">Generated from “{cls.name}”. Tap a form to make it irregular; irregular forms are highlighted.</p>
+            </div>
+            {redundant.length > 0 && (
+              <button className="btn sm" onClick={() => edit((w) => redundant.forEach((k) => delete w.overrides[k]))}>
+                Clear {redundant.length} irregular forms that match the rules
+              </button>
+            )}
+          </div>
+          <ParadigmTable lang={lang} word={word} onCellClick={(key, bundle, form) => setCell({ key, bundle, form })} />
+          {cls.stems.length > 0 && (
+            <div className="fields">
+              {cls.stems.map((s) => (
+                <Field key={s.id} label={s.name} hint="leave empty to use the default">
+                  <SoundInput
+                    size="sm"
+                    value={word.stems?.[s.id] ?? ''}
+                    onChange={(v) => edit((w) => {
+                      w.stems ??= {};
+                      if (v) w.stems[s.id] = v;
+                      else delete w.stems[s.id];
+                    }, 'stem' + s.id)}
+                  />
+                </Field>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="card stack">
+        <h3>Pronunciation</h3>
+        <div className="row">
+          <span className="ipa" style={{ fontSize: '1.15rem' }}>
+            [{pron.text}]
+          </span>
+          {!pron.exact && <span className="hint">(syllables estimated)</span>}
+        </div>
+        <Recordings word={word} />
+      </div>
+
+      <div className="card stack">
+        <div className="row">
+          <GitBranch style={{ width: 17 }} />
+          <h3>Word family</h3>
+        </div>
+        {origin.type === 'derived' && (
+          <p className="small">
+            Derived from{' '}
+            {src ? (
+              <Link to={`/l/${lang.id}/dictionary/${src.id}`} className="lang">
+                {spell(effectiveLemma(src, ctx), lang.orthography)}
+              </Link>
+            ) : (
+              'a deleted word'
+            )}{' '}
+            with “{lang.grammar.derivations.find((d) => d.id === origin.ruleId)?.name ?? '?'}”.
+          </p>
+        )}
+        {origin.type === 'compound' && (
+          <p className="small">
+            Compound of{' '}
+            {parts.map((p, i) => (
+              <span key={i}>
+                {i > 0 && ' + '}
+                {p ? (
+                  <Link to={`/l/${lang.id}/dictionary/${p.id}`} className="lang">
+                    {spell(effectiveLemma(p, ctx), lang.orthography)}
+                  </Link>
+                ) : (
+                  '?'
+                )}
+              </span>
+            ))}
+            .
+          </p>
+        )}
+        {origin.type === 'inherited' && <p className="small">Inherited through {origin.history.length} sound changes.</p>}
+        {(origin.type === 'derived' || origin.type === 'compound') && (
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={!!word.lemmaAuto}
+              onChange={(e) => edit((w) => {
+                if (e.target.checked) w.lemmaAuto = true;
+                else {
+                  w.lemma = lemma;
+                  w.lemmaAuto = false;
+                }
+              })}
+            />
+            Keep the form in sync with its source words and rules
+          </label>
+        )}
+        {origin.type === 'root' && (
+          <div className="stack tight">
+            <span className="small muted">A root word. Mark it as a compound:</span>
+            <WordPicker
+              placeholder="first part…"
+              exclude={[word.id]}
+              onPick={(p) => {
+                const pat = lang.grammar.compounds[0];
+                if (!pat) return toast('Add a compound pattern under Word-building first');
+                edit((w) => {
+                  w.origin = { type: 'compound', patternId: pat.id, sourceIds: [p.id] };
+                  w.lemmaAuto = false;
+                });
+              }}
+            />
+          </div>
+        )}
+        {origin.type === 'compound' && !word.lemmaAuto && (
+          <WordPicker placeholder="add another part…" exclude={[word.id]} onPick={(p) => edit((w) => void (w.origin.type === 'compound' && w.origin.sourceIds.push(p.id)))} />
+        )}
+        {children.length > 0 && (
+          <div className="stack tight">
+            <span className="label">Built from this word</span>
+            <div className="chips">
+              {children.map((c) => (
+                <Link key={c.id} to={`/l/${lang.id}/dictionary/${c.id}`} className="chip on" style={{ textDecoration: 'none' }}>
+                  <span className="lang">{spell(effectiveLemma(c, ctx), lang.orthography)}</span> {primaryGloss(c)}
+                </Link>
+              ))}
+            </div>
+          </div>
+        )}
+        {derivations.length > 0 && (
+          <div className="row">
+            <span className="small muted">Derive:</span>
+            {derivations.map((d) => (
+              <button key={d.id} className="chip" onClick={() => derive(d.id)}>
+                <Plus /> {d.name}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      {cell && <OverrideModal word={word} cell={cell} onClose={() => setCell(null)} />}
+    </div>
+  );
+}

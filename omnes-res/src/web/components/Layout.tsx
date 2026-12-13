@@ -1,0 +1,215 @@
+import { useEffect, useState } from 'react';
+import { Link, NavLink, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom';
+import {
+  AudioLines, BookOpen, Boxes, Dices, Download, FolderOpen, GitBranch, Grid3x3, LayoutDashboard, Menu, PenTool,
+  Redo2, ScrollText, Sparkles, Undo2, Moon, Sun, Type, LogOut,
+} from 'lucide-react';
+import { useStore } from '../store';
+import { api } from '../api';
+import { CharPaletteButton } from './lang';
+import { Modal } from './ui';
+
+const SECTIONS = [
+  { path: '', label: 'Overview', icon: LayoutDashboard },
+  { path: 'phonology', label: 'Sounds & spelling', icon: AudioLines },
+  { path: 'generator', label: 'Word generator', icon: Sparkles },
+  { path: 'grammar', label: 'Grammar', icon: Grid3x3 },
+  { path: 'word-building', label: 'Word-building', icon: GitBranch },
+  { path: 'dictionary', label: 'Dictionary', icon: BookOpen },
+  { path: 'scratchpad', label: 'Translation', icon: ScrollText },
+  { path: 'scripts', label: 'Scripts', icon: PenTool },
+  { path: 'quiz', label: 'Quiz', icon: Dices },
+  { path: 'export', label: 'Export & history', icon: Download },
+];
+const MOBILE_TABS = ['dictionary', 'grammar', 'generator', 'scratchpad'];
+
+function SaveIndicator() {
+  const s = useStore((x) => x.saveState);
+  const saveNow = useStore((x) => x.saveNow);
+  const reload = useStore((x) => x.reloadFromServer);
+  const label = { saved: 'Saved', dirty: 'Unsaved', saving: 'Saving…', error: 'Save failed', conflict: 'Changed elsewhere', offline: 'Offline — retrying' }[s];
+  return (
+    <span className={'save-state ' + s}>
+      <span className="dot" />
+      <span className="hide-mobile">{label}</span>
+      {s === 'error' && (
+        <button className="btn sm" onClick={() => saveNow()}>
+          Retry
+        </button>
+      )}
+      {s === 'conflict' && (
+        <>
+          <button className="btn sm" onClick={() => reload()}>
+            Load theirs
+          </button>
+          <button className="btn sm" onClick={() => saveNow(true)}>
+            Keep mine
+          </button>
+        </>
+      )}
+    </span>
+  );
+}
+
+function LanguageSwitcher() {
+  const projects = useStore((s) => s.projects);
+  const loadProjects = useStore((s) => s.loadProjects);
+  const lang = useStore((s) => s.lang);
+  const nav = useNavigate();
+  const loc = useLocation();
+  useEffect(() => {
+    if (!projects) loadProjects().catch(() => {});
+  }, [projects, loadProjects]);
+  if (!lang || !projects) return null;
+  const project = projects.find((p) => p.id === lang.projectId);
+  const section = loc.pathname.split('/')[3] ?? '';
+  return (
+    <select
+      className="input sm lang-switch"
+      value={lang.id}
+      aria-label="Switch language"
+      onChange={(e) => nav(`/l/${e.target.value}/${section === 'print' ? '' : section}`)}
+    >
+      {(project?.languages ?? [{ id: lang.id, name: lang.name }]).map((l) => (
+        <option key={l.id} value={l.id}>
+          {l.id === lang.id ? lang.name : l.name}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+export function Layout() {
+  const { langId } = useParams();
+  const lang = useStore((s) => s.lang);
+  const past = useStore((s) => s.past.length);
+  const future = useStore((s) => s.future.length);
+  const undo = useStore((s) => s.undo);
+  const redo = useStore((s) => s.redo);
+  const theme = useStore((s) => s.prefs.theme);
+  const setPrefs = useStore((s) => s.setPrefs);
+  const session = useStore((s) => s.session);
+  const projects = useStore((s) => s.projects);
+  const loc = useLocation();
+  const [more, setMore] = useState(false);
+  useEffect(() => setMore(false), [loc.pathname]);
+  const inLang = !!langId && !!lang;
+  const base = `/l/${langId}`;
+  const current = SECTIONS.find((s) => s.path && loc.pathname.startsWith(`${base}/${s.path}`)) ?? (inLang ? SECTIONS[0] : null);
+  const project = projects?.find((p) => p.id === lang?.projectId);
+  const dark = document.documentElement.dataset.theme === 'dark';
+
+  return (
+    <div className="app">
+      <aside className="sidebar">
+        <Link to="/" className="brand">
+          <img src="/icon.svg" alt="" /> Omnes Res
+        </Link>
+        <NavLink to="/" end className="nav-link">
+          <FolderOpen /> Projects
+        </NavLink>
+        {inLang && (
+          <>
+            <div className="nav-section">{project?.name ?? 'Language'}</div>
+            <LanguageSwitcher />
+            {SECTIONS.map((s) => (
+              <NavLink key={s.path} to={s.path ? `${base}/${s.path}` : base} end={!s.path} className="nav-link">
+                <s.icon /> {s.label}
+              </NavLink>
+            ))}
+          </>
+        )}
+        <div className="nav-section">Tools</div>
+        <NavLink to="/characters" className="nav-link">
+          <Type /> Characters
+        </NavLink>
+        <div style={{ flex: 1 }} />
+        <div className="row" style={{ padding: '0 6px' }}>
+          <button className="btn ghost sm" onClick={() => setPrefs({ theme: dark ? 'light' : 'dark' })} title="Toggle dark mode">
+            {dark ? <Sun /> : <Moon />} {dark ? 'Light' : 'Dark'}
+          </button>
+          {theme !== 'auto' && (
+            <button className="btn ghost sm" onClick={() => setPrefs({ theme: 'auto' })}>
+              Auto
+            </button>
+          )}
+          {session?.authRequired && (
+            <button className="btn ghost sm" onClick={() => api.logout().then(() => location.reload())} title="Log out">
+              <LogOut />
+            </button>
+          )}
+        </div>
+      </aside>
+      <div className="main">
+        <header className="topbar">
+          <Link to={inLang ? base : '/'} className="show-mobile" aria-label="Home">
+            <img src="/icon.svg" width={26} height={26} alt="" />
+          </Link>
+          <div className="title grow">
+            {inLang ? (
+              <>
+                <span className="lang">{lang.name}</span>
+                {current && <span className="faint"> · {current.label}</span>}
+              </>
+            ) : loc.pathname === '/characters' ? (
+              'Characters'
+            ) : (
+              'Projects'
+            )}
+          </div>
+          {inLang && (
+            <>
+              <button className="btn ghost icon" disabled={!past} onClick={undo} title="Undo (Ctrl+Z)" aria-label="Undo">
+                <Undo2 />
+              </button>
+              <button className="btn ghost icon" disabled={!future} onClick={redo} title="Redo (Ctrl+Shift+Z)" aria-label="Redo">
+                <Redo2 />
+              </button>
+            </>
+          )}
+          <CharPaletteButton />
+          {inLang && <SaveIndicator />}
+        </header>
+        <Outlet />
+      </div>
+      {inLang && (
+        <nav className="tabbar" aria-label="Sections">
+          {MOBILE_TABS.map((p) => {
+            const s = SECTIONS.find((x) => x.path === p)!;
+            return (
+              <NavLink key={p} to={`${base}/${p}`} className={({ isActive }) => (isActive ? 'active' : '')}>
+                <s.icon />
+                {s.label.split(' ')[0]}
+              </NavLink>
+            );
+          })}
+          <button onClick={() => setMore(true)} className={more ? 'active' : ''}>
+            <Menu />
+            More
+          </button>
+        </nav>
+      )}
+      {more && inLang && (
+        <Modal title={lang.name} onClose={() => setMore(false)}>
+          <div className="stack tight">
+            <LanguageSwitcher />
+            {SECTIONS.map((s) => (
+              <NavLink key={s.path} to={s.path ? `${base}/${s.path}` : base} end={!s.path} className="nav-link">
+                <s.icon /> {s.label}
+              </NavLink>
+            ))}
+            <NavLink to="/characters" className="nav-link">
+              <Type /> Characters
+            </NavLink>
+            <NavLink to="/" end className="nav-link">
+              <Boxes /> All projects
+            </NavLink>
+            <button className="nav-link" style={{ border: 0, background: 'none', textAlign: 'left' }} onClick={() => setPrefs({ theme: dark ? 'light' : 'dark' })}>
+              {dark ? <Sun /> : <Moon />} {dark ? 'Light mode' : 'Dark mode'}
+            </button>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}

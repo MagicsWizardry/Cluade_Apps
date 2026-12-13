@@ -1,0 +1,644 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { produce, Draft } from 'immer';
+import { ArrowDown, ArrowUp, Eye, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import {
+  bundleLabel, diffSnapshots, parseBundleKey, posCategories, snapshotForms, spell, uid, dictionaryEntries,
+  type FormChange, type Grammar as GrammarT, type InflectionClass, type InflectionRule, type LanguageDoc, type Word,
+} from '../../engine';
+import { update, useLang, useStore } from '../store';
+import { confirmDialog, Field, Modal, Seg, TextInput, useDebounced } from '../components/ui';
+import { RuleListEditor } from '../components/RuleEditor';
+import { ParadigmTable } from '../components/Paradigm';
+import { OpEditor } from '../components/OpEditor';
+import { SoundInput } from '../components/lang';
+
+type Tab = 'categories' | 'pos' | 'classes' | 'sandhi';
+type Edit = (fn: (g: Draft<GrammarT>) => void) => void;
+
+function computeChanges(lang: LanguageDoc, draft: GrammarT): FormChange[] {
+  return diffSnapshots(snapshotForms(lang), snapshotForms({ ...lang, grammar: draft }));
+}
+
+// --------------------------------------------------------------- categories
+
+function Categories({ g, edit }: { g: GrammarT; edit: Edit }) {
+  return (
+    <div className="stack">
+      <p className="hint">Categories are the things words inflect for. Each value gets a short gloss abbreviation used in interlinear glosses (Leipzig style: ACC, PL, 1…).</p>
+      <div className="grid">
+        {g.categories.map((c, ci) => (
+          <div key={c.id} className="card flat stack tight">
+            <div className="row nowrap">
+              <div className="grow">
+                <TextInput value={c.name} onChange={(v) => edit((d) => void (d.categories[ci].name = v))} ariaLabel="Category name" />
+              </div>
+              <button
+                className="btn ghost icon sm"
+                aria-label="Delete category"
+                onClick={async () => {
+                  if (await confirmDialog(`Delete the category “${c.name}”? Words lose these forms.`, { danger: true, ok: 'Delete' }))
+                    edit((d) => {
+                      d.categories.splice(ci, 1);
+                      for (const p of d.partsOfSpeech) p.categoryIds = p.categoryIds.filter((x) => x !== c.id);
+                    });
+                }}
+              >
+                <Trash2 />
+              </button>
+            </div>
+            {c.values.map((v, vi) => (
+              <div key={v.id} className="row nowrap">
+                <div className="grow">
+                  <TextInput className="sm" value={v.name} onChange={(x) => edit((d) => void (d.categories[ci].values[vi].name = x))} ariaLabel="Value name" />
+                </div>
+                <div style={{ width: 80 }}>
+                  <TextInput className="sm mono" value={v.abbr} onChange={(x) => edit((d) => void (d.categories[ci].values[vi].abbr = x.toUpperCase()))} ariaLabel="Abbreviation" />
+                </div>
+                <button className="btn ghost icon sm" aria-label="Move up" disabled={vi === 0} onClick={() => edit((d) => {
+                  const vs = d.categories[ci].values;
+                  [vs[vi - 1], vs[vi]] = [vs[vi], vs[vi - 1]];
+                })}>
+                  <ArrowUp />
+                </button>
+                <button className="btn ghost icon sm" aria-label="Delete value" onClick={() => edit((d) => void d.categories[ci].values.splice(vi, 1))}>
+                  <Trash2 />
+                </button>
+              </div>
+            ))}
+            <button
+              className="btn sm ghost"
+              style={{ alignSelf: 'flex-start' }}
+              onClick={() => edit((d) => void d.categories[ci].values.push({ id: uid('v_'), name: 'new value', abbr: 'NEW' }))}
+            >
+              <Plus /> Value
+            </button>
+          </div>
+        ))}
+      </div>
+      <div className="row">
+        <span className="label">Add:</span>
+        {[
+          ['Number', [['singular', 'SG'], ['plural', 'PL']]],
+          ['Case', [['nominative', 'NOM'], ['accusative', 'ACC'], ['genitive', 'GEN'], ['dative', 'DAT']]],
+          ['Gender', [['masculine', 'M'], ['feminine', 'F'], ['neuter', 'N']]],
+          ['Tense', [['present', 'PRS'], ['past', 'PST'], ['future', 'FUT']]],
+          ['Aspect', [['perfective', 'PFV'], ['imperfective', 'IPFV']]],
+          ['Mood', [['indicative', 'IND'], ['subjunctive', 'SBJV'], ['imperative', 'IMP']]],
+          ['Person', [['first', '1'], ['second', '2'], ['third', '3']]],
+          ['Definiteness', [['definite', 'DEF'], ['indefinite', 'INDF']]],
+          ['Degree', [['positive', 'POS'], ['comparative', 'CMPR'], ['superlative', 'SUPL']]],
+        ]
+          .filter(([n]) => !g.categories.some((c) => c.name === n))
+          .map(([n, vals]) => (
+            <button
+              key={n as string}
+              className="chip"
+              onClick={() => edit((d) => void d.categories.push({ id: uid('cat_'), name: n as string, values: (vals as string[][]).map(([name, abbr]) => ({ id: uid('v_'), name, abbr })) }))}
+            >
+              <Plus /> {n as string}
+            </button>
+          ))}
+        <button className="chip" onClick={() => edit((d) => void d.categories.push({ id: uid('cat_'), name: 'New category', values: [{ id: uid('v_'), name: 'value', abbr: 'VAL' }] }))}>
+          <Plus /> Custom
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------ parts of speech
+
+function PartsOfSpeech({ g, edit, lang }: { g: GrammarT; edit: Edit; lang: LanguageDoc }) {
+  return (
+    <div className="stack">
+      <p className="hint">Pick which categories each part of speech inflects for. The order sets the layout of inflection tables (first = rows, second = columns).</p>
+      {g.partsOfSpeech.map((p, pi) => {
+        const n = lang.words.filter((w) => w.posId === p.id).length;
+        return (
+          <div key={p.id} className="card flat stack tight">
+            <div className="row">
+              <div style={{ flex: '2 1 160px' }}>
+                <TextInput value={p.name} onChange={(v) => edit((d) => void (d.partsOfSpeech[pi].name = v))} ariaLabel="Name" />
+              </div>
+              <div style={{ width: 90 }}>
+                <TextInput className="mono" value={p.abbr} onChange={(v) => edit((d) => void (d.partsOfSpeech[pi].abbr = v))} ariaLabel="Abbreviation" />
+              </div>
+              <span className="hint">{n} words</span>
+              <button
+                className="btn ghost icon sm"
+                aria-label="Delete"
+                disabled={n > 0}
+                title={n > 0 ? 'Words use this part of speech' : 'Delete'}
+                onClick={() => edit((d) => void d.partsOfSpeech.splice(pi, 1))}
+              >
+                <Trash2 />
+              </button>
+            </div>
+            <div className="chips">
+              {p.categoryIds.map((cid, i) => {
+                const c = g.categories.find((x) => x.id === cid);
+                if (!c) return null;
+                return (
+                  <span key={cid} className="chip on">
+                    {i + 1}. {c.name}
+                    {i > 0 && (
+                      <button className="x" aria-label="Move earlier" onClick={() => edit((d) => {
+                        const ids = d.partsOfSpeech[pi].categoryIds;
+                        [ids[i - 1], ids[i]] = [ids[i], ids[i - 1]];
+                      })}>
+                        <ArrowUp />
+                      </button>
+                    )}
+                    <button className="x" aria-label="Remove" onClick={() => edit((d) => void (d.partsOfSpeech[pi].categoryIds = d.partsOfSpeech[pi].categoryIds.filter((x) => x !== cid)))}>
+                      ×
+                    </button>
+                  </span>
+                );
+              })}
+              {g.categories
+                .filter((c) => !p.categoryIds.includes(c.id))
+                .map((c) => (
+                  <button key={c.id} className="chip" onClick={() => edit((d) => void d.partsOfSpeech[pi].categoryIds.push(c.id))}>
+                    <Plus /> {c.name}
+                  </button>
+                ))}
+            </div>
+          </div>
+        );
+      })}
+      <button className="btn sm" style={{ alignSelf: 'flex-start' }} onClick={() => edit((d) => void d.partsOfSpeech.push({ id: uid('pos_'), name: 'New part of speech', abbr: 'x', categoryIds: [] }))}>
+        <Plus /> Part of speech
+      </button>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ classes
+
+const CONDITIONS = [
+  { value: '', label: 'any stem' },
+  { value: 'V#', label: 'ends in a vowel' },
+  { value: 'C#', label: 'ends in a consonant' },
+  { value: '#V', label: 'starts with a vowel' },
+  { value: '#C', label: 'starts with a consonant' },
+];
+
+function RuleEditor({ rule, cls, g, onChange, onDelete, onMove }: {
+  rule: InflectionRule;
+  cls: InflectionClass;
+  g: GrammarT;
+  onChange: (r: InflectionRule) => void;
+  onDelete: () => void;
+  onMove: (d: -1 | 1) => void;
+}) {
+  const pos = g.partsOfSpeech.find((p) => p.id === cls.posId);
+  const cats = pos ? pos.categoryIds.map((id) => g.categories.find((c) => c.id === id)!).filter(Boolean) : [];
+  const custom = rule.condition && !CONDITIONS.some((c) => c.value === rule.condition);
+  return (
+    <div className="rule-card stack tight">
+      <div className="row between">
+        <span className="label">When</span>
+        <div className="row nowrap" style={{ gap: 0 }}>
+          <button className="btn ghost icon sm" onClick={() => onMove(-1)} aria-label="Move up">
+            <ArrowUp />
+          </button>
+          <button className="btn ghost icon sm" onClick={() => onMove(1)} aria-label="Move down">
+            <ArrowDown />
+          </button>
+          <button className="btn ghost icon sm" onClick={onDelete} aria-label="Delete rule">
+            <Trash2 />
+          </button>
+        </div>
+      </div>
+      {cats.map((c) => (
+        <div key={c.id} className="row" style={{ gap: 5 }}>
+          <span className="small muted" style={{ minWidth: 70 }}>
+            {c.name}
+          </span>
+          {c.values.map((v) => {
+            const on = rule.when[c.id]?.includes(v.id);
+            return (
+              <button
+                key={v.id}
+                className={'chip' + (on ? ' on' : '')}
+                onClick={() => {
+                  const cur = rule.when[c.id] ?? [];
+                  const next = on ? cur.filter((x) => x !== v.id) : [...cur, v.id];
+                  onChange({ ...rule, when: { ...rule.when, [c.id]: next } });
+                }}
+              >
+                {v.name}
+              </button>
+            );
+          })}
+          {!rule.when[c.id]?.length && <span className="hint">any</span>}
+        </div>
+      ))}
+      <div className="row">
+        <span className="small muted" style={{ minWidth: 70 }}>
+          and the form
+        </span>
+        <select
+          className="input sm"
+          style={{ width: 'auto' }}
+          value={custom ? '__custom' : rule.condition ?? ''}
+          onChange={(e) => onChange({ ...rule, condition: e.target.value === '__custom' ? '!#' : e.target.value || undefined })}
+          aria-label="Condition"
+        >
+          {CONDITIONS.map((c) => (
+            <option key={c.value} value={c.value}>
+              {c.label}
+            </option>
+          ))}
+          <option value="__custom">matches a pattern…</option>
+        </select>
+        {custom && (
+          <div style={{ width: 140 }}>
+            <TextInput className="sm lang" value={rule.condition ?? ''} onChange={(v) => onChange({ ...rule, condition: v })} placeholder="e.g. a# or !s#" />
+          </div>
+        )}
+        {cls.stems.length > 0 && (
+          <select className="input sm" style={{ width: 'auto' }} value={rule.stem ?? ''} onChange={(e) => onChange({ ...rule, stem: e.target.value || undefined })} aria-label="Stem">
+            <option value="">use the current stem</option>
+            {cls.stems.map((s) => (
+              <option key={s.id} value={s.id}>
+                use the {s.name}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+      <OpEditor op={rule.op} onChange={(op) => onChange({ ...rule, op })} />
+      <div className="row">
+        <span className="small muted" style={{ minWidth: 70 }}>
+          gloss
+        </span>
+        <div style={{ width: 140 }}>
+          <TextInput className="sm mono" value={rule.gloss ?? ''} onChange={(v) => onChange({ ...rule, gloss: v || undefined })} placeholder="automatic" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ClassEditor({ cls, ci, g, edit, lang }: { cls: InflectionClass; ci: number; g: GrammarT; edit: Edit; lang: LanguageDoc }) {
+  const draftLang = useMemo(() => ({ ...lang, grammar: g }), [lang, g]);
+  const members = lang.words.filter((w) => w.classId === cls.id);
+  const [sampleId, setSampleId] = useState<string>(members[0]?.id ?? '');
+  const [testStem, setTestStem] = useState('');
+  const sample: Word | undefined = testStem
+    ? { id: '__test', lemma: testStem, posId: cls.posId, classId: cls.id, meanings: [{ gloss: 'test' }], tags: [], overrides: {}, stems: {}, origin: { type: 'root' }, created: 0, updated: 0 }
+    : members.find((w) => w.id === sampleId) ?? members[0];
+  const editCls = (fn: (c: Draft<InflectionClass>) => void) => edit((d) => fn(d.classes[ci]));
+  const pos = g.partsOfSpeech.find((p) => p.id === cls.posId);
+  return (
+    <div className="split even">
+      <div className="stack">
+        <div className="card stack">
+          <div className="fields">
+            <Field label="Class name">
+              <TextInput value={cls.name} onChange={(v) => editCls((c) => void (c.name = v))} />
+            </Field>
+            <Field label="Part of speech">
+              <select className="input" value={cls.posId} onChange={(e) => editCls((c) => void (c.posId = e.target.value))}>
+                {g.partsOfSpeech.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          </div>
+          <Field label="Notes">
+            <TextInput multiline value={cls.notes ?? ''} onChange={(v) => editCls((c) => void (c.notes = v))} placeholder="When to use this class…" />
+          </Field>
+          {posCategories(draftLang, pos).length === 0 && <div className="banner">{pos?.name ?? 'This part of speech'} has no categories yet — add some under “Parts of speech”.</div>}
+        </div>
+
+        <div className="stack">
+          <div>
+            <h3>Affix slots</h3>
+            <p className="hint">Slots apply in order, each adding one affix. In each slot the first rule that matches wins, so put specific rules (like “ends in a vowel”) above general ones.</p>
+          </div>
+          {cls.slots.map((s, si) => (
+            <div key={s.id} className="slot">
+              <div className="slot-head">
+                <span className="badge">{si + 1}</span>
+                <div className="grow">
+                  <TextInput className="sm" value={s.name} onChange={(v) => editCls((c) => void (c.slots[si].name = v))} ariaLabel="Slot name" />
+                </div>
+                <button className="btn ghost icon sm" aria-label="Move slot up" disabled={si === 0} onClick={() => editCls((c) => void ([c.slots[si - 1], c.slots[si]] = [c.slots[si], c.slots[si - 1]]))}>
+                  <ArrowUp />
+                </button>
+                <button className="btn ghost icon sm" aria-label="Delete slot" onClick={() => editCls((c) => void c.slots.splice(si, 1))}>
+                  <Trash2 />
+                </button>
+              </div>
+              <div className="stack" style={{ padding: 10 }}>
+                {s.rules.map((r, ri) => (
+                  <RuleEditor
+                    key={r.id}
+                    rule={r}
+                    cls={cls}
+                    g={g}
+                    onChange={(nr) => editCls((c) => void (c.slots[si].rules[ri] = nr))}
+                    onDelete={() => editCls((c) => void c.slots[si].rules.splice(ri, 1))}
+                    onMove={(dir) =>
+                      editCls((c) => {
+                        const rs = c.slots[si].rules;
+                        const j = ri + dir;
+                        if (j >= 0 && j < rs.length) [rs[ri], rs[j]] = [rs[j], rs[ri]];
+                      })
+                    }
+                  />
+                ))}
+                <button
+                  className="btn sm"
+                  style={{ alignSelf: 'flex-start' }}
+                  onClick={() => editCls((c) => void c.slots[si].rules.push({ id: uid('r_'), when: {}, op: { type: 'suffix', affix: '' } }))}
+                >
+                  <Plus /> Rule
+                </button>
+              </div>
+            </div>
+          ))}
+          <button className="btn sm" style={{ alignSelf: 'flex-start' }} onClick={() => editCls((c) => void c.slots.push({ id: uid('slot_'), name: 'New slot', rules: [] }))}>
+            <Plus /> Slot
+          </button>
+        </div>
+
+        <div className="card stack">
+          <div>
+            <h3>Extra stems</h3>
+            <p className="hint">For classes with more than one stem (like Latin perfect stems). A rule can “use” a stem; each word can give its own, or it’s derived from the dictionary form with sound rules.</p>
+          </div>
+          {cls.stems.map((s, si) => (
+            <div key={s.id} className="rule-card stack tight">
+              <div className="row nowrap">
+                <div className="grow">
+                  <TextInput className="sm" value={s.name} onChange={(v) => editCls((c) => void (c.stems[si].name = v))} ariaLabel="Stem name" />
+                </div>
+                <button className="btn ghost icon sm" aria-label="Delete stem" onClick={() => editCls((c) => void c.stems.splice(si, 1))}>
+                  <Trash2 />
+                </button>
+              </div>
+              <span className="label">Default: derive from the dictionary form</span>
+              <RuleListEditor lang={draftLang} rules={(s.derive ?? '').split('\n').filter(Boolean)} onChange={(r) => editCls((c) => void (c.stems[si].derive = r.join('\n')))} placeholder="a becomes o" />
+            </div>
+          ))}
+          <button className="btn sm" style={{ alignSelf: 'flex-start' }} onClick={() => editCls((c) => void c.stems.push({ id: uid('stem_'), name: 'second stem' }))}>
+            <Plus /> Stem
+          </button>
+        </div>
+
+        <div className="card stack">
+          <div>
+            <h3>Sound changes at boundaries (this class)</h3>
+            <p className="hint">Applied after the affixes. Language-wide rules are under “Boundary changes”.</p>
+          </div>
+          <RuleListEditor lang={draftLang} rules={cls.boundaryRules} onChange={(r) => editCls((c) => void (c.boundaryRules = r))} boundaryHint />
+        </div>
+      </div>
+
+      <div className="stack sticky-col">
+        <div className="card stack">
+          <div className="card-head">
+            <h3>Live preview</h3>
+            <span className="hint">{members.length} words in this class</span>
+          </div>
+          <div className="fields">
+            <Field label="Sample word">
+              <select className="input sm" value={sample?.id === '__test' ? '' : sample?.id ?? ''} onChange={(e) => {
+                setSampleId(e.target.value);
+                setTestStem('');
+              }}>
+                {members.length === 0 && <option value="">(no words yet)</option>}
+                {members.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {spell(w.lemma, lang.orthography)} — {w.meanings[0]?.gloss}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="…or try any stem">
+              <SoundInput size="sm" value={testStem} onChange={setTestStem} hideHint />
+            </Field>
+          </div>
+          {sample ? <ParadigmTable lang={draftLang} word={sample} /> : <p className="hint">Add a word to this class or type a stem to see its forms.</p>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Classes({ g, edit, lang }: { g: GrammarT; edit: Edit; lang: LanguageDoc }) {
+  const [sel, setSel] = useState(g.classes[0]?.id ?? '');
+  const ci = g.classes.findIndex((c) => c.id === sel);
+  const cls = g.classes[ci];
+  useEffect(() => {
+    if (!cls && g.classes.length) setSel(g.classes[0].id);
+  }, [cls, g.classes]);
+  return (
+    <div className="stack">
+      <div className="row">
+        {g.classes.map((c) => (
+          <button key={c.id} className={'chip' + (c.id === sel ? ' on' : '')} onClick={() => setSel(c.id)}>
+            {c.name} <span className="faint">{g.partsOfSpeech.find((p) => p.id === c.posId)?.name}</span>
+          </button>
+        ))}
+        <button
+          className="chip"
+          onClick={() => {
+            const id = uid('cls_');
+            edit((d) => void d.classes.push({ id, name: 'New class', posId: d.partsOfSpeech[0]?.id ?? '', slots: [], stems: [], boundaryRules: [] }));
+            setSel(id);
+          }}
+        >
+          <Plus /> New class
+        </button>
+        {cls && (
+          <>
+            <button
+              className="chip"
+              onClick={() => {
+                const id = uid('cls_');
+                edit((d) => void d.classes.push({ ...structuredClone(d.classes[ci]), id, name: cls.name + ' (copy)' }));
+                setSel(id);
+              }}
+            >
+              Duplicate
+            </button>
+            <button
+              className="chip bad"
+              onClick={async () => {
+                const n = lang.words.filter((w) => w.classId === cls.id).length;
+                if (await confirmDialog(`Delete “${cls.name}”?${n ? ` ${n} words will have no inflection class.` : ''}`, { danger: true, ok: 'Delete' }))
+                  edit((d) => void d.classes.splice(ci, 1));
+              }}
+            >
+              <Trash2 /> Delete
+            </button>
+          </>
+        )}
+      </div>
+      {cls ? <ClassEditor key={cls.id} cls={cls} ci={ci} g={g} edit={edit} lang={lang} /> : <p className="hint">An inflection class is a pattern of endings (a declension or conjugation). Create one to start generating forms.</p>}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- review
+
+function ReviewModal({ changes, lang, onApply, onClose }: { changes: FormChange[]; lang: LanguageDoc; onApply: (removeRedundant: boolean) => void; onClose: () => void }) {
+  const [removeRedundant, setRemoveRedundant] = useState(true);
+  const byId = new Map(lang.words.map((w) => [w.id, w]));
+  const real = changes.filter((c) => !c.redundantOverride);
+  const redundant = changes.filter((c) => c.redundantOverride);
+  const words = new Set(real.map((c) => c.wordId));
+  return (
+    <Modal
+      wide
+      title="Review grammar changes"
+      onClose={onClose}
+      footer={
+        <>
+          {redundant.length > 0 && (
+            <label className="check" style={{ marginRight: 'auto' }}>
+              <input type="checkbox" checked={removeRedundant} onChange={(e) => setRemoveRedundant(e.target.checked)} /> Remove {redundant.length} irregular forms that are now regular
+            </label>
+          )}
+          <button className="btn" onClick={onClose}>
+            Keep editing
+          </button>
+          <button className="btn primary" onClick={() => onApply(removeRedundant)}>
+            Apply to {words.size} words
+          </button>
+        </>
+      }
+    >
+      {real.length === 0 ? (
+        <p className="muted">No existing forms change. (New forms may appear for new categories.)</p>
+      ) : (
+        <p className="muted" style={{ marginBottom: 10 }}>
+          {real.length} forms change in {words.size} words.
+        </p>
+      )}
+      <div className="scroll-x">
+        <table className="tbl compact">
+          <thead>
+            <tr>
+              <th>Word</th>
+              <th>Form</th>
+              <th>Before</th>
+              <th>After</th>
+            </tr>
+          </thead>
+          <tbody>
+            {changes.slice(0, 600).map((c, i) => {
+              const w = byId.get(c.wordId);
+              return (
+                <tr key={i}>
+                  <td className="lang">{w ? spell(w.lemma, lang.orthography) : '?'}</td>
+                  <td className="small muted">{c.key ? bundleLabel(lang, parseBundleKey(c.key), 'name') : 'dictionary form'}</td>
+                  <td className="diff-before">{c.before === '—' ? '—' : spell(c.before, lang.orthography)}</td>
+                  <td className="diff-after">
+                    {c.after === '—' ? '—' : spell(c.after, lang.orthography)}
+                    {c.redundantOverride && <span className="chip warn tiny" style={{ marginLeft: 6 }}>irregular = regular now</span>}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {changes.length > 600 && <p className="hint">…and {changes.length - 600} more.</p>}
+    </Modal>
+  );
+}
+
+// ------------------------------------------------------------------- page
+
+export default function Grammar() {
+  const lang = useLang();
+  const [tab, setTab] = useState<Tab>('classes');
+  const [draft, setDraft] = useState<GrammarT>(lang.grammar);
+  const base = useRef(lang.grammar);
+  const dirty = draft !== base.current;
+  const [review, setReview] = useState<FormChange[] | null>(null);
+
+  // follow outside changes (undo, other pages) when there is no draft
+  useEffect(() => {
+    if (lang.grammar !== base.current) {
+      if (!dirty) setDraft(lang.grammar);
+      base.current = lang.grammar;
+    }
+  }, [lang.grammar, dirty]);
+
+  const edit: Edit = (fn) => setDraft((g) => produce(g, fn));
+  const debounced = useDebounced(draft, 400);
+  const pending = useMemo(() => (debounced !== lang.grammar ? computeChanges(lang, debounced) : []), [debounced, lang]);
+  const pendingReal = pending.filter((c) => !c.redundantOverride);
+
+  const apply = (removeRedundant: boolean) => {
+    const changes = review ?? [];
+    update((d) => {
+      d.grammar = draft as Draft<GrammarT>;
+      if (removeRedundant)
+        for (const c of changes.filter((x) => x.redundantOverride)) {
+          const w = d.words.find((x) => x.id === c.wordId);
+          if (w) delete w.overrides[c.key];
+        }
+    });
+    base.current = draft;
+    setReview(null);
+    useStore.getState().toast('Grammar updated');
+  };
+
+  return (
+    <div className="content wide">
+      <div className="page-head">
+        <div>
+          <h1>Grammar</h1>
+          <p className="muted">Changes here are a draft until you review and apply them — then every word updates.</p>
+        </div>
+        <Seg<Tab>
+          value={tab}
+          onChange={setTab}
+          options={[
+            { value: 'categories', label: 'Categories' },
+            { value: 'pos', label: 'Parts of speech' },
+            { value: 'classes', label: 'Inflection classes' },
+            { value: 'sandhi', label: 'Boundary changes' },
+          ]}
+        />
+      </div>
+      {dirty && (
+        <div className="banner info" style={{ marginBottom: 16, position: 'sticky', top: 'calc(var(--header) + 8px)', zIndex: 10, boxShadow: 'var(--shadow)' }}>
+          <b>Unapplied changes.</b>
+          <span>{debounced !== draft ? 'Checking…' : pendingReal.length ? `${pendingReal.length} forms in ${new Set(pendingReal.map((c) => c.wordId)).size} words will change.` : 'No existing forms change.'}</span>
+          <span className="grow" />
+          <button className="btn sm" onClick={() => setDraft(base.current)}>
+            <RotateCcw /> Discard
+          </button>
+          <button className="btn sm primary" onClick={() => setReview(computeChanges(lang, draft))}>
+            <Eye /> Review & apply
+          </button>
+        </div>
+      )}
+      {tab === 'categories' && <Categories g={draft} edit={edit} />}
+      {tab === 'pos' && <PartsOfSpeech g={draft} edit={edit} lang={lang} />}
+      {tab === 'classes' && <Classes g={draft} edit={edit} lang={lang} />}
+      {tab === 'sandhi' && (
+        <div className="card stack" style={{ maxWidth: 820 }}>
+          <div>
+            <h2>Language-wide boundary changes</h2>
+            <p className="hint">Sound changes that happen when affixes and stems (or compound parts) meet, in every class. They run in order, after each class’s own rules.</p>
+          </div>
+          <RuleListEditor lang={{ ...lang, grammar: draft }} rules={draft.sandhi} onChange={(r) => edit((d) => void (d.sandhi = r))} boundaryHint testDefault="" />
+        </div>
+      )}
+      {review && <ReviewModal changes={review} lang={lang} onApply={apply} onClose={() => setReview(null)} />}
+    </div>
+  );
+}
+
+export { dictionaryEntries };

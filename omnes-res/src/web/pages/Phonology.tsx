@@ -1,0 +1,506 @@
+import { useMemo, useState } from 'react';
+import { ArrowDown, ArrowUp, Plus, Trash2, Wand2 } from 'lucide-react';
+import {
+  BACKNESS, HEIGHTS, MANNERS, MODIFIERS, NATURAL_CLASSES, OTHER_CONSONANTS, PLACES, VOWELS,
+  chartCell, describe, groupMembers, read, spell, uid, type LanguageDoc, type StressRule,
+} from '../../engine';
+import { update, useLang } from '../store';
+import { Field, Seg, TextInput } from '../components/ui';
+import { TtsButton } from '../components/lang';
+
+const DEFAULT_SPELLING: Record<string, string> = {
+  ʃ: 'sh', ʒ: 'zh', tʃ: 'ch', dʒ: 'j', ŋ: 'ng', j: 'y', θ: 'th', ð: 'dh', x: 'kh', ɣ: 'gh', ɲ: 'ny', ʔ: "'", ɾ: 'r', ʎ: 'ly',
+  ɕ: 'ś', ʑ: 'ź', χ: 'kh', ħ: 'ḥ', ʕ: 'ʿ', ʂ: 'ṣ', ʐ: 'ẓ', ɹ: 'r', ɻ: 'r', ɬ: 'lh', ɸ: 'ph', β: 'bh', ç: 'hy', ɡ: 'g',
+  ɛ: 'è', ɔ: 'ò', ə: 'ë', ɪ: 'ı', ʊ: 'ů', æ: 'ä', ɑ: 'â', ɨ: 'ŷ', ø: 'ö', œ: 'ö', y: 'ü', ʌ: 'ạ', ɯ: 'ư', ɒ: 'å', ts: 'ts', dz: 'dz',
+};
+
+export function defaultSpelling(ipa: string): string {
+  if (DEFAULT_SPELLING[ipa]) return DEFAULT_SPELLING[ipa];
+  if (ipa.endsWith('ː')) return defaultSpelling(ipa.slice(0, -1)).replace(/^([aeiou])$/, (m) => ({ a: 'ā', e: 'ē', i: 'ī', o: 'ō', u: 'ū' })[m] ?? m + m);
+  if (ipa.endsWith('ʰ')) return defaultSpelling(ipa.slice(0, -1)) + 'h';
+  if (ipa.endsWith('ʷ')) return defaultSpelling(ipa.slice(0, -1)) + 'w';
+  if (ipa.endsWith('ʲ')) return defaultSpelling(ipa.slice(0, -1)) + 'y';
+  return ipa;
+}
+
+export function toggleSound(ipa: string) {
+  update((d) => {
+    const i = d.phonology.phonemes.findIndex((p) => p.ipa === ipa);
+    if (i >= 0) {
+      d.phonology.phonemes.splice(i, 1);
+      for (const g of d.phonology.groups) g.members = g.members.filter((m) => m !== ipa);
+    } else {
+      d.phonology.phonemes.push({ ipa, weight: 1 });
+      if (!d.orthography.entries.some((e) => e.ipa === ipa)) d.orthography.entries.push({ ipa, spelling: defaultSpelling(ipa) });
+    }
+  });
+}
+
+function SoundBtn({ ipa, has }: { ipa: string; has: boolean }) {
+  return (
+    <button type="button" className={'sound' + (has ? ' on' : '')} title={describe(ipa)} onClick={() => toggleSound(ipa)} aria-pressed={has}>
+      {ipa}
+    </button>
+  );
+}
+
+function ConsonantChart({ have }: { have: Set<string> }) {
+  return (
+    <div className="scroll-x">
+      <table className="ipa-chart">
+        <thead>
+          <tr>
+            <th />
+            {PLACES.map((p) => (
+              <th key={p}>{p.replace('postalveolar', 'post-alv.').replace('labiodental', 'labio-dental').replace('pharyngeal', 'pharyng.')}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {MANNERS.map((m) => (
+            <tr key={m}>
+              <th className="rowh">{m}</th>
+              {PLACES.map((p) => {
+                const cell = chartCell(m, p);
+                if (cell === null) return <td key={p} className="na" />;
+                if (!cell) return <td key={p} />;
+                return (
+                  <td key={p}>
+                    <div className="pair">
+                      {cell[0] ? <SoundBtn ipa={cell[0]} has={have.has(cell[0])} /> : <span className="ghost" />}
+                      {cell[1] ? <SoundBtn ipa={cell[1]} has={have.has(cell[1])} /> : <span className="ghost" />}
+                    </div>
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function VowelChart({ have }: { have: Set<string> }) {
+  return (
+    <div className="scroll-x">
+      <table className="ipa-chart">
+        <thead>
+          <tr>
+            <th />
+            {BACKNESS.map((b) => (
+              <th key={b}>{b}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {HEIGHTS.map((h, hi) => (
+            <tr key={h}>
+              <th className="rowh">{h}</th>
+              {BACKNESS.map((b, bi) => {
+                const vs = VOWELS.filter((v) => v.height === h && v.backness === b);
+                return (
+                  <td key={b} style={{ paddingLeft: 3 + (bi === 0 ? hi * 4 : 0) }}>
+                    <div className="pair">
+                      {[false, true].map((r) => {
+                        const v = vs.find((x) => x.rounded === r);
+                        return v ? <SoundBtn key={String(r)} ipa={v.ipa} has={have.has(v.ipa)} /> : <span key={String(r)} className="ghost" />;
+                      })}
+                    </div>
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function CustomSound() {
+  const [base, setBase] = useState('');
+  const [mods, setMods] = useState<string[]>([]);
+  const lang = useLang();
+  const result = (base + mods.join('')).normalize('NFC');
+  const exists = lang.phonology.phonemes.some((p) => p.ipa === result);
+  return (
+    <div className="stack tight">
+      <div className="label">Build a sound (long vowels, aspirates, diphthongs…)</div>
+      <div className="row">
+        <input className="input lang sm" style={{ width: 120 }} placeholder="base, e.g. a or ai" value={base} onChange={(e) => setBase(e.target.value)} />
+        <span className="lang" style={{ fontSize: '1.4rem', minWidth: 40 }}>
+          {result || '—'}
+        </span>
+        <button
+          className="btn sm primary"
+          disabled={!result || exists}
+          onClick={() => {
+            toggleSound(result);
+            setBase('');
+            setMods([]);
+          }}
+        >
+          <Plus /> Add
+        </button>
+        {result && <span className="hint">{describe(result)}</span>}
+      </div>
+      <div className="chips">
+        {MODIFIERS.map((m) => (
+          <button
+            key={m.mark}
+            className={'chip' + (mods.includes(m.mark) ? ' on' : '')}
+            onClick={() => setMods(mods.includes(m.mark) ? mods.filter((x) => x !== m.mark) : [...mods, m.mark])}
+          >
+            <span className="lang">{m.combining ? '◌' + m.mark : m.mark}</span> {m.name}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Inventory({ lang }: { lang: LanguageDoc }) {
+  const spellingOf = (ipa: string) => lang.orthography.entries.find((e) => e.ipa === ipa)?.spelling ?? '';
+  const total = lang.phonology.phonemes.reduce((s, p) => s + p.weight, 0) || 1;
+  return (
+    <div className="scroll-x">
+      <table className="tbl compact">
+        <thead>
+          <tr>
+            <th>Sound</th>
+            <th>Spelled</th>
+            <th style={{ minWidth: 150 }}>How common</th>
+            <th className="hide-mobile">Description</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {lang.phonology.phonemes.map((p, i) => (
+            <tr key={p.ipa}>
+              <td className="lang" style={{ fontSize: '1.15rem' }}>
+                {p.ipa}
+              </td>
+              <td>
+                <TextInput
+                  className="sm lang"
+                  value={spellingOf(p.ipa)}
+                  onChange={(v) =>
+                    update((d) => {
+                      const e = d.orthography.entries.find((x) => x.ipa === p.ipa);
+                      if (e) e.spelling = v;
+                      else d.orthography.entries.push({ ipa: p.ipa, spelling: v });
+                    })
+                  }
+                />
+              </td>
+              <td>
+                <div className="row nowrap">
+                  <input
+                    type="range"
+                    min={0}
+                    max={10}
+                    step={0.5}
+                    value={p.weight}
+                    aria-label={`Weight of ${p.ipa}`}
+                    onChange={(e) => update((d) => void (d.phonology.phonemes[i].weight = Number(e.target.value)), 'w' + p.ipa)}
+                  />
+                  <span className="tiny faint nowrap" style={{ width: 34 }}>
+                    {Math.round((p.weight / total) * 100)}%
+                  </span>
+                </div>
+              </td>
+              <td className="hide-mobile small muted">{describe(p.ipa)}</td>
+              <td>
+                <button className="btn ghost icon sm" onClick={() => toggleSound(p.ipa)} aria-label={`Remove ${p.ipa}`}>
+                  <Trash2 />
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+
+function Groups({ lang }: { lang: LanguageDoc }) {
+  const phonemes = lang.phonology.phonemes.map((p) => p.ipa);
+  const used = new Set(lang.phonology.groups.map((g) => g.symbol));
+  const free = LETTERS.filter((l) => !used.has(l));
+  return (
+    <div className="stack">
+      {lang.phonology.groups.map((g, gi) => {
+        const members = groupMembers(g, phonemes);
+        return (
+          <div key={g.id} className="rule-card stack tight">
+            <div className="row">
+              <select
+                className="input sm"
+                style={{ width: 64, fontWeight: 700 }}
+                value={g.symbol}
+                aria-label="Symbol"
+                onChange={(e) => update((d) => void (d.phonology.groups[gi].symbol = e.target.value))}
+              >
+                {[g.symbol, ...free].map((l) => (
+                  <option key={l}>{l}</option>
+                ))}
+              </select>
+              <div className="grow">
+                <TextInput className="sm" value={g.name} onChange={(v) => update((d) => void (d.phonology.groups[gi].name = v))} />
+              </div>
+              <select
+                className="input sm"
+                style={{ width: 'auto' }}
+                value={g.natural ?? ''}
+                aria-label="Membership"
+                onChange={(e) =>
+                  update((d) => {
+                    const gg = d.phonology.groups[gi];
+                    if (e.target.value) {
+                      gg.natural = e.target.value;
+                    } else {
+                      gg.members = groupMembers(gg, phonemes);
+                      delete gg.natural;
+                    }
+                  })
+                }
+              >
+                <option value="">Hand-picked</option>
+                {NATURAL_CLASSES.map((n) => (
+                  <option key={n.key} value={n.key}>
+                    Auto: {n.name.toLowerCase()}
+                  </option>
+                ))}
+              </select>
+              <button className="btn ghost icon sm" aria-label="Delete group" onClick={() => update((d) => void d.phonology.groups.splice(gi, 1))}>
+                <Trash2 />
+              </button>
+            </div>
+            {g.natural ? (
+              <div className="row">
+                {members.map((m) => (
+                  <span key={m} className="sound sm on" style={{ cursor: 'default' }}>
+                    {m}
+                  </span>
+                ))}
+                {!members.length && <span className="hint">No matching sounds yet</span>}
+                <span className="hint">updates automatically</span>
+              </div>
+            ) : (
+              <div className="row">
+                {phonemes.map((m) => (
+                  <button
+                    key={m}
+                    className={'sound sm' + (g.members.includes(m) ? ' on' : '')}
+                    onClick={() =>
+                      update((d) => {
+                        const gg = d.phonology.groups[gi];
+                        gg.members = gg.members.includes(m) ? gg.members.filter((x) => x !== m) : [...gg.members, m];
+                      })
+                    }
+                  >
+                    {m}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })}
+      <div className="row">
+        <span className="label">Add group:</span>
+        {NATURAL_CLASSES.filter((n) => !lang.phonology.groups.some((g) => g.natural === n.key)).slice(0, 10).map((n) => (
+          <button
+            key={n.key}
+            className="chip"
+            disabled={!free.length}
+            onClick={() =>
+              update((d) =>
+                void d.phonology.groups.push({ id: uid('g_'), symbol: used.has(n.symbol) ? free[0] : n.symbol, name: n.name, members: [], natural: n.key }),
+              )
+            }
+          >
+            <Plus /> {n.name}
+          </button>
+        ))}
+        <button
+          className="chip"
+          disabled={!free.length}
+          onClick={() => update((d) => void d.phonology.groups.push({ id: uid('g_'), symbol: free[0], name: 'New group', members: [] }))}
+        >
+          <Plus /> Custom
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function Orthography({ lang }: { lang: LanguageDoc }) {
+  const [test, setTest] = useState('');
+  const [testIpa, setTestIpa] = useState('');
+  const inv = new Set(lang.phonology.phonemes.map((p) => p.ipa));
+  const missing = lang.phonology.phonemes.filter((p) => !lang.orthography.entries.some((e) => e.ipa === p.ipa));
+  const entries = lang.orthography.entries;
+  const move = (i: number, dir: -1 | 1) =>
+    update((d) => {
+      const e = d.orthography.entries;
+      const j = i + dir;
+      if (j < 0 || j >= e.length) return;
+      [e[i], e[j]] = [e[j], e[i]];
+    });
+  return (
+    <div className="stack">
+      <p className="hint">The order of this list is your alphabetical order (used to sort the dictionary). Entries can be sequences, like a sound pair with one letter.</p>
+      {missing.length > 0 && (
+        <div className="banner">
+          No spelling for {missing.map((m) => m.ipa).join(', ')}
+          <button
+            className="btn sm"
+            onClick={() => update((d) => missing.forEach((m) => d.orthography.entries.push({ ipa: m.ipa, spelling: defaultSpelling(m.ipa) })))}
+          >
+            <Wand2 /> Add defaults
+          </button>
+        </div>
+      )}
+      <div className="scroll-x">
+        <table className="tbl compact">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Sound(s)</th>
+              <th>Written as</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {entries.map((e, i) => (
+              <tr key={i + e.ipa}>
+                <td className="faint tiny">{i + 1}</td>
+                <td style={{ width: '40%' }}>
+                  <TextInput className="sm lang" value={e.ipa} onChange={(v) => update((d) => void (d.orthography.entries[i].ipa = v.normalize('NFC')))} />
+                  {!inv.has(e.ipa) && [...e.ipa].length === 1 && <span className="hint">not in your sounds</span>}
+                </td>
+                <td>
+                  <TextInput className="sm lang" value={e.spelling} onChange={(v) => update((d) => void (d.orthography.entries[i].spelling = v.normalize('NFC')))} />
+                </td>
+                <td className="nowrap">
+                  <button className="btn ghost icon sm" onClick={() => move(i, -1)} aria-label="Move up">
+                    <ArrowUp />
+                  </button>
+                  <button className="btn ghost icon sm" onClick={() => move(i, 1)} aria-label="Move down">
+                    <ArrowDown />
+                  </button>
+                  <button className="btn ghost icon sm" onClick={() => update((d) => void d.orthography.entries.splice(i, 1))} aria-label="Delete">
+                    <Trash2 />
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <button className="btn sm" style={{ alignSelf: 'flex-start' }} onClick={() => update((d) => void d.orthography.entries.push({ ipa: '', spelling: '' }))}>
+        <Plus /> Add spelling rule
+      </button>
+      <div className="fields">
+        <Field label="Try spelling → sounds">
+          <input className="input lang" value={test} onChange={(e) => setTest(e.target.value)} placeholder="type a word" />
+          {test && <span className="ipa">/{read(test, lang.orthography).ipa}/</span>}
+        </Field>
+        <Field label="Try sounds → spelling">
+          <input className="input lang" value={testIpa} onChange={(e) => setTestIpa(e.target.value)} placeholder="IPA" />
+          {testIpa && <span className="lang">{spell(testIpa, lang.orthography)}</span>}
+        </Field>
+      </div>
+    </div>
+  );
+}
+
+export default function Phonology() {
+  const lang = useLang();
+  const have = useMemo(() => new Set(lang.phonology.phonemes.map((p) => p.ipa)), [lang.phonology.phonemes]);
+  const others = OTHER_CONSONANTS;
+  return (
+    <div className="content">
+      <div className="page-head">
+        <div>
+          <h1>Sounds & spelling</h1>
+          <p className="muted">Tap sounds to add or remove them. Groups you name here (like C for consonants) are used in syllable patterns and sound rules.</p>
+        </div>
+      </div>
+      <div className="stack loose">
+        <section className="card stack">
+          <div className="card-head">
+            <h2>Consonants</h2>
+            <span className="hint">left = voiceless, right = voiced</span>
+          </div>
+          <ConsonantChart have={have} />
+          <div className="label">Affricates and other consonants</div>
+          <div className="row">
+            {others.map((c) => (
+              <SoundBtn key={c.ipa} ipa={c.ipa} has={have.has(c.ipa)} />
+            ))}
+          </div>
+        </section>
+        <div className="split even">
+          <section className="card stack">
+            <div className="card-head">
+              <h2>Vowels</h2>
+              <span className="hint">left = unrounded, right = rounded</span>
+            </div>
+            <VowelChart have={have} />
+            <CustomSound />
+            <div className="row">
+              {lang.phonology.phonemes
+                .filter((p) => !VOWELS.some((v) => v.ipa === p.ipa) && !others.some((o) => o.ipa === p.ipa) && !PLACES.some((pl) => MANNERS.some((m) => chartCell(m, pl)?.includes(p.ipa))))
+                .map((p) => (
+                  <SoundBtn key={p.ipa} ipa={p.ipa} has />
+                ))}
+            </div>
+          </section>
+          <section className="card stack">
+            <div className="card-head">
+              <h2>Sound groups</h2>
+            </div>
+            <Groups lang={lang} />
+          </section>
+        </div>
+        <div className="split even">
+          <section className="card stack">
+            <div className="card-head">
+              <div>
+                <h2>Your sounds</h2>
+                <p className="hint">Weights control how often the generator uses each sound.</p>
+              </div>
+              <TtsButton ipa={lang.phonology.phonemes.map((p) => p.ipa).join(' ')} label="Hear all" />
+            </div>
+            <Inventory lang={lang} />
+            <Field label="Stress">
+              <Seg<StressRule>
+                value={lang.phonotactics.stress}
+                onChange={(v) => update((d) => void (d.phonotactics.stress = v))}
+                options={[
+                  { value: 'none', label: 'None' },
+                  { value: 'initial', label: 'First' },
+                  { value: 'second', label: 'Second' },
+                  { value: 'antepenult', label: '3rd from end' },
+                  { value: 'penult', label: '2nd from end' },
+                  { value: 'final', label: 'Last' },
+                ]}
+              />
+            </Field>
+          </section>
+          <section className="card stack">
+            <div className="card-head">
+              <h2>Spelling (romanization)</h2>
+            </div>
+            <Orthography lang={lang} />
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}
