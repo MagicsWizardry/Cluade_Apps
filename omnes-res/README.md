@@ -51,7 +51,28 @@ HexOS runs on x86-64. The image is built on `node:22-bookworm-slim` (amd64).
 
 1. Copy the `omnes-res` folder to the server (or `git clone` this repository), e.g. into a dataset like `/mnt/pool/apps/omnes-res`.
 2. From a shell on the server: `cd /mnt/pool/apps/omnes-res && sudo docker compose up -d --build`. On TrueNAS/HexOS the admin account isn't in the `docker` group, so Docker commands need `sudo`; without it you get "permission denied … docker.sock".
-   Or build once with `docker build -t omnes-res:latest .`, then install it as a custom app using the compose YAML above with the `build:` line removed.
+
+**To list it under TrueNAS Apps** (so it starts, stops and shows logs there):
+
+1. Build the image once: `sudo docker compose build`. If it's running from the command line, stop it with `sudo docker compose down` (your data stays).
+2. TrueNAS web UI → **Apps** → **Discover Apps** → ⋮ menu → **Install via YAML**. Name it `omnes-res` and paste the YAML below. Use full paths; `pull_policy: never` tells TrueNAS to use the locally built image instead of looking for it online.
+
+```yaml
+services:
+  omnes-res:
+    image: omnes-res:latest
+    pull_policy: never
+    restart: unless-stopped
+    ports:
+      - "8085:8080"
+    environment:
+      - OMNES_PASSWORD=change-me
+      - TZ=UTC
+    volumes:
+      - /mnt/pool/apps/omnes-res/data:/data
+```
+
+To update later: `git pull`, `sudo docker compose build`, then in **Apps** stop and start Omnes Res.
 3. Point the `/data` volume at a dataset you back up. It holds a single SQLite database (`omnes-res.db`) with everything: languages, history, recordings and quiz progress.
 
 ### Access from outside, and HTTPS
