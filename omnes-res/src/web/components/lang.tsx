@@ -254,6 +254,50 @@ export function PlayButton({ ipa, word, size = 'sm' }: { ipa: string; word?: Wor
   );
 }
 
+/** Plays sounds one at a time with a short pause between them; press again to stop. */
+export function PlaySequenceButton({ items, label }: { items: string[]; label: string }) {
+  const tts = useStore((s) => s.session?.tts);
+  const speed = useStore((s) => s.prefs.ttsSpeed);
+  const [playing, setPlaying] = useState(false);
+  const stop = useRef(false);
+  if (!tts || !items.length) return null;
+  const run = async () => {
+    if (playing) {
+      stop.current = true;
+      current?.pause();
+      return;
+    }
+    stop.current = false;
+    setPlaying(true);
+    try {
+      for (const ipa of items) {
+        if (stop.current) break;
+        const key = ipa + '|' + speed;
+        let url = ttsCache.get(key);
+        if (!url) ttsCache.set(key, (url = URL.createObjectURL(await api.tts(ipa, speed))));
+        if (stop.current) break;
+        await playUrl(url);
+        const a = current;
+        await new Promise<void>((done) => {
+          if (!a || a.ended || a.paused) return done();
+          a.addEventListener('ended', () => done(), { once: true });
+          a.addEventListener('pause', () => done(), { once: true });
+        });
+        await new Promise((r) => setTimeout(r, 450));
+      }
+    } catch (e) {
+      toast('Could not play: ' + (e instanceof Error ? e.message : e));
+    } finally {
+      setPlaying(false);
+    }
+  };
+  return (
+    <button type="button" className="btn sm" onClick={run}>
+      {playing ? <Square /> : <Volume2 />} {playing ? 'Stop' : label}
+    </button>
+  );
+}
+
 export function TtsButton({ ipa, label }: { ipa: string; label?: string }) {
   const tts = useStore((s) => s.session?.tts);
   const speed = useStore((s) => s.prefs.ttsSpeed);

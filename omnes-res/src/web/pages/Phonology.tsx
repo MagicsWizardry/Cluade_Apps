@@ -6,7 +6,7 @@ import {
 } from '../../engine';
 import { update, useLang } from '../store';
 import { Field, Seg, TextInput } from '../components/ui';
-import { TtsButton } from '../components/lang';
+import { PlayButton, PlaySequenceButton } from '../components/lang';
 
 const DEFAULT_SPELLING: Record<string, string> = {
   ʃ: 'sh', ʒ: 'zh', tʃ: 'ch', dʒ: 'j', ŋ: 'ng', j: 'y', θ: 'th', ð: 'dh', x: 'kh', ɣ: 'gh', ɲ: 'ny', ʔ: "'", ɾ: 'r', ʎ: 'ly',
@@ -179,7 +179,10 @@ function Inventory({ lang }: { lang: LanguageDoc }) {
           {lang.phonology.phonemes.map((p, i) => (
             <tr key={p.ipa}>
               <td className="lang" style={{ fontSize: '1.15rem' }}>
-                {p.ipa}
+                <span className="row nowrap" style={{ gap: 4 }}>
+                  <PlayButton ipa={p.ipa} />
+                  {p.ipa}
+                </span>
               </td>
               <td>
                 <TextInput
@@ -475,7 +478,7 @@ export default function Phonology() {
                 <h2>Your sounds</h2>
                 <p className="hint">Weights control how often the generator uses each sound.</p>
               </div>
-              <TtsButton ipa={lang.phonology.phonemes.map((p) => p.ipa).join(' ')} label="Hear all" />
+              <PlaySequenceButton items={lang.phonology.phonemes.map((p) => p.ipa)} label="Hear all, one by one" />
             </div>
             <Inventory lang={lang} />
             <Field label="Stress">

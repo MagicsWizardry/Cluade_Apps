@@ -1,6 +1,6 @@
 import { StrictMode, useEffect, useState, lazy, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter, Navigate, Route, Routes, useParams, Outlet } from 'react-router-dom';
+import { createBrowserRouter, createRoutesFromElements, Navigate, Route, RouterProvider, useParams, Outlet } from 'react-router-dom';
 import './styles.css';
 import { useStore } from './store';
 import { api } from './api';
@@ -115,8 +115,18 @@ function App() {
   if (!session) return null;
   if (session.authRequired && !session.authenticated) return <Login />;
   return (
-    <BrowserRouter>
-      <Routes>
+    <>
+      <RouterProvider router={router} />
+      <Toasts />
+      <ConfirmHost />
+    </>
+  );
+}
+
+// A data router, so pages can ask before leaving (Grammar's unapplied changes).
+const router = createBrowserRouter(
+  createRoutesFromElements(
+    <>
         <Route path="/l/:langId/print" element={<LanguageRoute />}>
           <Route index element={<PrintGlossary />} />
         </Route>
@@ -147,15 +157,13 @@ function App() {
             <Route path="ai" element={<AiCorpus />} />
             <Route path="quiz" element={<Quiz />} />
             <Route path="export" element={<ExportPage />} />
+            <Route path="characters" element={<Characters />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
-      </Routes>
-      <Toasts />
-      <ConfirmHost />
-    </BrowserRouter>
-  );
-}
+    </>,
+  ),
+);
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

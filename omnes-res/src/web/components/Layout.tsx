@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Component, useEffect, useState, type ReactNode } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   AudioLines, BookOpen, Boxes, Dices, Download, FolderOpen, GitBranch, Grid3x3, LayoutDashboard, Menu, PenTool,
@@ -125,7 +125,7 @@ export function Layout() {
           </>
         )}
         <div className="nav-section">Tools</div>
-        <NavLink to="/characters" className="nav-link">
+        <NavLink to={inLang ? `${base}/characters` : '/characters'} className="nav-link">
           <Type /> Characters
         </NavLink>
         <div style={{ flex: 1 }} />
@@ -154,7 +154,7 @@ export function Layout() {
             {inLang ? (
               <>
                 <span className="lang">{lang.name}</span>
-                {current && <span className="faint"> · {current.label}</span>}
+                {loc.pathname === `${base}/characters` ? <span className="faint"> · Characters</span> : current && <span className="faint"> · {current.label}</span>}
               </>
             ) : loc.pathname === '/characters' ? (
               'Characters'
@@ -175,7 +175,9 @@ export function Layout() {
           <CharPaletteButton />
           {inLang && <SaveIndicator />}
         </header>
-        <Outlet />
+        <PageErrorBoundary resetKey={loc.pathname}>
+          <Outlet />
+        </PageErrorBoundary>
       </div>
       {inLang && (
         <nav className="tabbar" aria-label="Sections">
@@ -203,7 +205,7 @@ export function Layout() {
                 <s.icon /> {s.label}
               </NavLink>
             ))}
-            <NavLink to="/characters" className="nav-link">
+            <NavLink to={`${base}/characters`} className="nav-link">
               <Type /> Characters
             </NavLink>
             <NavLink to="/" end className="nav-link">
@@ -217,4 +219,38 @@ export function Layout() {
       )}
     </div>
   );
+}
+
+/** Keeps a crash in one page from blanking the whole app: shows the error, keeps the sidebar. */
+class PageErrorBoundary extends Component<{ resetKey: string; children: ReactNode }, { error: Error | null }> {
+  state = { error: null as Error | null };
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+  componentDidUpdate(prev: { resetKey: string }) {
+    if (prev.resetKey !== this.props.resetKey && this.state.error) this.setState({ error: null });
+  }
+  componentDidCatch(error: Error) {
+    console.error(error);
+  }
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div className="content">
+        <div className="banner bad stack tight">
+          <b>Something went wrong on this page.</b>
+          <span className="small">{this.state.error.message}</span>
+          <span className="small">Everything already saved is safe; changes on this page that weren’t saved or applied yet may be lost.</span>
+          <div className="row">
+            <button className="btn sm" onClick={() => this.setState({ error: null })}>
+              Try again
+            </button>
+            <button className="btn sm" onClick={() => location.reload()}>
+              Reload
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 }

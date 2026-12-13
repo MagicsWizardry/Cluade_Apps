@@ -5,6 +5,7 @@ import {
   bundleLabel, diffSnapshots, wordClass, read, fixedInfo, GENDERED_VOWEL, BASE_VOWEL, parseBundleKey, posCategories, snapshotForms, spell, uid, dictionaryEntries,
   type FormChange, type Grammar as GrammarT, type InflectionClass, type InflectionRule, type LanguageDoc, type Word,
 } from '../../engine';
+import { useBlocker } from 'react-router-dom';
 import { update, useLang, useStore } from '../store';
 import { confirmDialog, Field, Modal, Seg, TextInput, useDebounced } from '../components/ui';
 import { RuleListEditor } from '../components/RuleEditor';
@@ -662,8 +663,16 @@ function Classes({ g, edit, lang }: { g: GrammarT; edit: Edit; lang: LanguageDoc
             <button
               className="chip"
               onClick={() => {
+                // Copy from the plain class, not the immer draft (a draft can't be structured-cloned).
                 const id = uid('cls_');
-                edit((d) => void d.classes.push({ ...structuredClone(d.classes[ci]), id, name: cls.name + ' (copy)' }));
+                const copy: InflectionClass = structuredClone(cls);
+                copy.id = id;
+                copy.name = cls.name + ' (copy)';
+                for (const sl of copy.slots) {
+                  sl.id = uid('slot_');
+                  for (const r of sl.rules) r.id = uid('r_');
+                }
+                edit((d) => void d.classes.push(copy));
                 setSel(id);
               }}
             >
@@ -779,6 +788,15 @@ export default function Grammar() {
   const pending = useMemo(() => (debounced !== lang.grammar ? computeChanges(lang, debounced) : []), [debounced, lang]);
   const pendingReal = pending.filter((c) => !c.redundantOverride);
 
+  // Ask before leaving with unapplied changes: other pages, another language, or closing the tab.
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => dirty && currentLocation.pathname !== nextLocation.pathname);
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+
   const apply = (removeRedundant: boolean) => {
     const changes = review ?? [];
     update((d) => {
@@ -838,6 +856,30 @@ export default function Grammar() {
         </div>
       )}
       {review && <ReviewModal changes={review} lang={lang} onApply={apply} onClose={() => setReview(null)} />}
+      {blocker.state === 'blocked' && (
+        <Modal title="Unapplied grammar changes" onClose={() => blocker.reset()}>
+          <div className="stack">
+            <p>Your grammar changes haven’t been applied yet. If you leave now, they’ll be lost.</p>
+            <div className="row" style={{ justifyContent: 'flex-end', gap: 8 }}>
+              <button className="btn danger" onClick={() => {
+                setDraft(base.current);
+                blocker.proceed();
+              }}>
+                Leave and discard
+              </button>
+              <button className="btn" onClick={() => blocker.reset()}>
+                Stay
+              </button>
+              <button className="btn primary" onClick={() => {
+                blocker.reset();
+                setReview(computeChanges(lang, draft));
+              }}>
+                <Eye /> Review & apply
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }
