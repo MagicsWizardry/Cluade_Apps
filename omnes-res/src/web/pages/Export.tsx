@@ -5,6 +5,7 @@ import { migrate } from '../../engine';
 import { api } from '../api';
 import { toast, useLang, useStore } from '../store';
 import { confirmDialog, download, pickFile } from '../components/ui';
+import { BackupsCard } from '../components/Backups';
 
 export default function ExportPage() {
   const lang = useLang();
@@ -59,6 +60,7 @@ export default function ExportPage() {
             <Upload /> Import into this project
           </button>
         </section>
+        <BackupsCard />
         <section className="card stack">
           <div className="row">
             <Printer style={{ width: 18 }} />

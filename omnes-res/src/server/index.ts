@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { openDb } from './db';
 import { synthesize, ttsAvailable } from './tts';
 import { initAiTables, registerAi, tokenValid } from './ai';
+import { exportProject, registerBackups } from './backups';
 
 const PORT = Number(process.env.PORT ?? 8080);
 const DATA_DIR = resolve(process.env.DATA_DIR ?? './data');
@@ -247,25 +248,15 @@ app.delete('/api/languages/:id/quiz', async (req) => {
 app.get('/api/projects/:id/export', async (req, reply) => {
   const { id } = req.params as { id: string };
   const { audio, language } = req.query as { audio?: string; language?: string };
-  const p = db.prepare('SELECT * FROM projects WHERE id = ?').get(id) as any;
-  if (!p) return reply.code(404).send({ error: 'Project not found' });
-  const rows = (language
-    ? db.prepare('SELECT doc FROM languages WHERE project_id = ? AND id = ?').all(id, language)
-    : db.prepare('SELECT doc FROM languages WHERE project_id = ?').all(id)) as { doc: string }[];
-  const languages = rows.map((r) => JSON.parse(r.doc));
-  const out: any = { format: 'omnes-res', formatVersion: 1, exported: new Date().toISOString(), project: { name: p.name, description: p.description }, languages };
-  if (audio === '1') {
-    const ids = languages.map((l) => l.id);
-    out.audio = ids.flatMap((lid) =>
-      (db.prepare('SELECT id, word_id, mime, data FROM audio WHERE language_id = ?').all(lid) as any[]).map((a) => ({
-        id: a.id, languageId: lid, wordId: a.word_id, mime: a.mime, data: Buffer.from(a.data).toString('base64'),
-      })),
-    );
-  }
-  const name = (language ? languages[0]?.name : p.name) ?? 'export';
+  const e = exportProject(db, id, { audio: audio === '1', language });
+  if (!e) return reply.code(404).send({ error: 'Project not found' });
+  const langs = e.data.languages as { name: string }[];
+  const name = (language ? langs[0]?.name : e.name) ?? 'export';
   reply.header('Content-Disposition', `attachment; filename="${String(name).replace(/[^\w\- ]+/g, '_')}.omnes.json"`);
-  return out;
+  return e.data;
 });
+
+registerBackups(app, db);
 
 app.post('/api/import', async (req, reply) => {
   const body = req.body as any;

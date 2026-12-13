@@ -67,6 +67,9 @@ export const api = {
   aiModels: () => req<string[]>('GET', '/api/ai/models'),
   suggestKinds: (body: { words: { id: string; gloss: string; pos: 'noun' | 'verb'; transitive?: boolean }[]; kinds: { id: string; name: string }[]; groups: { id: string; name: string }[] }) =>
     req<{ suggestions: Record<string, { kinds?: string[]; subject?: string[]; object?: string[] }> }>('POST', '/api/ai/suggest-kinds', body),
+  backups: () => req<BackupInfo>('GET', '/api/backups'),
+  setBackupSettings: (s: Partial<BackupSettings>) => req<BackupSettings>('PUT', '/api/backups/settings', s),
+  runBackup: () => req<BackupStatus>('POST', '/api/backups/run', {}),
   aiChat: (language: string, messages: { role: 'user' | 'assistant'; content: string }[]) =>
     req<{ reply: string; trace: { tool: string; args: unknown; result: string; ok: boolean }[] }>('POST', '/api/ai/chat', { language, messages }),
   import: (data: unknown, projectId?: string) =>
@@ -74,6 +77,30 @@ export const api = {
   exportUrl: (projectId: string, opts: { audio?: boolean; language?: string } = {}) =>
     `/api/projects/${projectId}/export?${new URLSearchParams({ ...(opts.audio ? { audio: '1' } : {}), ...(opts.language ? { language: opts.language } : {}) })}`,
 };
+
+export interface BackupSettings {
+  enabled: boolean;
+  frequency: '6h' | '12h' | 'daily' | 'weekly';
+  hour: number;
+  keep: number;
+  recordings: boolean;
+}
+export interface BackupStatus {
+  at: number;
+  ok: boolean;
+  message: string;
+  name?: string;
+  bytes?: number;
+  manual?: boolean;
+}
+export interface BackupInfo {
+  settings: BackupSettings;
+  status: BackupStatus | null;
+  folder: string;
+  problem: string;
+  backups: { name: string; bytes: number }[];
+  serverTime: string;
+}
 
 export interface QuizItem {
   item: string;

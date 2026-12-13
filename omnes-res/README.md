@@ -17,6 +17,8 @@ Every part is connected. The grammar is structured data, not notes. It generates
 | **Scripts** | Alphabets, syllabaries and abugidas (vowel signs as combining marks), left-to-right or right-to-left. Draw glyphs with a mouse, finger or stylus, or import SVGs. Glyph slots can be filled in automatically (one per sound, every consonant + vowel, …). Any word or sentence can be shown in the script. **Font export (.otf):** typing your romanization with the font selected shows your script (multi-letter sounds and syllables become ligatures), and every glyph also has a Private Use Area code point. |
 | **Quiz** | Vocabulary in both directions and grammar-form drills ("genitive plural of *talo*?"), by typing or multiple choice, filtered by part of speech or tag. Uses spaced repetition (Leitner boxes) saved on the server. |
 | **Projects & export** | Multiple projects, each with multiple languages saved separately. Automatic saving with undo/redo and a version history (a snapshot every 10 minutes, restorable). JSON export and import (with or without recordings) and a printable glossary (alphabet order, IPA, grammar summary, English index, optional script column → print to PDF). |
+| **Vocabulary gaps** | Paste or open an English text (a story, a chapter) and see which words your dictionary is missing, most frequent first, each with an example sentence. Plurals, possessives, verb forms and comparatives count as one word (*rivers*, *river's* → *river*; *went* → *go*). Common words like *the* and *of* can be hidden, and names get their own group. Mark words **Not needed** (you can bring them back), or **Add** one with sound-shaped suggestions from your generator. Also checks your coverage of the Swadesh 207 and Leipzig–Jakarta 100 core lists. |
+| **Word meanings** | Mark what kind of thing a noun is (person, animal, plant, place, object, substance, body part, food, idea, event, time, or your own kinds), and for verbs who can do it and what it's done to (*living things*, *things that can act*, or specific kinds). The sentence generator then only makes sensible sentences, and the grammar check flags ones like "the stone sees" in your own writing. For each flag choose **That's what I meant** or **It's a mistake**; the choice is remembered for that pair of words. **Dictionary → Mark meanings** goes through unmarked words quickly, and a connected model can suggest kinds for you to review. |
 | **Characters** | A copy/paste page of common diacritics (macrons, acutes, carons…) and your own letters. It is also available as a keyboard button on every page that inserts at the cursor. |
 
 Start with **Explore the sample** on the first screen. *Velisi* is a small example language that shows how all the parts connect.
@@ -50,6 +52,7 @@ TrueNAS → **Apps** → **Discover Apps** → **Custom App**:
 | Network Configuration → Ports | | Container Port `8080`, Host Port `8085`, TCP |
 | Portal Configuration | | Web UI, HTTP, Use Node IP, port `8085`, path `/` |
 | Storage Configuration | Host Path | Mount Path `/data`, Host Path: a folder in a dataset you back up |
+| | Host Path (second, **Add**) | Mount Path `/backups`, Host Path: a folder for automatic backups, ideally in another dataset or on another pool |
 
 To update: **Apps** → omnes-res → **Update** if offered, or **Edit** → **Save**, which pulls `latest` again.
 
@@ -70,10 +73,21 @@ The `/data` folder holds a single SQLite database (`omnes-res.db`) with everythi
 | `OMNES_PASSWORD` | *(empty)* | Password for login. Empty = no login. |
 | `PORT` | `8080` | Port inside the container. |
 | `DATA_DIR` | `/data` | Where the database lives. |
+| `BACKUP_DIR` | `/backups` | Where automatic backups go. Backups only run when this folder exists (mounted). |
+| `TZ` | `UTC` | Time zone, used for the time of day of daily and weekly backups. |
 
 ### Backups
 
-Copy the `data/` folder while the container is stopped. You can also use **Export & history → Whole project + recordings**, which produces a single JSON file you can re-import on any server.
+**Automatic backups** are on by default: daily at 3 am (server time), keeping the newest 30, with recordings. They are written to `/backups`, so mount a folder there (the second Host Path above, or `./backups` in `docker-compose.yml`). Without that folder, the app shows a warning on **Export & history** and doesn't back up.
+
+On **Export & history → Automatic backups** you can turn them off, choose every 6 or 12 hours, daily or weekly, the hour, how many to keep, and whether to include recordings. **Back up now** makes one immediately, and the card shows the last result and the backups in the folder.
+
+Each backup is a folder `omnes-res-YYYY-MM-DD_HHMMSS/` with:
+
+- `<project>.omnes.json`: one per project. Restore it with **Import** in the app (it is added as a copy, nothing is overwritten).
+- `omnes-res.db`: a consistent copy of the whole database (history and quiz progress included). To restore everything, stop the app, replace `omnes-res.db` in the data folder with it, and delete `omnes-res.db-wal` and `omnes-res.db-shm` there.
+
+You can also export by hand: **Export & history → Whole project + recordings** downloads one JSON file you can re-import on any server.
 
 ## How it fits together
 
