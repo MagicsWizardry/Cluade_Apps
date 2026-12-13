@@ -63,9 +63,10 @@ The `/data` folder holds a single SQLite database (`omnes-res.db`) with everythi
 
 ### Access from outside, and HTTPS
 
-- Since the app is reachable through HexOS Anywhere and Tailscale, **set `OMNES_PASSWORD`**. With it set, every API call needs a login (session cookie, valid one year). Without it, there is no login.
+- Since the app is reachable through HexOS Anywhere and Tailscale, **set `OMNES_PASSWORD`**. With it set, every API call needs a login. The login cookie lasts a year and starts again each time you open the app, so you only sign in again after a year of not using it. Logins are per address: the Tailscale address and the HexOS Anywhere address each need their own login. Without a password, there is no login.
 - **Microphone recording needs HTTPS** (a browser rule). Over plain `http://` you can still upload audio files. To get HTTPS over Tailscale, run `tailscale serve --bg --https=443 http://localhost:8085` on the server and open `https://<server>.<tailnet>.ts.net`. HexOS Anywhere URLs are already HTTPS.
 - On a phone, use "Add to Home Screen" to install it like an app.
+- **As a Windows app:** open the app over HTTPS (the Tailscale `https://…ts.net` address above, or the HexOS Anywhere address; browsers only install sites served over HTTPS). In Edge choose **⋯ → Apps → Install this site as an app**; in Chrome, the install icon in the address bar. It then has its own window, Start menu entry and taskbar icon. It still needs the server, so it works wherever that address does.
 
 ### Settings
 
@@ -157,6 +158,70 @@ The model chooses the words and the sentence structure. Omnes Res builds every f
 Every generated sentence passes the checker, and a coverage report lists words that never appear. Generated sentences are correct but plain, and can be odd in meaning ("the river sang the temple") because words aren't yet marked for what they can do. Your approved writing is what teaches style.
 
 Fine-tuning itself happens outside the app. With an Nvidia GPU, a LoRA on an 8B model (e.g. with Unsloth) is practical at home. AMD works but needs more setup, especially on Windows.
+
+## Checker API for writing apps
+
+Writing apps (for example a word-processor plugin) can check text against a language's dictionary and grammar. These routes only read. Use an access token (**AI & corpus → Access tokens**) as `Authorization: Bearer omr_…`, or the normal login cookie. A token opens these routes and the AI tools, and nothing that changes your data.
+
+`language` is a language id from `/api/check/languages`, or its exact name (any case). Positions (`start`, `end`) are JavaScript string positions (UTF-16 code units) into the text you sent, so they work directly with `text.slice(start, end)`. Problems that concern a whole sentence span the whole sentence.
+
+**List languages**
+```sh
+curl -H "Authorization: Bearer omr_…" https://<your address>/api/check/languages
+```
+```json
+[{ "id": "lang_m2s43ixifck1", "name": "Velisi", "projectId": "proj_…", "projectName": "Velisi", "version": 42, "updated": "2026-12-13T16:40:00.000Z" }]
+```
+`version` goes up with every saved change, so you can cache results per version.
+
+**Check text**
+```sh
+curl -H "Authorization: Bearer omr_…" -H "Content-Type: application/json" \
+  -d '{"language":"Velisi","text":"Amunol mirachin kenm. Blorp talo."}' \
+  https://<your address>/api/check/text
+```
+```json
+{
+  "language": "lang_m2s43ixifck1",
+  "version": 42,
+  "sentences": [
+    { "start": 0, "end": 21, "text": "Amunol mirachin kenm.", "gloss": "singer river-PL-ACC see-1",
+      "problems": [{ "kind": "grammar", "severity": "error", "start": 16, "end": 20,
+                     "message": "The verb should agree with its subject in person (third person).", "suggestion": "ken" }],
+      "ambiguities": [] },
+    { "start": 22, "end": 33, "text": "Blorp talo.", "gloss": "??? house",
+      "problems": [{ "kind": "unknown-word", "severity": "error", "start": 22, "end": 27, "message": "“Blorp” isn’t in the dictionary." }],
+      "ambiguities": [] }
+  ]
+}
+```
+- `kind` is `unknown-word`, `grammar` (agreement, missing or extra arguments, wrong case), `order` (word order) or `meaning` (a word used against its meaning settings). `severity` is `error`, `warning` or `note`. `suggestion`, when present, is a replacement for the text from `start` to `end`.
+- When a sentence can be read more than one way, `ambiguities` lists each clause as `{ "clause": 0, "options": ["…", "…"], "chosen": 0 }`. To pick a reading, send `"choices": { "<sentence start>": { "<clause>": <option> } }`, e.g. `{"0": {"0": 1}}`.
+
+**Check many paragraphs at once** (up to 2,000 paragraphs or 2 million characters a request):
+```sh
+curl -H "Authorization: Bearer omr_…" -H "Content-Type: application/json" \
+  -d '{"language":"Velisi","paragraphs":[{"id":"p1","text":"Amunol mirachin ken."},{"id":"p2","text":"Blorp talo."}]}' \
+  https://<your address>/api/check/batch
+```
+```json
+{ "language": "lang_m2s43ixifck1", "version": 42,
+  "results": [{ "id": "p1", "sentences": [ … ] }, { "id": "p2", "sentences": [ … ] }] }
+```
+Each paragraph may carry its own `choices`. Positions are within that paragraph. A paragraph without an `id` gets its index.
+
+**Known words** (for a spell-check pass; any case, any inflected form):
+```sh
+curl -H "Authorization: Bearer omr_…" -H "Content-Type: application/json" \
+  -d '{"language":"Velisi","words":["Mirachin","blorp"]}' \
+  https://<your address>/api/check/known
+```
+```json
+{ "language": "lang_m2s43ixifck1", "version": 42,
+  "words": [{ "word": "Mirachin", "known": true, "lemmas": [{ "id": "w_mirat", "gloss": "river" }] },
+            { "word": "blorp", "known": false, "lemmas": [] }] }
+```
+Errors come back as `{ "error": "…" }` with status 400 (bad request), 401 (no or bad token), 404 (no such language) or 413 (too much at once).
 
 ## Development
 

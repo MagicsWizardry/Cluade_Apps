@@ -15,3 +15,4 @@ export * from './english';
 export * from './corpus';
 export * from './vocab';
 export * from './meanings';
+export * from './checktext';

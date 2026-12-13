@@ -1,13 +1,15 @@
 import Fastify, { FastifyReply, FastifyRequest } from 'fastify';
 import fastifyStatic from '@fastify/static';
 import fastifyCookie from '@fastify/cookie';
-import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb } from './db';
 import { synthesize, ttsAvailable } from './tts';
-import { initAiTables, registerAi, tokenValid } from './ai';
+import { initAiTables, registerAi } from './ai';
+import { installAuth } from './auth';
+import { registerCheck } from './check';
 import { exportProject, registerBackups } from './backups';
 
 const PORT = Number(process.env.PORT ?? 8080);
@@ -27,57 +29,24 @@ function meta(key: string, init: () => string): string {
   return v;
 }
 const SECRET = meta('secret', () => randomBytes(32).toString('hex'));
-const sessionToken = () => createHmac('sha256', SECRET).update('session:' + PASSWORD).digest('hex');
 
 const app = Fastify({ trustProxy: true, logger: { level: process.env.LOG_LEVEL ?? 'info' }, bodyLimit: 100 * 1024 * 1024 });
 await app.register(fastifyCookie);
 app.addContentTypeParser(/^audio\/.*/, { parseAs: 'buffer' }, (_req, body, done) => done(null, body));
 app.addContentTypeParser('application/octet-stream', { parseAs: 'buffer' }, (_req, body, done) => done(null, body));
 
-function authed(req: FastifyRequest): boolean {
-  if (!PASSWORD) return true;
-  const c = req.cookies['omnes_session'];
-  if (!c) return false;
-  const a = Buffer.from(c);
-  const b = Buffer.from(sessionToken());
-  return a.length === b.length && timingSafeEqual(a, b);
-}
-
-app.addHook('onRequest', async (req, reply) => {
-  if (!req.url.startsWith('/api/')) return;
-  if (req.url.startsWith('/api/session') || req.url.startsWith('/api/login') || req.url.startsWith('/api/health')) return;
-  if (req.url.startsWith('/api/ai/tools') && tokenValid(db, req)) return;
-  if (!authed(req)) return reply.code(401).send({ error: 'Login required' });
-});
+const { authed, renew } = installAuth(app, db, { password: PASSWORD, secret: SECRET });
 
 // ---------------------------------------------------------------- session
 
 app.get('/api/health', async () => ({ ok: true }));
-app.get('/api/session', async (req) => ({ authRequired: !!PASSWORD, authenticated: authed(req), tts: ttsAvailable() }));
-
-let lastFail = 0;
-app.post('/api/login', async (req, reply) => {
-  const { password } = (req.body ?? {}) as { password?: string };
-  if (!PASSWORD) return { ok: true };
-  if (Date.now() - lastFail < 1500) await new Promise((r) => setTimeout(r, 1500));
-  const a = Buffer.from(String(password ?? ''));
-  const b = Buffer.from(PASSWORD);
-  if (a.length !== b.length || !timingSafeEqual(a, b)) {
-    lastFail = Date.now();
-    return reply.code(401).send({ error: 'Wrong password' });
-  }
-  reply.setCookie('omnes_session', sessionToken(), {
-    path: '/', httpOnly: true, sameSite: 'lax', maxAge: 60 * 60 * 24 * 365,
-    secure: req.protocol === 'https',
-  });
-  return { ok: true };
-});
-app.post('/api/logout', async (_req, reply) => {
-  reply.clearCookie('omnes_session', { path: '/' });
-  return { ok: true };
+app.get('/api/session', async (req, reply) => {
+  renew(req, reply);
+  return { authRequired: !!PASSWORD, authenticated: authed(req), tts: ttsAvailable() };
 });
 
 registerAi(app, db, { cookieAuthed: authed });
+registerCheck(app, db);
 
 // --------------------------------------------------------------- projects
 

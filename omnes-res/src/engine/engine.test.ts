@@ -7,6 +7,7 @@ import {
   searchDictionary, snapshotForms, diffSnapshots, pronounce, deriveDaughter, textToGlyphs, strokeToPolygons,
   previewSet, syncDaughter, ancestry, reflexes, familyTree, buildClause, checkSentence, guessSyntax,
   generatePairs, exportPairs, corpusLines, englishClause, englishNP, pluralize,
+  checkText, knownWords, splitSentences,
 } from './index';
 import type { Word } from './types';
 
@@ -388,5 +389,29 @@ describe('case-driven checking', () => {
     const r = checkSentence(F, `Amunolsha talo ${rivers} ken.`);
     expect(r.links).toContainEqual({ from: 0, to: 1, type: 'possessor' });
     expect(r.issues[0].message).toMatch(/genitive/);
+  });
+});
+
+describe('checking running text', () => {
+  const t = '  “Amunol mirachin kenm,” 😀 she said. Mirachin amunol ken!\nBlorp talo amun';
+  const at = (a: number, b: number) => t.slice(a, b);
+  it('splits sentences with offsets into the original text', () => {
+    const s = splitSentences(t);
+    expect(s.map((x) => x.text)).toEqual(['“Amunol mirachin kenm,” 😀 she said.', 'Mirachin amunol ken!', 'Blorp talo amun']);
+    for (const x of s) expect(at(x.start, x.end)).toBe(x.text);
+  });
+  it('places problems on the right characters, emoji and curly quotes included', () => {
+    const [a, b, c] = checkText(L, t);
+    const kenm = a.problems.find((p) => at(p.start, p.end) === 'kenm')!;
+    expect(kenm.kind).toBe('grammar');
+    expect(kenm.suggestion).toBe('ken');
+    expect(a.problems.filter((p) => p.kind === 'unknown-word').map((p) => at(p.start, p.end))).toEqual(['she', 'said']);
+    expect(b.problems.some((p) => p.kind === 'order' && p.start === b.start && p.end === b.end)).toBe(true);
+    expect(c.problems.find((p) => p.kind === 'unknown-word') && at(c.problems[0].start, c.problems[0].end)).toBe('Blorp');
+  });
+  it('knows words in any case and form', () => {
+    const k = knownWords(L, ['Mirachin', 'ken', 'blorp', 'TALO']);
+    expect(k.map((x) => x.known)).toEqual([true, true, false, true]);
+    expect(k[0].lemmas.length).toBeGreaterThan(0);
   });
 });

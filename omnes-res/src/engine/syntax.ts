@@ -271,11 +271,14 @@ export interface SentenceIssue {
   message: string;
   /** a corrected spelling for that token, when there is one */
   suggestion?: string;
+  /** what sort of problem: an unknown word (like a spelling mistake), word order, grammar or meaning */
+  kind?: IssueKind;
   /** a meaning flag the author can accept or confirm; the choice sticks for this word pair */
   meaning?: { key: string; verbId: ID; nounId: ID; role: MeaningRole; marked?: 'wrong' };
 }
 
 export type TokenRole = ClauseRole | 'verb' | 'modifier';
+export type IssueKind = 'unknown-word' | 'order' | 'grammar' | 'meaning';
 
 export interface CheckedToken {
   text: string;
@@ -371,7 +374,7 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     }
     links.push({ from: g.tok, to: head.tok, type: 'possessor' });
     const sev = orderSeverity(genRule.strength);
-    if (!preferred.length && sev) issues.push({ severity: sev, token: g.tok, message: `In ${name}, possessors ${genRule.strength === 'always' ? 'come' : 'usually come'} ${syn.genitive} the noun they belong to.` });
+    if (!preferred.length && sev) issues.push({ severity: sev, kind: 'order', token: g.tok, message: `In ${name}, possessors ${genRule.strength === 'always' ? 'come' : 'usually come'} ${syn.genitive} the noun they belong to.` });
   }
 
   // 2. Arguments of the verb, by case (or, without case marking, by position).
@@ -437,6 +440,7 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
       const names: Record<string, string> = { S: 'subject', O: 'object', V: 'verb' };
       issues.push({
         severity: clauseSev,
+        kind: 'order',
         token: -1,
         message:
           clauseRule.strength === 'always'
@@ -477,6 +481,7 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
       const doer = role === 'subject' ? `“${vg}” is done by ${req}` : `“${vg}” is done to ${req}`;
       issues.push({
         severity: f === 'wrong' ? 'error' : 'warning',
+        kind: 'meaning',
         token: n.tok,
         message: f === 'wrong' ? `You marked “${ng}” as the ${role} of “${vg}” as a mistake.` : `${doer}; “${ng}” is ${describeNoun(lang, n.word)}.`,
         meaning: { key: markKey(v.word.id, role, n.word.id), verbId: v.word.id, nounId: n.word.id, role, marked: f === 'wrong' ? 'wrong' : undefined },
@@ -512,7 +517,7 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     }
     const sev = orderSeverity(adjRule.strength);
     if (!sideOk(head) && sev)
-      issues.push({ severity: sev, token: a.tok, message: `In ${name}, adjectives ${adjRule.strength === 'always' ? 'come' : 'usually come'} ${syn.adjective} the noun they describe.` });
+      issues.push({ severity: sev, kind: 'order', token: a.tok, message: `In ${name}, adjectives ${adjRule.strength === 'always' ? 'come' : 'usually come'} ${syn.adjective} the noun they describe.` });
   }
 
   const hard = issues.reduce((t, x) => t + (x.severity === 'note' ? 0 : WEIGHT[x.severity]), 0) + penalty;
@@ -563,6 +568,7 @@ export function checkSentence(lang: LanguageDoc, text: string, choices: Record<n
       issues.push({
         severity: 'error',
         token: i,
+        kind: 'unknown-word',
         message: `“${t.text}” isn’t in the dictionary${t.unknownChars.length ? ` (unknown letters: ${t.unknownChars.join(' ')})` : ''}.${near.length ? ` Similar: ${near.map((h) => h.entry.spelling).join(', ')}.` : ''}`,
       });
     }
