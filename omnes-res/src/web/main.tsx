@@ -14,6 +14,8 @@ import Grammar from './pages/Grammar';
 import WordBuilding from './pages/WordBuilding';
 import Dictionary from './pages/Dictionary';
 import Scratchpad from './pages/Scratchpad';
+import SoundChanges from './pages/SoundChanges';
+import Family from './pages/Family';
 import Quiz from './pages/Quiz';
 import ExportPage from './pages/Export';
 import Characters from './pages/Characters';
@@ -137,6 +139,8 @@ function App() {
                 </Suspense>
               }
             />
+            <Route path="sound-changes" element={<SoundChanges />} />
+            <Route path="family" element={<Family />} />
             <Route path="quiz" element={<Quiz />} />
             <Route path="export" element={<ExportPage />} />
           </Route>

@@ -3,6 +3,7 @@ import {
   sampleLanguage, inventory, segment, applyRulesToString, toNotation, parseRule, spell, read, syllabify,
   validate, generateWords, seededRng, inflect, paradigm, lemmaContext, effectiveLemma, glossText, glossLines,
   searchDictionary, snapshotForms, diffSnapshots, pronounce, deriveDaughter, textToGlyphs, strokeToPolygons,
+  previewSet, syncDaughter, ancestry, reflexes, familyTree,
 } from './index';
 import type { Word } from './types';
 
@@ -154,5 +155,48 @@ describe('scripts and phase 2', () => {
     const talo = d.words.find((w) => w.origin.type === 'inherited' && w.origin.parentWordId === 'w_talo')!;
     expect(talo.lemma).toBe('talu');
     expect(talo.origin.type === 'inherited' && talo.origin.history.length).toBe(1);
+  });
+});
+
+describe('daughter languages', () => {
+  const set = L.soundChanges[0];
+  it('previews a set across the lexicon', () => {
+    const p = previewSet(L, set);
+    expect(p.rows.length).toBe(L.words.length);
+    expect(p.rows.find((r) => r.word.id === 'w_talo')!.after).toBe('talu');
+    expect(p.changed).toBeGreaterThan(0);
+    expect(p.ruleHits.get('o > u / _#')).toBeGreaterThan(0);
+    expect(previewSet(L, { rules: [{ id: 'q', rule: 'k > x', enabled: true }] }).newSounds).toContain('x');
+  });
+  it('syncs: unedited words follow, edited words are kept, new words are added', () => {
+    const d = deriveDaughter(L, set, 'Low Velisi');
+    const parent = structuredClone(L);
+    parent.words.find((w) => w.id === 'w_talo')!.lemma = 'tali';
+    parent.words.push({ ...structuredClone(parent.words[0]), id: 'w_new', lemma: 'moko', lemmaAuto: false, origin: { type: 'root' } });
+    const amun = d.words.find((w) => w.origin.type === 'inherited' && w.origin.parentWordId === 'w_amun')!;
+    amun.lemma = 'amon'; // hand edit
+    parent.words.find((w) => w.id === 'w_amun')!.lemma = 'amuno';
+    const r = syncDaughter(parent, d, set);
+    const by = (pid: string) => r.doc.words.find((w) => w.origin.type === 'inherited' && w.origin.parentWordId === pid)!;
+    expect(by('w_talo').lemma).toBe('tali');
+    expect(by('w_new').lemma).toBe('mohu');
+    expect(by('w_amun').lemma).toBe('amon');
+    expect(r.counts.add).toBe(1);
+    expect(r.counts.kept).toBe(1);
+    expect(r.counts.update).toBeGreaterThanOrEqual(1);
+  });
+  it('follows ancestry and reflexes across generations', () => {
+    const d1 = deriveDaughter(L, set, 'Middle');
+    const set2 = { id: 'x', name: 'x', rules: [{ id: 'r', rule: 'u > o / _#', enabled: true }] };
+    const d2 = deriveDaughter(d1, set2, 'Modern');
+    const docs = new Map([L, d1, d2].map((d) => [d.id, d]));
+    const w2 = d2.words.find((w) => w.lemma === 'talo')!;
+    const chain = ancestry(docs, d2, w2);
+    expect(chain.map((g) => g.word.lemma)).toEqual(['talo', 'talu', 'talo']);
+    const rx = reflexes(docs, L, word('w_talo'));
+    expect(rx.map((r) => [r.lang.name, r.depth])).toEqual([['Middle', 1], ['Modern', 2]]);
+    const tree = familyTree([...docs.values()].map((d) => ({ id: d.id, name: d.name, parentId: d.parentId })));
+    expect(tree.length).toBe(1);
+    expect(tree[0].children[0].children[0].name).toBe('Modern');
   });
 });

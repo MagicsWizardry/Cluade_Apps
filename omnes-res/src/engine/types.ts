@@ -227,7 +227,14 @@ export type WordOrigin =
   | { type: 'derived'; ruleId: ID; sourceId: ID }
   | { type: 'compound'; patternId: ID; sourceIds: ID[] }
   /** Phase 2: inherited from a parent language through sound changes. */
-  | { type: 'inherited'; parentLanguageId: ID; parentWordId: ID; history: HistoryStep[] }
+  | {
+      type: 'inherited';
+      parentLanguageId: ID;
+      parentWordId: ID;
+      history: HistoryStep[];
+      /** The form the sound changes produced at the last sync. If the lemma still equals it, the word hasn't been hand-edited and future syncs may update it. */
+      evolved?: string;
+    }
   | { type: 'borrowed'; sourceLanguageId?: ID; sourceWordId?: ID; note?: string };
 
 export interface Word {
@@ -405,7 +412,14 @@ export interface LanguageDoc {
   description?: string;
   /** Phase 2: the language this one descends from. */
   parentId?: ID;
-  branch?: { fromLanguageId: ID; soundChangeSetId?: ID; createdAt: number };
+  branch?: {
+    fromLanguageId: ID;
+    soundChangeSetId?: ID;
+    createdAt: number;
+    /** Copy of the rules used at the last sync, so a later sync can show what changed. */
+    rules?: SoundChangeRule[];
+    syncedAt?: number;
+  };
   phonology: { phonemes: Phoneme[]; groups: SoundGroup[] };
   phonotactics: Phonotactics;
   orthography: Orthography;

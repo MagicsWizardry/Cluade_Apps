@@ -11,6 +11,66 @@ import { confirmDialog, Field, Modal, TextInput } from '../components/ui';
 import { PlayButton, Recordings, ScriptText, SoundInput, WordPicker } from '../components/lang';
 import { ParadigmTable } from '../components/Paradigm';
 import { newDerivedWord } from './WordBuilding';
+import { ancestry, reflexes, type Word as W } from '../../engine';
+import { useFamilyDocs, useProjectLanguages } from '../family';
+
+/** Where an inherited word came from, generation by generation, and what it became in daughter languages. */
+function WordHistory({ word }: { word: W }) {
+  const lang = useLang();
+  const docs = useFamilyDocs();
+  if (!docs) return <p className="hint">Loading related languages…</p>;
+  const chain = ancestry(docs, lang, word);
+  const desc = reflexes(docs, lang, word);
+  if (chain.length < 2 && desc.length === 0) return null;
+  return (
+    <div className="stack">
+      {chain.length > 1 && (
+        <div className="stack tight">
+          <span className="label">History</span>
+          <div className="timeline">
+            {chain.map((g, i) => (
+              <div key={g.lang.id + g.word.id} className={'gen' + (i === chain.length - 1 ? ' here' : '')}>
+                <div>
+                  <span className="small muted">{g.lang.name}</span>{' '}
+                  {i === chain.length - 1 ? (
+                    <b className="lang">{spell(g.word.lemma, g.lang.orthography)}</b>
+                  ) : (
+                    <Link to={`/l/${g.lang.id}/dictionary/${g.word.id}`} className="lang">
+                      {spell(g.word.lemma, g.lang.orthography)}
+                    </Link>
+                  )}{' '}
+                  <span className="ipa small faint">/{g.word.lemma}/</span>
+                </div>
+                {i > 0 &&
+                  g.steps.map((s, k) => (
+                    <div key={k} className="hint">
+                      <span className="ipa">{s.before}</span> → <span className="ipa">{s.after}</span> <span className="faint">({s.rule})</span>
+                    </div>
+                  ))}
+                {i > 0 && g.steps.length === 0 && <div className="hint">no change</div>}
+                {g.word.origin.type === 'inherited' && g.word.origin.evolved !== undefined && g.word.origin.evolved !== g.word.lemma && (
+                  <div className="hint">changed by hand (the rules give /{g.word.origin.evolved}/)</div>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      {desc.length > 0 && (
+        <div className="stack tight">
+          <span className="label">Descendants</span>
+          <div className="chips">
+            {desc.map((r) => (
+              <Link key={r.word.id} to={`/l/${r.lang.id}/dictionary/${r.word.id}`} className="chip" style={{ textDecoration: 'none' }}>
+                <span className="small muted">{r.lang.name}</span> <span className="lang">{spell(r.word.lemma, r.lang.orthography)}</span>
+              </Link>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
 
 const TAG_COLORS = ['#5b5bd6', '#2f8f5b', '#b4690e', '#c2362f', '#0e7c86', '#8a3ffc', '#d6409f', '#6e6a5f'];
 
@@ -125,6 +185,8 @@ export function WordEditor({ word, onBack }: { word: Word; onBack?: () => void }
   const derivations = lang.grammar.derivations.filter((d) => d.fromPosId === word.posId);
   const redundant = useMemo(() => redundantOverrides(lang, word), [lang, word]);
   const origin = word.origin;
+  const projectLangs = useProjectLanguages();
+  const hasRelatives = (projectLangs?.length ?? 0) > 1 && (!!lang.parentId || projectLangs!.some((l) => l.parentId === lang.id));
   const src = origin.type === 'derived' ? lang.words.find((w) => w.id === origin.sourceId) : undefined;
   const parts = origin.type === 'compound' ? origin.sourceIds.map((id) => lang.words.find((w) => w.id === id)) : [];
 
@@ -356,7 +418,7 @@ export function WordEditor({ word, onBack }: { word: Word; onBack?: () => void }
             .
           </p>
         )}
-        {origin.type === 'inherited' && <p className="small">Inherited through {origin.history.length} sound changes.</p>}
+        {hasRelatives && <WordHistory word={word} />}
         {(origin.type === 'derived' || origin.type === 'compound') && (
           <label className="check">
             <input

@@ -1379,3 +1379,81 @@ table.tbl {
     padding: 0;
   }
 }
+
+/* ------------------------------------------------------------ family tree */
+
+ul.tree,
+ul.tree ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+ul.tree ul {
+  margin-left: 14px;
+  padding-left: 14px;
+  border-left: 2px solid var(--line);
+}
+ul.tree li {
+  position: relative;
+  padding: 3px 0;
+}
+ul.tree ul > li::before {
+  content: '';
+  position: absolute;
+  left: -14px;
+  top: 20px;
+  width: 12px;
+  border-top: 2px solid var(--line);
+}
+.tree-node {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  text-decoration: none;
+  color: var(--text);
+}
+.tree-node:hover {
+  border-color: var(--accent);
+}
+.tree-node.on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+.timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+.timeline .gen {
+  border-left: 2px solid var(--line);
+  padding: 2px 0 10px 14px;
+  position: relative;
+}
+.timeline .gen::before {
+  content: '';
+  position: absolute;
+  left: -6px;
+  top: 6px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--panel);
+  border: 2px solid var(--accent);
+}
+.timeline .gen.here::before {
+  background: var(--accent);
+}
+.rule-row.with-check {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+.rule-row.with-check > input[type='checkbox'] {
+  margin-top: 9px;
+}
+.cognate-changed {
+  font-weight: 700;
+}
