@@ -73,6 +73,10 @@ services:
 ```
 
 To update later: `git pull`, `sudo docker compose build`, then in **Apps** stop and start Omnes Res.
+
+**Or with TrueNAS's Custom App form** (Apps → Discover Apps → Custom App): image repository `omnes-res`, tag `latest`, pull policy *Never pull*; port: container 8080 → host 8085 (TCP); storage: host path → mount path `/data`; environment variable `OMNES_PASSWORD`; add a Web UI portal (HTTP, port 8085, path `/`).
+
+**HexOS install script:** `hexos/omnes-res.json` is a HexOS custom install script for the same image (untested). HexOS Anywhere covers apps that HexOS installed.
 3. Point the `/data` volume at a dataset you back up. It holds a single SQLite database (`omnes-res.db`) with everything: languages, history, recordings and quiz progress.
 
 ### Access from outside, and HTTPS

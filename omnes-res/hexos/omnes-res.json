@@ -1,0 +1,82 @@
+{
+  "version": 6,
+  "custom": true,
+  "metadata": {
+    "name": "Omnes Res",
+    "description": "Conlang workbench: sounds, word generator, grammar-driven dictionary, interlinear glossing, scripts and fonts.",
+    "icon": "https://raw.githubusercontent.com/MagicsWizardry/Cluade_Apps/claude/confident-turing-4tq0cd/omnes-res/public/icon.svg",
+    "version": "1.0.0",
+    "categories": ["productivity"],
+    "keywords": ["conlang", "language", "dictionary", "worldbuilding", "writing"],
+    "sources": ["https://github.com/MagicsWizardry/Cluade_Apps"],
+    "screenshots": []
+  },
+  "script": {
+    "version": "1.0.0",
+    "changeLog": "Runs the locally built omnes-res image."
+  },
+  "requirements": {
+    "locations": ["ApplicationsPerformance"],
+    "specifications": ["1CORE", "1GB", "512MBRAM"],
+    "permissions": ["READ_WRITE_LOCATIONS"],
+    "ports": [30850]
+  },
+  "installation_questions": [
+    {
+      "question": "Login password",
+      "description": "Password for signing in to Omnes Res. Recommended, since the app can be reached from outside your home.",
+      "type": "password",
+      "key": "password",
+      "required": true
+    }
+  ],
+  "ensure_directories_exists": [
+    { "path": "$LOCATION(ApplicationsPerformance)" },
+    {
+      "path": "$LOCATION(ApplicationsPerformance)/omnes-res/data",
+      "snapshot": { "id": "data" }
+    }
+  ],
+  "app_values": {
+    "image": {
+      "repository": "omnes-res",
+      "tag": "latest",
+      "pull_policy": "never"
+    },
+    "restart_policy": "unless-stopped",
+    "envs": [
+      { "name": "OMNES_PASSWORD", "value": "$QUESTION(password)" },
+      { "name": "DATA_DIR", "value": "/data" }
+    ],
+    "ports": [
+      {
+        "bind_mode": "published",
+        "port_number": "$PORT(30850)",
+        "container_port": 8080,
+        "protocol": "tcp",
+        "host_ips": []
+      }
+    ],
+    "portals": [
+      {
+        "name": "Web UI",
+        "scheme": "http",
+        "use_node_ip": true,
+        "host": "",
+        "port": "$PORT(30850)",
+        "path": "/"
+      }
+    ],
+    "storage": [
+      {
+        "type": "host_path",
+        "mount_path": "/data",
+        "host_path_config": { "path": "$LOCATION(ApplicationsPerformance)/omnes-res/data" }
+      }
+    ],
+    "resources": {
+      "enable_resource_limits": true,
+      "limits": { "cpus": "$CPUS(50%, 2)", "memory": "$MEMORY(10%, 1024)" }
+    }
+  }
+}
