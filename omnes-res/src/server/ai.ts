@@ -9,6 +9,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { DatabaseSync } from 'node:sqlite';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import {
+  kindName,
   buildClause, checkSentence, effectiveLemma, glossText, grammarSummary, inflect, lemmaContext, migrate, paradigm, posCategories, primaryGloss,
   readingLabel, searchDictionary, spell, bundleLabel,
   type Bundle, type ClauseSpec, type LanguageDoc, type PhraseSpec, type Word,
@@ -110,6 +111,9 @@ function describeWord(lang: LanguageDoc, w: Word) {
     meanings: w.meanings.map((m) => (m.definition ? `${m.gloss} — ${m.definition}` : m.gloss)),
     inflectsFor: posCategories(lang, pos).map((c) => ({ category: c.name, values: c.values.map((v) => v.name) })),
     ...(w.valency ? { valency: w.valency } : {}),
+    ...(w.kinds?.length ? { kind: w.kinds.map((k) => kindName(lang, k)) } : {}),
+    ...(w.subjectKinds?.length ? { doneBy: w.subjectKinds.map((k) => kindName(lang, k)) } : {}),
+    ...(w.objectKinds?.length ? { doneTo: w.objectKinds.map((k) => kindName(lang, k)) } : {}),
     tags: w.tags.map((t) => lang.tags.find((x) => x.id === t)?.name ?? t),
   };
 }
@@ -453,5 +457,57 @@ export function registerAi(app: FastifyInstance, db: DatabaseSync, opts: { cooki
       }
     }
     return { reply: 'The model kept calling tools without answering. Try a simpler request.', trace };
+  });
+
+  // Suggest noun kinds / verb requirements. Nothing is saved here; the page shows them for review.
+  app.post('/api/ai/suggest-kinds', async (req, reply) => {
+    const { words, kinds, groups } = (req.body ?? {}) as {
+      words?: { id: string; gloss: string; pos: 'noun' | 'verb'; transitive?: boolean }[];
+      kinds?: { id: string; name: string }[];
+      groups?: { id: string; name: string }[];
+    };
+    const m = getModel();
+    if (!m.baseUrl || !m.model) return reply.code(400).send({ error: 'Choose a model under AI & corpus first' });
+    if (!words?.length || !kinds?.length) return reply.code(400).send({ error: 'No words to suggest for' });
+    const list = words.slice(0, 60);
+    const kindIds = new Set(kinds.map((k) => k.id));
+    const reqIds = new Set([...kindIds, ...(groups ?? []).map((g) => g.id)]);
+    const prompt = [
+      'Classify dictionary words by meaning. Answer with JSON only, no prose.',
+      `Noun kinds (use these ids): ${kinds.map((k) => `${k.id} = ${k.name}`).join('; ')}.`,
+      `Groups for verbs (also allowed): ${(groups ?? []).map((g) => `${g.id} = ${g.name}`).join('; ')}.`,
+      'For each noun give "kinds": one or two kind ids. For each verb give "subject": who or what can do it, and, if it takes an object, "object": what it can be done to. Use [] for "anything".',
+      'Format: {"<word id>": {"kinds": [...]}, "<verb id>": {"subject": [...], "object": [...]}}',
+      'Words:',
+      ...list.map((w) => `${w.id}: ${w.pos} "${w.gloss}"${w.pos === 'verb' && w.transitive === false ? ' (no object)' : ''}`),
+    ].join('\n');
+    let res: Response;
+    try {
+      res = await fetch(`${m.baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(m.apiKey ? { Authorization: `Bearer ${m.apiKey}` } : {}) },
+        body: JSON.stringify({ model: m.model, messages: [{ role: 'user', content: prompt }], temperature: 0.1 }),
+        signal: AbortSignal.timeout(180_000),
+      });
+    } catch (e) {
+      return reply.code(502).send({ error: `Couldn’t reach the model at ${m.baseUrl}: ${(e as Error).message}` });
+    }
+    if (!res.ok) return reply.code(502).send({ error: `The model answered ${res.status}: ${(await res.text()).slice(0, 400)}` });
+    const content: string = ((await res.json()) as any).choices?.[0]?.message?.content ?? '';
+    const json = content.slice(content.indexOf('{'), content.lastIndexOf('}') + 1);
+    let parsed: Record<string, { kinds?: unknown; subject?: unknown; object?: unknown }>;
+    try {
+      parsed = JSON.parse(json);
+    } catch {
+      return reply.code(502).send({ error: 'The model didn’t answer with readable JSON. Try again or use a larger model.', raw: content.slice(0, 600) });
+    }
+    const clean = (v: unknown, allowed: Set<string>) => (Array.isArray(v) ? [...new Set(v.map(String).filter((x) => allowed.has(x)))] : undefined);
+    const out: Record<string, { kinds?: string[]; subject?: string[]; object?: string[] }> = {};
+    for (const w of list) {
+      const p = parsed[w.id];
+      if (!p || typeof p !== 'object') continue;
+      out[w.id] = w.pos === 'noun' ? { kinds: clean(p.kinds, kindIds) } : { subject: clean(p.subject, reqIds), object: clean(p.object, reqIds) };
+    }
+    return { suggestions: out };
   });
 }

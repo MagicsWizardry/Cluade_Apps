@@ -1509,3 +1509,38 @@ ul.tree ul > li::before {
     align-items: stretch;
   }
 }
+
+/* word meanings */
+.kind-picker .chip.group {
+  border-style: dashed;
+  border-color: var(--line-2);
+}
+.mark-row {
+  display: flex;
+  gap: 14px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  align-items: flex-start;
+}
+.mark-row:last-child {
+  border-bottom: 0;
+}
+.mark-word {
+  display: flex;
+  flex-direction: column;
+  width: 160px;
+  flex: none;
+}
+.sugg-row {
+  gap: 8px;
+  align-items: baseline;
+}
+@media (max-width: 600px) {
+  .mark-row {
+    flex-direction: column;
+    gap: 6px;
+  }
+  .mark-word {
+    width: auto;
+  }
+}

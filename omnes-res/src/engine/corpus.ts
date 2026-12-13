@@ -3,6 +3,7 @@
  * sentence pairs from the dictionary and grammar, turns approved texts into
  * aligned corpus lines, and exports both as JSONL or TSV for fine-tuning.
  */
+import { expandKinds, fits, requirement, type MeaningRole } from './meanings';
 import { englishClause, englishNP, meaningOf, pronoun, sentenceCase, valueMeanings, type EnglishNP, type ValueMeaning } from './english';
 import { posCategories, primaryGloss } from './morphology';
 import { glossText } from './gloss';
@@ -93,9 +94,11 @@ interface GenCtx {
 }
 
 /** A noun phrase in both languages. */
-function makeNP(g: GenCtx, o: { adjChance: number; maxAdj: number; possChance: number; avoid: Set<ID> }): { spec: PhraseSpec; en: EnglishNP; ids: ID[] } | null {
+function makeNP(g: GenCtx, o: { adjChance: number; maxAdj: number; possChance: number; avoid: Set<ID>; fit?: (w: Word) => boolean }): { spec: PhraseSpec; en: EnglishNP; ids: ID[] } | null {
   const { lang, rng, p, vm } = g;
-  const n = choose(rng, p.nouns, p, o.avoid);
+  const pool = o.fit ? p.nouns.filter(o.fit) : p.nouns;
+  if (!pool.length) return null;
+  const n = choose(rng, pool, p, o.avoid);
   if (!n) return null;
   o.avoid.add(n.id);
   const pos = lang.grammar.partsOfSpeech.find((x) => x.id === n.posId);
@@ -161,10 +164,16 @@ function makeClause(g: GenCtx, type: SentenceType): { spec: ClauseSpec; english:
     vb[c.id] = v.id;
     tense = vm.get(`${c.id}=${v.id}`)?.tense ?? 'present';
   }
+  // Only nouns that make sense with this verb (unmarked words are always allowed).
+  const fitFor = (role: MeaningRole) => (w: Word) => {
+    const f = fits(lang, verb, role, w);
+    return f !== 'mismatch' && f !== 'wrong';
+  };
+  const subjReq = expandKinds(requirement(verb, 'subject'));
   const personCat = vcats.find((c) => valuesWhere(c, vm, (m) => m.person !== undefined).length > 0);
   // Subject: a noun, or a dropped pronoun (I / we / you) carried by the verb.
   let subject: { spec?: PhraseSpec; en: EnglishNP } | undefined;
-  const wantPronoun = personCat && (type === 'dialogue' ? rng() < 0.75 : type === 'command' ? true : rng() < 0.12);
+  const wantPronoun = personCat && (!subjReq.size || subjReq.has('person')) && (type === 'dialogue' ? rng() < 0.75 : type === 'command' ? true : rng() < 0.12);
   if (wantPronoun && personCat) {
     const person: 1 | 2 = mood === 'command' ? 2 : rng() < 0.5 ? 1 : 2;
     const v = valuesWhere(personCat, vm, (m) => m.person === person)[0];
@@ -175,14 +184,15 @@ function makeClause(g: GenCtx, type: SentenceType): { spec: ClauseSpec; english:
     }
   }
   if (!subject) {
-    const np = makeNP(g, { adjChance: type === 'description' ? 0.85 : 0.3, maxAdj: type === 'description' ? 2 : 1, possChance: 0.12, avoid });
+    const np = makeNP(g, { adjChance: type === 'description' ? 0.85 : 0.3, maxAdj: type === 'description' ? 2 : 1, possChance: 0.12, avoid, fit: fitFor('subject') });
     if (!np) return null;
     subject = { spec: np.spec, en: np.en };
     ids.push(...np.ids);
   }
   let object: { spec: PhraseSpec; en: string } | undefined;
   if (transitive) {
-    const np = makeNP(g, { adjChance: type === 'description' ? 0.6 : 0.25, maxAdj: 1, possChance: 0.12, avoid });
+    const np = makeNP(g, { adjChance: type === 'description' ? 0.6 : 0.25, maxAdj: 1, possChance: 0.12, avoid, fit: fitFor('object') });
+    if (!np) return null;
     if (np) {
       object = { spec: np.spec, en: np.en.text };
       ids.push(...np.ids);

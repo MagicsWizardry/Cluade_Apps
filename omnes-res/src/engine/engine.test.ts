@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  markKey,
   bestBase, findGaps, coreCoverage, SWADESH_207, LEIPZIG_JAKARTA_100,
   sampleLanguage, inventory, segment, applyRulesToString, toNotation, parseRule, spell, read, syllabify,
   validate, generateWords, seededRng, inflect, paradigm, lemmaContext, effectiveLemma, glossText, glossLines,
@@ -280,5 +281,32 @@ describe('vocabulary gaps', () => {
     const cov = coreCoverage(L, SWADESH_207).filter((c) => c.covered).map((c) => c.item.english);
     expect(cov).toContain('river');
     expect(cov).not.toContain('seed');
+  });
+});
+
+describe('word meanings', () => {
+  const M = structuredClone(L);
+  const w = (id: string) => M.words.find((x) => x.id === id)!;
+  w('w_amunol').kinds = ['person'];
+  w('w_mirat').kinds = ['place'];
+  w('w_ken').subjectKinds = ['agent'];
+  const odd = buildClause(M, { subject: { wordId: 'w_mirat' }, object: { wordId: 'w_amunol' }, verb: { wordId: 'w_ken' } }).text;
+  it('flags a subject that does not suit the verb', () => {
+    const r = checkSentence(M, odd);
+    const flag = r.issues.find((i) => i.meaning);
+    expect(flag?.message).toMatch(/things that can act/);
+    expect(flag?.severity).toBe('warning');
+    expect(checkSentence(M, 'Amunol mirachin ken.').issues).toEqual([]);
+  });
+  it('remembers the author accepting or rejecting it', () => {
+    const key = markKey('w_ken', 'subject', 'w_mirat');
+    expect(checkSentence({ ...M, meaningMarks: { [key]: 'ok' } }, odd).issues.some((i) => i.meaning)).toBe(false);
+    const wrong = checkSentence({ ...M, meaningMarks: { [key]: 'wrong' } }, odd).issues.find((i) => i.meaning);
+    expect(wrong?.severity).toBe('error');
+  });
+  it('generates only sensible subjects', () => {
+    const ps = generatePairs(M, { count: 200, seed: 3 });
+    expect(ps.length).toBeGreaterThan(50);
+    for (const p of ps) expect(checkSentence(M, p.conlang.replace(/[“”]/g, '')).issues.filter((i) => i.meaning)).toEqual([]);
   });
 });

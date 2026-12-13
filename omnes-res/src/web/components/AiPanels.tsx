@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertTriangle, BadgeCheck, Bot, CheckCircle2, Send, Undo2 } from 'lucide-react';
-import { checkCorpusText, checkSentence, corpusLines, grammarHash, type LanguageDoc, type SentenceType, type Text } from '../../engine';
+import { checkCorpusText, checkSentence, corpusLines, grammarHash, type LanguageDoc, type SentenceIssue, type SentenceType, type Text } from '../../engine';
 import { api, ApiError } from '../api';
-import { toast, useLang } from '../store';
+import { toast, update, useLang } from '../store';
 import { useDebounced } from './ui';
 
 export const SENTENCE_TYPES: { value: SentenceType; label: string }[] = [
@@ -25,6 +25,34 @@ function sentences(body: string): string[] {
     .filter((s) => /\p{L}/u.test(s));
 }
 
+const setMark = (key: string, v: 'ok' | 'wrong' | undefined) =>
+  update((d) => {
+    d.meaningMarks ??= {};
+    if (v) d.meaningMarks[key] = v;
+    else delete d.meaningMarks[key];
+  });
+
+/** Buttons on a meaning flag. The choice is kept for that verb and noun everywhere. */
+function MeaningMark({ m }: { m: NonNullable<SentenceIssue['meaning']> }) {
+  const btn = { padding: '0 8px', minHeight: 24 };
+  if (m.marked === 'wrong')
+    return (
+      <button className="btn sm ghost" style={btn} onClick={() => setMark(m.key, undefined)} title="Remove your mark">
+        Undo mark
+      </button>
+    );
+  return (
+    <span className="row" style={{ display: 'inline-flex', gap: 4 }}>
+      <button className="btn sm" style={btn} onClick={() => setMark(m.key, 'ok')} title="Stop flagging this pairing (everywhere)">
+        That’s what I meant
+      </button>
+      <button className="btn sm ghost" style={btn} onClick={() => setMark(m.key, 'wrong')} title="Keep it flagged as a mistake">
+        It’s a mistake
+      </button>
+    </span>
+  );
+}
+
 /** Live grammar check of the text: unknown words, word order, agreement. */
 export function SentenceIssues({ text, edit }: { text: Text; edit: Edit }) {
   const lang = useLang();
@@ -37,7 +65,7 @@ export function SentenceIssues({ text, edit }: { text: Text; edit: Edit }) {
       <span className="label">Grammar check</span>
       {problems.length === 0 ? (
         <span className="small row" style={{ gap: 6 }}>
-          <CheckCircle2 style={{ width: 15, color: 'var(--ok)' }} /> No word-order or agreement problems found.
+          <CheckCircle2 style={{ width: 15, color: 'var(--ok)' }} /> No word-order, agreement or meaning problems found.
         </span>
       ) : (
         problems.map(({ s, r, i }, k) => {
@@ -62,6 +90,7 @@ export function SentenceIssues({ text, edit }: { text: Text; edit: Edit }) {
                     Use “{i.suggestion}”
                   </button>
                 )}
+                {i.meaning && <MeaningMark m={i.meaning} />}
               </span>
             </div>
           );

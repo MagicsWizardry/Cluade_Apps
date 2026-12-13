@@ -65,6 +65,8 @@ export const api = {
   aiModel: () => req<{ baseUrl: string; model: string; hasKey: boolean }>('GET', '/api/ai/model'),
   setAiModel: (m: { baseUrl?: string; model?: string; apiKey?: string | null }) => req('PUT', '/api/ai/model', m),
   aiModels: () => req<string[]>('GET', '/api/ai/models'),
+  suggestKinds: (body: { words: { id: string; gloss: string; pos: 'noun' | 'verb'; transitive?: boolean }[]; kinds: { id: string; name: string }[]; groups: { id: string; name: string }[] }) =>
+    req<{ suggestions: Record<string, { kinds?: string[]; subject?: string[]; object?: string[] }> }>('POST', '/api/ai/suggest-kinds', body),
   aiChat: (language: string, messages: { role: 'user' | 'assistant'; content: string }[]) =>
     req<{ reply: string; trace: { tool: string; args: unknown; result: string; ok: boolean }[] }>('POST', '/api/ai/chat', { language, messages }),
   import: (data: unknown, projectId?: string) =>

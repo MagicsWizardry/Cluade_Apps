@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { AlertTriangle, BookOpen, Plus, Search } from 'lucide-react';
+import { AlertTriangle, BookOpen, Plus, Search, Tags } from 'lucide-react';
 import { bundleLabel, dictionaryEntries, inventory, parseBundleKey, searchDictionary, validate, type Word } from '../../engine';
 import { useLang } from '../store';
 import { Empty, Seg, useDebounced } from '../components/ui';
 import { PlayButton } from '../components/lang';
 import { QuickAdd } from '../components/QuickAdd';
 import { WordEditor } from './WordEditor';
+import { MeaningMarker } from '../components/Meanings';
 
 export default function Dictionary() {
   const lang = useLang();
@@ -86,6 +87,9 @@ export default function Dictionary() {
               {t.name}
             </button>
           ))}
+          <button className="chip" onClick={() => setParam('mark', '1')} title="Go through nouns and verbs and mark what kind of thing they are">
+            <Tags /> Mark meanings
+          </button>
           {issueSet.size > 0 && (
             <button className={'chip warn' + (issuesOnly ? ' on' : '')} onClick={() => setIssuesOnly(!issuesOnly)}>
               <AlertTriangle /> {issueSet.size} with problems
@@ -142,6 +146,13 @@ export default function Dictionary() {
       <p className="hint">{hits.length} of {lang.words.length} words</p>
     </div>
   );
+
+  if (params.get('mark'))
+    return (
+      <div className="content">
+        <MeaningMarker lang={lang} onClose={() => setParam('mark', '')} />
+      </div>
+    );
 
   return (
     <div className="content wide">

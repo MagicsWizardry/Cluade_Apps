@@ -4,6 +4,7 @@
  * settings. This is what lets an AI choose words and structure while the
  * engine makes and checks every form.
  */
+import { describeNoun, describeRequirement, fits, markKey, requirement, type MeaningRole } from './meanings';
 import { effectiveLemma, inflect, lemmaContext, posCategories, primaryGloss, type LemmaContext } from './morphology';
 import { glossLines, glossText, type FormEntry } from './gloss';
 import { spell } from './orthography';
@@ -265,6 +266,8 @@ export interface SentenceIssue {
   message: string;
   /** a corrected spelling for that token, when there is one */
   suggestion?: string;
+  /** a meaning flag the author can accept or confirm; the choice sticks for this word pair */
+  meaning?: { key: string; verbId: ID; nounId: ID; role: MeaningRole; marked?: 'wrong' };
 }
 
 export interface CheckedToken {
@@ -348,6 +351,32 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
           suggestion: spell(fixed.ipa, lang.orthography),
         });
       }
+    }
+  }
+
+  // Meanings: does the subject / object suit the verb?
+  if (v) {
+    const pairs: [MeaningRole, Choice | undefined][] = [
+      ['subject', subj[0]],
+      ['object', obj[0]],
+    ];
+    for (const [role, n] of pairs) {
+      if (!n) continue;
+      const f = fits(lang, v.word, role, n.word);
+      if (f !== 'mismatch' && f !== 'wrong') continue;
+      const vg = primaryGloss(v.word) || spell(v.word.lemma, lang.orthography);
+      const ng = primaryGloss(n.word) || spell(n.word.lemma, lang.orthography);
+      const req = describeRequirement(lang, requirement(v.word, role));
+      const doer = role === 'subject' ? `“${vg}” is done by ${req}` : `“${vg}” is done to ${req}`;
+      issues.push({
+        severity: f === 'wrong' ? 'error' : 'warning',
+        token: n.tok,
+        message:
+          f === 'wrong'
+            ? `You marked “${ng}” as the ${role} of “${vg}” as a mistake.`
+            : `${doer}; “${ng}” is ${describeNoun(lang, n.word)}.`,
+        meaning: { key: markKey(v.word.id, role, n.word.id), verbId: v.word.id, nounId: n.word.id, role, marked: f === 'wrong' ? 'wrong' : undefined },
+      });
     }
   }
 

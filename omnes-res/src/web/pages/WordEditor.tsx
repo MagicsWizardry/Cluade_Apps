@@ -13,6 +13,7 @@ import { ParadigmTable } from '../components/Paradigm';
 import { newDerivedWord } from './WordBuilding';
 import { ancestry, reflexes, resolveSyntax, type Word as W } from '../../engine';
 import { useFamilyDocs, useProjectLanguages } from '../family';
+import { MeaningFields } from '../components/Meanings';
 
 /** Where an inherited word came from, generation by generation, and what it became in daughter languages. */
 function WordHistory({ word }: { word: W }) {
@@ -313,6 +314,7 @@ export function WordEditor({ word, onBack }: { word: Word; onBack?: () => void }
             </Field>
           )}
         </div>
+        <MeaningFields lang={lang} word={word} edit={(fn) => edit((w) => fn(w as Word))} />
       </div>
 
       <div className="card stack">

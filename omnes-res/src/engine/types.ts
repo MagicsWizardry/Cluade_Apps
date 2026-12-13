@@ -260,6 +260,11 @@ export interface Word {
   origin: WordOrigin;
   /** Verbs: whether it takes an object. Used by the sentence builder and generator. */
   valency?: 'intransitive' | 'transitive' | 'ditransitive' | 'either';
+  /** Nouns: what kind of thing it is (person, animal, place… or a custom kind id). */
+  kinds?: string[];
+  /** Verbs: what can do it, and what it can be done to. Kind ids or groups (living, agent). Empty = anything. */
+  subjectKinds?: string[];
+  objectKinds?: string[];
   notes?: string;
   /** IDs of user recordings stored on the server. */
   audio?: ID[];
@@ -442,6 +447,10 @@ export interface LanguageDoc {
   /** Phase 2: settings for AI-assisted writing and training-data generation. */
   ai?: AiSettings;
   /** Vocabulary gap finder: English words the author decided not to need, and saved source texts. */
+  /** Extra noun kinds the author added, beside the built-in ones. */
+  meaningKinds?: { id: ID; name: string }[];
+  /** The author's verdict on a meaning flag ("verb|role|noun" → ok/wrong); it sticks everywhere. */
+  meaningMarks?: Record<string, 'ok' | 'wrong'>;
   vocab?: { ignored: string[]; sources: { id: ID; title: string; text: string; added: number }[] };
 }
 
