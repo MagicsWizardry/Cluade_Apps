@@ -23,61 +23,39 @@ Start with **Explore the sample** on the first screen. *Velisi* is a small examp
 
 ## Install (Docker)
 
+A ready-made image is published at `ghcr.io/magicswizardry/omnes-res` (amd64). Every push that changes `omnes-res/` rebuilds it (`.github/workflows/omnes-res-image.yml`) and tags it `latest`, the version from `package.json` (e.g. `0.1.0`) and `sha-<commit>`.
+
 ```bash
 cd omnes-res
-docker compose up -d --build
-# open http://<server>:8085
+sudo docker compose up -d      # pulls the image; open http://<server>:8085
+sudo docker compose pull && sudo docker compose up -d   # update
 ```
 
-`docker-compose.yml`:
+To build it yourself instead, run `sudo docker compose up -d --build`.
 
-```yaml
-services:
-  omnes-res:
-    build: .
-    image: omnes-res:latest
-    restart: unless-stopped
-    ports:
-      - "8085:8080"
-    environment:
-      - OMNES_PASSWORD=        # set one to require login
-    volumes:
-      - ./data:/data
-```
+### On TrueNAS / HexOS: Custom App
 
-### On HexOS / TrueNAS
+On TrueNAS/HexOS the admin account isn't in the `docker` group, so shell Docker commands need `sudo`; without it you get "permission denied … docker.sock".
 
-HexOS runs on x86-64. The image is built on `node:22-bookworm-slim` (amd64).
+TrueNAS → **Apps** → **Discover Apps** → **Custom App**:
 
-1. Copy the `omnes-res` folder to the server (or `git clone` this repository), e.g. into a dataset like `/mnt/pool/apps/omnes-res`.
-2. From a shell on the server: `cd /mnt/pool/apps/omnes-res && sudo docker compose up -d --build`. On TrueNAS/HexOS the admin account isn't in the `docker` group, so Docker commands need `sudo`; without it you get "permission denied … docker.sock".
+| Section | Field | Value |
+|---|---|---|
+| Application Name | Name | `omnes-res` |
+| Image Configuration | Repository | `ghcr.io/magicswizardry/omnes-res` |
+| | Tag | `latest` |
+| | Pull Policy | Pull the image if it is not already present |
+| Container Configuration | Restart Policy | Unless Stopped |
+| Environment Variables | | `OMNES_PASSWORD` = your password, optionally `TZ` = your time zone |
+| Network Configuration → Ports | | Container Port `8080`, Host Port `8085`, TCP |
+| Portal Configuration | | Web UI, HTTP, Use Node IP, port `8085`, path `/` |
+| Storage Configuration | Host Path | Mount Path `/data`, Host Path: a folder in a dataset you back up |
 
-**To list it under TrueNAS Apps** (so it starts, stops and shows logs there):
+To update: **Apps** → omnes-res → **Update** if offered, or **Edit** → **Save**, which pulls `latest` again.
 
-1. Build the image once: `sudo docker compose build`. If it's running from the command line, stop it with `sudo docker compose down` (your data stays).
-2. TrueNAS web UI → **Apps** → **Discover Apps** → ⋮ menu → **Install via YAML**. Name it `omnes-res` and paste the YAML below. Use full paths; `pull_policy: never` tells TrueNAS to use the locally built image instead of looking for it online.
-
-```yaml
-services:
-  omnes-res:
-    image: omnes-res:latest
-    pull_policy: never
-    restart: unless-stopped
-    ports:
-      - "8085:8080"
-    environment:
-      - OMNES_PASSWORD=change-me
-      - TZ=UTC
-    volumes:
-      - /mnt/pool/apps/omnes-res/data:/data
-```
-
-To update later: `git pull`, `sudo docker compose build`, then in **Apps** stop and start Omnes Res.
-
-**Or with TrueNAS's Custom App form** (Apps → Discover Apps → Custom App): image repository `omnes-res`, tag `latest`, pull policy *Never pull*; port: container 8080 → host 8085 (TCP); storage: host path → mount path `/data`; environment variable `OMNES_PASSWORD`; add a Web UI portal (HTTP, port 8085, path `/`).
+The `/data` folder holds a single SQLite database (`omnes-res.db`) with everything: languages, history, recordings and quiz progress.
 
 **HexOS install script:** `hexos/omnes-res.json` is a HexOS custom install script for the same image (untested). HexOS Anywhere covers apps that HexOS installed.
-3. Point the `/data` volume at a dataset you back up. It holds a single SQLite database (`omnes-res.db`) with everything: languages, history, recordings and quiz progress.
 
 ### Access from outside, and HTTPS
 

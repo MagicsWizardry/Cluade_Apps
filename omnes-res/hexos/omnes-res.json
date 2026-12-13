@@ -13,7 +13,7 @@
   },
   "script": {
     "version": "1.0.0",
-    "changeLog": "Runs the locally built omnes-res image."
+    "changeLog": "Runs ghcr.io/magicswizardry/omnes-res 0.1.0."
   },
   "requirements": {
     "locations": ["ApplicationsPerformance"],
@@ -39,9 +39,9 @@
   ],
   "app_values": {
     "image": {
-      "repository": "omnes-res",
-      "tag": "latest",
-      "pull_policy": "never"
+      "repository": "ghcr.io/magicswizardry/omnes-res",
+      "tag": "0.1.0",
+      "pull_policy": "missing"
     },
     "restart_policy": "unless-stopped",
     "envs": [

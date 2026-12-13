@@ -1,7 +1,9 @@
 services:
   omnes-res:
+    # Prebuilt image from GitHub. `sudo docker compose pull` fetches updates.
+    # To build from this folder instead: `sudo docker compose build`.
+    image: ghcr.io/magicswizardry/omnes-res:latest
     build: .
-    image: omnes-res:latest
     container_name: omnes-res
     restart: unless-stopped
     ports:
