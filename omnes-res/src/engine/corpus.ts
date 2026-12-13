@@ -8,7 +8,7 @@ import { englishClause, englishNP, meaningOf, pronoun, sentenceCase, valueMeanin
 import { posCategories, primaryGloss } from './morphology';
 import { glossText } from './gloss';
 import { seededRng } from './phonotactics';
-import { buildClause, checkSentence, resolveSyntax, type ClauseSpec, type PhraseSpec } from './syntax';
+import { buildClause, checkSentence, orderRule, resolveSyntax, type ClauseSpec, type PhraseSpec } from './syntax';
 import type { Bundle, Category, CorpusLine, GeneratorSettings, ID, LanguageDoc, SentenceType, Text, Word } from './types';
 
 export interface SentencePair {
@@ -209,7 +209,20 @@ function makeClause(g: GenCtx, type: SentenceType): { spec: ClauseSpec; english:
     }
   }
   const negative = !!(syn.negation?.particleWordId || syn.negation?.verbBundle) && rng() < 0.12;
-  const spec: ClauseSpec = { verb: { wordId: verb.id, bundle: vb }, subject: subject.spec, object: object?.spec, adverbs, negative, mood };
+  // Word order follows the language's preferences: always the usual order, usually it (share of the time), or any.
+  const ORDERS = ['SOV', 'SVO', 'VSO', 'VOS', 'OVS', 'OSV'] as const;
+  const usualOrder = syn.wordOrder === 'free' ? 'SOV' : syn.wordOrder;
+  const vary = <T,>(which: 'clause' | 'adjective' | 'genitive', usual: T, others: readonly T[]): T => {
+    const r = orderRule(syn, which);
+    if (r.strength === 'always' || (r.strength === 'usually' && rng() < r.share)) return usual;
+    const rest = others.filter((x) => x !== usual);
+    return r.strength === 'free' && rng() < 1 / others.length ? usual : pick(rng, rest);
+  };
+  const order = mood === 'statement' ? vary('clause', usualOrder, ORDERS) : usualOrder;
+  const spec: ClauseSpec = {
+    verb: { wordId: verb.id, bundle: vb }, subject: subject.spec, object: object?.spec, adverbs, negative, mood,
+    order, adjective: vary('adjective', syn.adjective, ['before', 'after'] as const), genitive: vary('genitive', syn.genitive, ['before', 'after'] as const),
+  };
   const english = englishClause({ subject: subject.en, verb: primaryGloss(verb), tense, object: object?.en, adverbs: advEn, negative, mood: mood ?? 'statement' });
   return { spec, english, mood, ids };
 }

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  markKey,
+  markKey, bundleKey,
   bestBase, findGaps, coreCoverage, SWADESH_207, LEIPZIG_JAKARTA_100,
   sampleLanguage, inventory, segment, applyRulesToString, toNotation, parseRule, spell, read, syllabify,
   validate, generateWords, seededRng, inflect, paradigm, lemmaContext, effectiveLemma, glossText, glossLines,
@@ -308,5 +308,78 @@ describe('word meanings', () => {
     const ps = generatePairs(M, { count: 200, seed: 3 });
     expect(ps.length).toBeGreaterThan(50);
     for (const p of ps) expect(checkSentence(M, p.conlang.replace(/[“”]/g, '')).issues.filter((i) => i.meaning)).toEqual([]);
+  });
+});
+
+describe('case-driven checking', () => {
+  // Velisi with adjectives that agree in number and case, like Latin.
+  const C = structuredClone(L);
+  C.grammar.partsOfSpeech.find((p) => p.id === 'adj')!.categoryIds = ['number', 'case'];
+  C.grammar.classes.push({ ...structuredClone(C.grammar.classes.find((c) => c.posId === 'noun')!), id: 'adjc', posId: 'adj', name: 'Adjectives' });
+  C.words.find((w) => w.id === 'w_lumi')!.classId = 'adjc';
+  C.grammar.syntax = guessSyntax(C);
+  const ctx = lemmaContext(C);
+  const form = (id: string, b: Record<string, string>) => spell(inflect(C, ctx.byId.get(id)!, b, ctx).ipa, C.orthography);
+  const rivers = form('w_mirat', { number: 'pl', case: 'acc' });
+  const bright = form('w_lumi', { number: 'pl', case: 'acc' });
+  const roles = (r: ReturnType<typeof checkSentence>) => r.tokens.map((t) => t.role).join(' ');
+
+  it('links a split adjective to the noun it agrees with', () => {
+    const r = checkSentence(C, `Amunol ${rivers} ken ${bright}.`);
+    expect(r.issues).toEqual([]);
+    expect(r.links).toContainEqual({ from: 3, to: 1, type: 'modifier' });
+    expect(roles(r)).toBe('subject object verb modifier');
+  });
+  it('reads roles from case in any order, with strictness settings', () => {
+    const s = `${rivers[0].toUpperCase() + rivers.slice(1)} amunol ken.`;
+    expect(roles(checkSentence(C, s))).toBe('object subject verb');
+    expect(checkSentence(C, s).issues[0].severity).toBe('warning');
+    const U = { ...C, grammar: { ...C.grammar, syntax: { ...C.grammar.syntax!, orderStrength: { clause: { strength: 'usually' as const } } } } };
+    expect(checkSentence(U, s).issues.map((i) => i.severity)).toEqual(['note']);
+    expect(checkSentence(U, s).ok).toBe(true);
+  });
+  it('links a genitive to its owner', () => {
+    const b = buildClause(C, { subject: { wordId: 'w_talo', possessor: { wordId: 'w_amunol' } }, verb: { wordId: 'w_amun' } });
+    const r = checkSentence(C, b.text);
+    expect(r.links).toContainEqual({ from: 0, to: 1, type: 'possessor' });
+    expect(r.issues).toEqual([]);
+  });
+  it('uses a verb’s own case frame', () => {
+    const F = structuredClone(C);
+    F.words.find((w) => w.id === 'w_ken')!.caseFrame = { object: { case: 'gen' } };
+    const wrong = checkSentence(F, `Amunol ${rivers} ken.`);
+    expect(wrong.ok).toBe(false);
+    expect(wrong.issues[0].message).toMatch(/genitive/);
+    const fixed = wrong.issues[0].suggestion!;
+    const r = checkSentence(F, `Amunol ${fixed} ken.`);
+    expect(r.issues).toEqual([]);
+    expect(roles(r)).toBe('subject object verb');
+  });
+  it('offers a choice when a sentence can be read two ways, and keeps it', () => {
+    const A = structuredClone(C);
+    for (const id of ['w_talo', 'w_hen']) {
+      const w = A.words.find((x) => x.id === id)!;
+      w.overrides[bundleKey({ number: 'sg', case: 'acc' })] = w.lemma;
+    }
+    A.grammar.syntax!.orderStrength = { clause: { strength: 'usually' } };
+    const r = checkSentence(A, 'Talo hen ken.');
+    expect(r.ambiguities[0].options.length).toBe(2);
+    expect(roles(r)).toBe('subject object verb');
+    expect(roles(checkSentence(A, 'Talo hen ken.', { 0: 1 }))).toBe('object subject verb');
+    A.grammar.syntax!.orderStrength = { clause: { strength: 'always' } };
+    expect(checkSentence(A, 'Talo hen ken.').ambiguities).toEqual([]);
+  });
+  it('generates freer orders as often as the settings say', () => {
+    const G = structuredClone(C);
+    G.grammar.syntax!.orderStrength = { clause: { strength: 'usually', share: 0.7 } };
+    const ps = generatePairs(G, { count: 300, seed: 11, typeWeights: { narration: 1 } });
+    const checked = ps.map((p) => checkSentence(G, p.conlang.replace(/[“”]/g, '')));
+    expect(checked.every((r) => r.ok)).toBe(true);
+    const withBoth = checked.filter((r) => r.tokens.some((t) => t.role === 'subject') && r.tokens.some((t) => t.role === 'object'));
+    const usual = withBoth.filter((r) => !r.issues.some((i) => /Unusual order/.test(i.message)));
+    expect(withBoth.length).toBeGreaterThan(40);
+    const share = usual.length / withBoth.length;
+    expect(share).toBeGreaterThan(0.55);
+    expect(share).toBeLessThan(0.9);
   });
 });

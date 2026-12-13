@@ -210,6 +210,22 @@ export interface Syntax {
   question?: { particleWordId?: ID; position?: 'start' | 'end'; verbBundle?: Record<ID, ID>; invert?: boolean };
   command?: { verbBundle?: Record<ID, ID>; dropSubject?: boolean };
   negation?: { particleWordId?: ID; position?: 'before-verb' | 'after-verb'; verbBundle?: Record<ID, ID> };
+  /**
+   * How strict each order rule is. always: other orders get a warning. usually: a gentle note,
+   * and the generator uses the usual order `share` of the time. free: any order, no message.
+   * Missing: 'always' for the clause (or 'free' when wordOrder is 'free'), 'usually' for the rest.
+   */
+  orderStrength?: Partial<Record<'clause' | 'adjective' | 'genitive', { strength: OrderStrength; share?: number }>>;
+  /** Categories an adjective agrees with its noun in. Missing: every category they share. */
+  adjectiveAgreesWith?: ID[];
+  /** Underlines in glossed sentences: by clause role, or by the values of one category (e.g. case). */
+  underline?: { mode: 'off' | 'roles' | 'category'; categoryId?: ID; styles?: Record<string, UnderlineStyle> };
+}
+
+export type OrderStrength = 'always' | 'usually' | 'free';
+export interface UnderlineStyle {
+  line: 'solid' | 'dashed' | 'dotted' | 'double' | 'wavy';
+  color?: string;
 }
 
 export type ClauseRole = 'subject' | 'object' | 'indirect' | 'possessor' | 'location' | 'instrument';
@@ -260,6 +276,8 @@ export interface Word {
   origin: WordOrigin;
   /** Verbs: whether it takes an object. Used by the sentence builder and generator. */
   valency?: 'intransitive' | 'transitive' | 'ditransitive' | 'either';
+  /** Verbs: which case each argument takes, when it differs from the language's usual marking ("help": object = dative). */
+  caseFrame?: Partial<Record<'subject' | 'object' | 'indirect', Record<ID, ID>>>;
   /** Nouns: what kind of thing it is (person, animal, place… or a custom kind id). */
   kinds?: string[];
   /** Verbs: what can do it, and what it can be done to. Kind ids or groups (living, agent). Empty = anything. */
@@ -322,6 +340,8 @@ export interface Text {
   translation: string;
   /** token index → chosen reading index when ambiguous */
   choices?: Record<number, number>;
+  /** sentence → (clause index → chosen parse) when the structure is ambiguous */
+  parseChoices?: Record<string, Record<number, number>>;
   updated: number;
   /** Phase 2 corpus: draft by default; approved texts become training data. */
   status?: 'draft' | 'approved';
