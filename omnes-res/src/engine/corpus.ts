@@ -1,0 +1,392 @@
+/**
+ * Phase 2: training data. Builds grammatically correct English/conlang
+ * sentence pairs from the dictionary and grammar, turns approved texts into
+ * aligned corpus lines, and exports both as JSONL or TSV for fine-tuning.
+ */
+import { englishClause, englishNP, meaningOf, pronoun, sentenceCase, valueMeanings, type EnglishNP, type ValueMeaning } from './english';
+import { posCategories, primaryGloss } from './morphology';
+import { glossText } from './gloss';
+import { seededRng } from './phonotactics';
+import { buildClause, checkSentence, resolveSyntax, type ClauseSpec, type PhraseSpec } from './syntax';
+import type { Bundle, Category, CorpusLine, GeneratorSettings, ID, LanguageDoc, SentenceType, Text, Word } from './types';
+
+export interface SentencePair {
+  conlang: string;
+  english: string;
+  ipa: string;
+  gloss: string;
+  type: SentenceType;
+  wordIds: ID[];
+  tagIds: ID[];
+  source: 'generated' | 'corpus';
+}
+
+export const defaultGeneratorSettings = (): GeneratorSettings => ({
+  count: 1000,
+  seed: 1,
+  typeWeights: { narration: 3, description: 2, dialogue: 2, question: 2, command: 1 },
+  minWords: 2,
+  maxWords: 12,
+  compoundChance: 0.2,
+  connectorWordIds: [],
+  topicTagIds: [],
+  includeApprovedCorpus: true,
+  format: 'jsonl-chat',
+});
+
+type Rng = () => number;
+const pick = <T,>(rng: Rng, xs: T[]): T => xs[Math.floor(rng() * xs.length)];
+
+function weighted<T>(rng: Rng, items: [T, number][]): T | undefined {
+  const total = items.reduce((s, [, w]) => s + Math.max(0, w), 0);
+  if (total <= 0) return undefined;
+  let r = rng() * total;
+  for (const [x, w] of items) {
+    r -= Math.max(0, w);
+    if (r <= 0) return x;
+  }
+  return items[items.length - 1][0];
+}
+
+interface Pools {
+  nouns: Word[];
+  intransitive: Word[];
+  transitive: Word[];
+  adjectives: Word[];
+  adverbs: Word[];
+  weight: (w: Word) => number;
+}
+
+function pools(lang: LanguageDoc, topicTagIds: ID[]): Pools {
+  const syn = resolveSyntax(lang);
+  const usable = (w: Word) => w.meanings.some((m) => m.gloss.trim());
+  const by = (pos?: ID | ID[]) => lang.words.filter((w) => usable(w) && (Array.isArray(pos) ? pos.includes(w.posId) : w.posId === pos));
+  const verbs = by(syn.posMap.verb);
+  const topics = new Set(topicTagIds);
+  return {
+    nouns: by(syn.posMap.noun),
+    intransitive: verbs.filter((v) => v.valency !== 'transitive' && v.valency !== 'ditransitive'),
+    transitive: verbs.filter((v) => v.valency !== 'intransitive'),
+    adjectives: by(syn.posMap.adjective),
+    adverbs: by(syn.posMap.adverb),
+    weight: (w) => (topics.size && w.tags.some((t) => topics.has(t)) ? 4 : 1),
+  };
+}
+
+const choose = (rng: Rng, words: Word[], p: Pools, avoid: Set<ID> = new Set(), strict = false) => {
+  const list = words.filter((w) => !avoid.has(w.id));
+  if (!list.length && strict) return undefined;
+  return weighted(rng, (list.length ? list : words).map((w) => [w, p.weight(w)] as [Word, number]));
+};
+
+/** Values of a category with a given English meaning, e.g. the past-tense value. */
+function valuesWhere(cat: Category | undefined, vm: Map<string, ValueMeaning>, test: (m: ValueMeaning) => boolean) {
+  return cat ? cat.values.filter((v) => test(vm.get(`${cat.id}=${v.id}`) ?? {})) : [];
+}
+
+interface GenCtx {
+  lang: LanguageDoc;
+  rng: Rng;
+  p: Pools;
+  vm: Map<string, ValueMeaning>;
+  syn: ReturnType<typeof resolveSyntax>;
+}
+
+/** A noun phrase in both languages. */
+function makeNP(g: GenCtx, o: { adjChance: number; maxAdj: number; possChance: number; avoid: Set<ID> }): { spec: PhraseSpec; en: EnglishNP; ids: ID[] } | null {
+  const { lang, rng, p, vm } = g;
+  const n = choose(rng, p.nouns, p, o.avoid);
+  if (!n) return null;
+  o.avoid.add(n.id);
+  const pos = lang.grammar.partsOfSpeech.find((x) => x.id === n.posId);
+  const bundle: Bundle = {};
+  let plural = false;
+  for (const c of posCategories(lang, pos)) {
+    const nums = valuesWhere(c, vm, (m) => m.plural !== undefined);
+    if (nums.length) {
+      const v = rng() < 0.3 ? nums.find((x) => vm.get(`${c.id}=${x.id}`)?.plural) : nums.find((x) => !vm.get(`${c.id}=${x.id}`)?.plural);
+      if (v) {
+        bundle[c.id] = v.id;
+        plural = !!vm.get(`${c.id}=${v.id}`)?.plural;
+      }
+    }
+  }
+  const ids = [n.id];
+  const mods: PhraseSpec[] = [];
+  const adjs: string[] = [];
+  for (let k = 0; k < o.maxAdj && p.adjectives.length && rng() < o.adjChance; k++) {
+    const a = choose(rng, p.adjectives, p, o.avoid, true);
+    if (!a) break;
+    o.avoid.add(a.id);
+    mods.push({ wordId: a.id });
+    adjs.push(primaryGloss(a));
+    ids.push(a.id);
+  }
+  let possessor: PhraseSpec | undefined;
+  let possEn: string | undefined;
+  if (g.syn.roleMarking.possessor && rng() < o.possChance) {
+    const pn = makeNP(g, { adjChance: 0, maxAdj: 0, possChance: 0, avoid: o.avoid });
+    if (pn) {
+      possessor = pn.spec;
+      possEn = pn.en.text;
+      ids.push(...pn.ids);
+    }
+  }
+  return {
+    spec: { wordId: n.id, bundle, modifiers: mods, possessor },
+    en: englishNP(primaryGloss(n), { plural, adjectives: adjs, possessor: possEn, article: 'the' }),
+    ids,
+  };
+}
+
+/** One clause in both languages. */
+function makeClause(g: GenCtx, type: SentenceType): { spec: ClauseSpec; english: string; mood: ClauseSpec['mood']; ids: ID[] } | null {
+  const { lang, rng, p, vm, syn } = g;
+  const avoid = new Set<ID>();
+  const mood: ClauseSpec['mood'] = type === 'question' ? 'question' : type === 'command' ? 'command' : 'statement';
+  const transitive = p.transitive.length && (!p.intransitive.length || rng() < 0.55);
+  const verb = choose(rng, transitive ? p.transitive : p.intransitive, p);
+  if (!verb) return null;
+  const ids = [verb.id];
+  const vpos = lang.grammar.partsOfSpeech.find((x) => x.id === verb.posId);
+  const vcats = posCategories(lang, vpos);
+  const vb: Bundle = {};
+  // Tense: narration prefers the past; other types vary.
+  let tense: 'past' | 'present' | 'future' = 'present';
+  for (const c of vcats) {
+    const tenses = valuesWhere(c, vm, (m) => m.tense !== undefined);
+    if (!tenses.length) continue;
+    const past = tenses.find((v) => vm.get(`${c.id}=${v.id}`)?.tense === 'past');
+    const v = type === 'narration' && past && rng() < 0.8 ? past : mood === 'command' ? tenses.find((x) => vm.get(`${c.id}=${x.id}`)?.tense === 'present') ?? tenses[0] : pick(rng, tenses);
+    vb[c.id] = v.id;
+    tense = vm.get(`${c.id}=${v.id}`)?.tense ?? 'present';
+  }
+  const personCat = vcats.find((c) => valuesWhere(c, vm, (m) => m.person !== undefined).length > 0);
+  // Subject: a noun, or a dropped pronoun (I / we / you) carried by the verb.
+  let subject: { spec?: PhraseSpec; en: EnglishNP } | undefined;
+  const wantPronoun = personCat && (type === 'dialogue' ? rng() < 0.75 : type === 'command' ? true : rng() < 0.12);
+  if (wantPronoun && personCat) {
+    const person: 1 | 2 = mood === 'command' ? 2 : rng() < 0.5 ? 1 : 2;
+    const v = valuesWhere(personCat, vm, (m) => m.person === person)[0];
+    if (v) {
+      vb[personCat.id] = v.id;
+      const plural = !!vm.get(`${personCat.id}=${v.id}`)?.plural;
+      subject = { en: { text: pronoun(person, plural), plural, person } };
+    }
+  }
+  if (!subject) {
+    const np = makeNP(g, { adjChance: type === 'description' ? 0.85 : 0.3, maxAdj: type === 'description' ? 2 : 1, possChance: 0.12, avoid });
+    if (!np) return null;
+    subject = { spec: np.spec, en: np.en };
+    ids.push(...np.ids);
+  }
+  let object: { spec: PhraseSpec; en: string } | undefined;
+  if (transitive) {
+    const np = makeNP(g, { adjChance: type === 'description' ? 0.6 : 0.25, maxAdj: 1, possChance: 0.12, avoid });
+    if (np) {
+      object = { spec: np.spec, en: np.en.text };
+      ids.push(...np.ids);
+    }
+  }
+  const adverbs: PhraseSpec[] = [];
+  const advEn: string[] = [];
+  if (p.adverbs.length && rng() < 0.15) {
+    const a = choose(rng, p.adverbs, p);
+    if (a) {
+      adverbs.push({ wordId: a.id });
+      advEn.push(primaryGloss(a));
+      ids.push(a.id);
+    }
+  }
+  const negative = !!(syn.negation?.particleWordId || syn.negation?.verbBundle) && rng() < 0.12;
+  const spec: ClauseSpec = { verb: { wordId: verb.id, bundle: vb }, subject: subject.spec, object: object?.spec, adverbs, negative, mood };
+  const english = englishClause({ subject: subject.en, verb: primaryGloss(verb), tense, object: object?.en, adverbs: advEn, negative, mood: mood ?? 'statement' });
+  return { spec, english, mood, ids };
+}
+
+/**
+ * Generate sentence pairs. Deterministic for a given seed and language, so a
+ * run can be repeated. Duplicates are removed.
+ */
+export function generatePairs(lang: LanguageDoc, settings: Partial<GeneratorSettings> = {}): SentencePair[] {
+  const s = { ...defaultGeneratorSettings(), ...settings };
+  const rng = seededRng(s.seed);
+  const syn = resolveSyntax(lang);
+  const g: GenCtx = { lang, rng, p: pools(lang, s.topicTagIds), vm: valueMeanings(lang), syn };
+  const connectors = (s.connectorWordIds.length ? s.connectorWordIds : syn.connectorWordIds).map((id) => lang.words.find((w) => w.id === id)).filter((w): w is Word => !!w);
+  const types = Object.entries(s.typeWeights).filter(([, w]) => (w ?? 0) > 0) as [SentenceType, number][];
+  if (!types.length || !g.p.nouns.length || !(g.p.transitive.length + g.p.intransitive.length)) return [];
+  const out: SentencePair[] = [];
+  const seen = new Set<string>();
+  const tagsOf = (ids: ID[]) => [...new Set(ids.flatMap((id) => lang.words.find((w) => w.id === id)?.tags ?? []))];
+  let attempts = 0;
+  while (out.length < s.count && attempts < s.count * 8) {
+    attempts++;
+    const type = weighted(rng, types)!;
+    const c1 = makeClause(g, type);
+    if (!c1) continue;
+    const b1 = buildClause(lang, c1.spec);
+    if (b1.errors.length) continue;
+    let conlang = b1.text;
+    let english = sentenceCase(c1.english, c1.mood ?? 'statement');
+    let ipa = b1.ipa;
+    let gloss = b1.gloss;
+    let ids = c1.ids;
+    let words = b1.words.length;
+    if (c1.mood === 'statement' && connectors.length && rng() < s.compoundChance) {
+      const c2 = makeClause(g, type);
+      if (c2 && c2.mood === 'statement') {
+        const b2 = buildClause(lang, c2.spec);
+        const conn = pick(rng, connectors);
+        const cs = buildClause(lang, { verb: { wordId: conn.id } }).words[0];
+        if (!b2.errors.length && cs) {
+          conlang = `${b1.text.slice(0, -1)} ${cs.spelling} ${b2.text[0].toLowerCase()}${b2.text.slice(1)}`;
+          english = sentenceCase(`${c1.english} ${primaryGloss(conn)} ${c2.english}`, 'statement');
+          ipa = `${b1.ipa} ${cs.ipa} ${b2.ipa}`;
+          gloss = `${b1.gloss} ${cs.gloss} ${b2.gloss}`;
+          ids = [...ids, conn.id, ...c2.ids];
+          words += b2.words.length + 1;
+        }
+      }
+    }
+    if (words < s.minWords || words > s.maxWords) continue;
+    if (type === 'dialogue') {
+      conlang = `“${conlang}”`;
+      english = `“${english}”`;
+    }
+    if (seen.has(conlang)) continue;
+    seen.add(conlang);
+    out.push({ conlang, english, ipa, gloss, type, wordIds: [...new Set(ids)], tagIds: tagsOf(ids), source: 'generated' });
+  }
+  return out;
+}
+
+// -------------------------------------------------------------------- corpus
+
+/** A stable fingerprint of everything that decides a form. */
+export function grammarHash(lang: LanguageDoc): string {
+  const str = JSON.stringify([lang.grammar, lang.orthography, lang.phonology]);
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(36);
+}
+
+function splitSentences(s: string): string[] {
+  return (
+    s
+      .replace(/\s+/g, ' ')
+      .match(/[^.!?…]+[.!?…]+["”’)]*|[^.!?…]+$/g)
+      ?.map((x) => x.trim())
+      .filter(Boolean) ?? []
+  );
+}
+
+/** Align a text with its translation, sentence by sentence when the counts match, else as one line. */
+export function corpusLines(lang: LanguageDoc, text: Pick<Text, 'body' | 'translation'>): CorpusLine[] {
+  const a = splitSentences(text.body);
+  const b = splitSentences(text.translation);
+  const pairs = a.length === b.length && a.length > 0 ? a.map((x, i) => [x, b[i]]) : [[text.body.trim(), text.translation.trim()]];
+  return pairs
+    .filter(([c]) => c)
+    .map(([conlang, english]) => {
+      const r = checkSentence(lang, conlang);
+      return {
+        conlang,
+        english,
+        ipa: glossText(lang, conlang)
+          .filter((t) => t.text)
+          .map((t) => t.ipa)
+          .join(' '),
+        gloss: r.gloss,
+        wordIds: [...new Set(r.tokens.flatMap((t) => (t.wordId ? [t.wordId] : [])))],
+      };
+    });
+}
+
+export interface CorpusCheck {
+  /** problems found in the text now */
+  issues: ReturnType<typeof checkSentence>['issues'];
+  /** for approved texts: the grammar changed since approval and some lines read differently now */
+  staleLines: number[];
+}
+
+export function checkCorpusText(lang: LanguageDoc, t: Text): CorpusCheck {
+  const issues = splitSentences(t.body).flatMap((s) => checkSentence(lang, s).issues);
+  const stale: number[] = [];
+  if (t.approved && t.approved.grammarHash !== grammarHash(lang)) {
+    const now = corpusLines(lang, t);
+    t.approved.lines.forEach((l, i) => {
+      const n = now.find((x) => x.conlang === l.conlang);
+      if (!n || n.gloss !== l.gloss || n.gloss.includes('???')) stale.push(i);
+    });
+  }
+  return { issues, staleLines: stale };
+}
+
+export function approvedPairs(lang: LanguageDoc): SentencePair[] {
+  return lang.texts
+    .filter((t) => t.status === 'approved' && t.approved)
+    .flatMap((t) =>
+      t.approved!.lines.map((l) => ({
+        conlang: l.conlang,
+        english: l.english,
+        ipa: l.ipa,
+        gloss: l.gloss,
+        type: t.genre ?? 'other',
+        wordIds: l.wordIds,
+        tagIds: t.tagIds ?? [],
+        source: 'corpus' as const,
+      })),
+    );
+}
+
+// -------------------------------------------------------------------- export
+
+export interface ExportOptions {
+  format: GeneratorSettings['format'];
+  /** translation directions to include */
+  directions?: ('to-conlang' | 'to-english')[];
+  /** how many times each approved line is repeated, so the author's own style weighs more */
+  corpusWeight?: number;
+  /** include the interlinear gloss in the assistant's answer */
+  withGloss?: boolean;
+}
+
+export function exportPairs(lang: LanguageDoc, pairs: SentencePair[], o: ExportOptions): string {
+  const dirs = o.directions ?? ['to-conlang', 'to-english'];
+  const weight = Math.max(1, o.corpusWeight ?? 3);
+  const expanded = pairs.flatMap((p) => (p.source === 'corpus' ? Array.from({ length: weight }, () => p) : [p]));
+  const name = lang.name;
+  if (o.format === 'tsv') {
+    const esc = (s: string) => s.replace(/[\t\n]/g, ' ');
+    return ['english\tconlang\tipa\tgloss\ttype\tsource', ...expanded.map((p) => [p.english, p.conlang, p.ipa, p.gloss, p.type, p.source].map(esc).join('\t'))].join('\n') + '\n';
+  }
+  if (o.format === 'jsonl-pairs') return expanded.map((p) => JSON.stringify({ english: p.english, [name]: p.conlang, ipa: p.ipa, gloss: p.gloss, type: p.type, source: p.source })).join('\n') + '\n';
+  const system = `You are fluent in ${name}, a constructed language. Translate faithfully and use correct ${name} grammar.`;
+  const lines: string[] = [];
+  expanded.forEach((p, i) => {
+    const dir = dirs[i % dirs.length];
+    const user = dir === 'to-conlang' ? `Translate into ${name}: ${p.english}` : `Translate into English: ${p.conlang}`;
+    const answer = dir === 'to-conlang' ? (o.withGloss ? `${p.conlang}\n${p.gloss}` : p.conlang) : p.english;
+    lines.push(JSON.stringify({ messages: [{ role: 'system', content: system }, { role: 'user', content: user }, { role: 'assistant', content: answer }] }));
+  });
+  return lines.join('\n') + '\n';
+}
+
+export interface Coverage {
+  pairs: number;
+  byType: Record<string, number>;
+  wordsUsed: number;
+  wordsTotal: number;
+  unusedWords: Word[];
+}
+
+export function coverage(lang: LanguageDoc, pairs: SentencePair[]): Coverage {
+  const used = new Set(pairs.flatMap((p) => p.wordIds));
+  const byType: Record<string, number> = {};
+  for (const p of pairs) byType[p.type] = (byType[p.type] ?? 0) + 1;
+  return { pairs: pairs.length, byType, wordsUsed: used.size, wordsTotal: lang.words.length, unusedWords: lang.words.filter((w) => !used.has(w.id)) };
+}

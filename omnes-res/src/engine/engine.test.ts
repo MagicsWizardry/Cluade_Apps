@@ -3,7 +3,8 @@ import {
   sampleLanguage, inventory, segment, applyRulesToString, toNotation, parseRule, spell, read, syllabify,
   validate, generateWords, seededRng, inflect, paradigm, lemmaContext, effectiveLemma, glossText, glossLines,
   searchDictionary, snapshotForms, diffSnapshots, pronounce, deriveDaughter, textToGlyphs, strokeToPolygons,
-  previewSet, syncDaughter, ancestry, reflexes, familyTree,
+  previewSet, syncDaughter, ancestry, reflexes, familyTree, buildClause, checkSentence, guessSyntax,
+  generatePairs, exportPairs, corpusLines, englishClause, englishNP, pluralize,
 } from './index';
 import type { Word } from './types';
 
@@ -198,5 +199,55 @@ describe('daughter languages', () => {
     const tree = familyTree([...docs.values()].map((d) => ({ id: d.id, name: d.name, parentId: d.parentId })));
     expect(tree.length).toBe(1);
     expect(tree[0].children[0].children[0].name).toBe('Modern');
+  });
+});
+
+describe('syntax', () => {
+  it('guesses settings from the grammar', () => {
+    const s = guessSyntax(L);
+    expect(s.roleMarking.object).toEqual({ case: 'acc' });
+    expect(s.verbAgreesWith).toEqual(['person']);
+  });
+  it('builds a clause in order with case and agreement', () => {
+    const b = buildClause(L, { subject: { wordId: 'w_amunol' }, object: { wordId: 'w_mirat', bundle: { number: 'pl' } }, verb: { wordId: 'w_ken' } });
+    expect(b.text).toBe('Amunol mirachin ken.');
+    expect(b.gloss).toBe('singer river-PL-ACC see');
+  });
+  it('checks order, agreement and unknown words', () => {
+    expect(checkSentence(L, 'Amunol mirachin ken.').issues).toEqual([]);
+    expect(checkSentence(L, 'Mirachin amunol ken.').issues[0].message).toMatch(/SOV/);
+    const agr = checkSentence(L, 'Amunol mirachin kenm.');
+    expect(agr.ok).toBe(false);
+    expect(agr.issues[0].suggestion).toBe('ken');
+    expect(checkSentence(L, 'Amunol blorvi ken.').issues[0].message).toMatch(/blorvi/);
+    expect(checkSentence(L, 'Talor lumi ve sunatalo.').ok).toBe(true);
+  });
+});
+
+describe('sentence pairs and corpus', () => {
+  it('writes plain English', () => {
+    expect(pluralize('wolf')).toBe('wolves');
+    expect(pluralize('city')).toBe('cities');
+    const s = englishNP('singer', {});
+    expect(englishClause({ subject: s, verb: 'see', tense: 'present', object: 'the rivers', mood: 'statement' })).toBe('the singer sees the rivers');
+    expect(englishClause({ subject: s, verb: 'sing', tense: 'past', mood: 'question' })).toBe('did the singer sing');
+    expect(englishClause({ subject: s, verb: 'see', tense: 'future', negative: true, mood: 'statement' })).toBe('the singer will not see');
+  });
+  it('generates correct, varied, deduplicated pairs', () => {
+    const ps = generatePairs(L, { count: 300, seed: 7 });
+    expect(ps.length).toBeGreaterThan(200);
+    expect(new Set(ps.map((p) => p.conlang)).size).toBe(ps.length);
+    expect(new Set(ps.map((p) => p.type)).size).toBeGreaterThanOrEqual(4);
+    expect(ps.some((p) => /lumi lumi/.test(p.conlang))).toBe(false);
+    for (const p of ps.slice(0, 80)) expect(checkSentence(L, p.conlang.replace(/[“”]/g, '')).ok).toBe(true);
+    expect(generatePairs(L, { count: 20, seed: 7 }).map((p) => p.conlang)).toEqual(ps.slice(0, 20).map((p) => p.conlang));
+  });
+  it('aligns texts and exports JSONL', () => {
+    const lines = corpusLines(L, L.texts[0]);
+    expect(lines.length).toBe(2);
+    expect(lines[0].gloss).toBe('singer river-PL-ACC see');
+    const out = exportPairs(L, generatePairs(L, { count: 4 }), { format: 'jsonl-chat' }).trim().split('\n');
+    expect(out.length).toBe(4);
+    expect(JSON.parse(out[0]).messages[2].role).toBe('assistant');
   });
 });

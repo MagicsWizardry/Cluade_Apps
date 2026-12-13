@@ -200,6 +200,12 @@ export interface Syntax {
   roleMarking: Partial<Record<ClauseRole, Record<ID, ID>>>;
   /** Categories the verb copies from its subject (agreement), e.g. ['person', 'number']. */
   verbAgreesWith: ID[];
+  /** What a noun subject supplies for agreement categories it doesn't carry itself, e.g. person → third. */
+  nounAgreement?: Record<ID, ID>;
+  /** Which parts of speech play which part in a clause. Guessed from their names when missing. */
+  posMap?: { noun?: ID[]; verb?: ID; adjective?: ID; adverb?: ID; particle?: ID };
+  /** Words that join two clauses ("and", "but", "because"), for the sentence generator. */
+  connectorWordIds?: ID[];
   /** How questions and commands are formed: a particle word id, a bundle on the verb, or word order. */
   question?: { particleWordId?: ID; position?: 'start' | 'end'; verbBundle?: Record<ID, ID>; invert?: boolean };
   command?: { verbBundle?: Record<ID, ID>; dropSubject?: boolean };
@@ -252,6 +258,8 @@ export interface Word {
   /** Named stems (StemDef id → IPA). */
   stems: Record<ID, string>;
   origin: WordOrigin;
+  /** Verbs: whether it takes an object. Used by the sentence builder and generator. */
+  valency?: 'intransitive' | 'transitive' | 'ditransitive' | 'either';
   notes?: string;
   /** IDs of user recordings stored on the server. */
   audio?: ID[];

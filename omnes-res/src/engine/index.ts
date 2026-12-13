@@ -10,3 +10,6 @@ export * from './search';
 export * from './script';
 export * from './diachronic';
 export * from './defaults';
+export * from './syntax';
+export * from './english';
+export * from './corpus';
