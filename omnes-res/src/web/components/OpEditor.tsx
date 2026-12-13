@@ -1,4 +1,4 @@
-import type { InfixPosition, Operation, OpType, ReduplicatePart } from '../../engine';
+import { BASE_VOWEL, GENDERED_VOWEL, type InfixPosition, type Operation, type OpType, type ReduplicatePart } from '../../engine';
 import { useLang } from '../store';
 import { SoundInput } from './lang';
 import { RuleListEditor } from './RuleEditor';
@@ -10,13 +10,29 @@ const OPS: { value: OpType; label: string }[] = [
   { value: 'circumfix', label: 'add circumfix' },
   { value: 'infix', label: 'add infix' },
   { value: 'reduplicate', label: 'reduplicate' },
+  { value: 'replaceVowel', label: 'replace a vowel' },
   { value: 'change', label: 'change the stem' },
   { value: 'none', label: 'no change' },
 ];
 
+/** Buttons that add the gendered-vowel / base-vowel placeholders to an affix. */
+function Placeholders({ value, onAdd }: { value: string; onAdd: (v: string) => void }) {
+  return (
+    <div className="row" style={{ gap: 4 }}>
+      <button type="button" className="btn ghost sm" title="The class’s gendered vowel, picked by the word’s gender" onClick={() => onAdd(value + GENDERED_VOWEL)}>
+        + {GENDERED_VOWEL} gendered vowel
+      </button>
+      <button type="button" className="btn ghost sm" title="The dictionary form’s last vowel" onClick={() => onAdd(value + BASE_VOWEL)}>
+        + {BASE_VOWEL} base vowel
+      </button>
+    </div>
+  );
+}
+
 export function OpEditor({ op, onChange }: { op: Operation; onChange: (op: Operation) => void }) {
   const lang = useLang();
   const set = (p: Partial<Operation>) => onChange({ ...op, ...p });
+  const hasVowelChoice = lang.grammar.classes.some((c) => c.gendered) || /\{[XV]\}/i.test((op.affix ?? '') + (op.affix2 ?? ''));
   return (
     <div className="row top" style={{ gap: 8 }}>
       <select className="input sm" style={{ width: 'auto' }} value={op.type} onChange={(e) => set({ type: e.target.value as OpType })} aria-label="Operation">
@@ -26,10 +42,17 @@ export function OpEditor({ op, onChange }: { op: Operation; onChange: (op: Opera
           </option>
         ))}
       </select>
-      {(op.type === 'suffix' || op.type === 'prefix' || op.type === 'infix') && (
-        <div style={{ flex: '1 1 140px', minWidth: 120 }}>
-          <SoundInput size="sm" value={op.affix ?? ''} onChange={(v) => set({ affix: v })} placeholder={op.type} />
+      {(op.type === 'suffix' || op.type === 'prefix' || op.type === 'infix' || op.type === 'replaceVowel') && (
+        <div className="stack tight" style={{ flex: '1 1 140px', minWidth: 120, gap: 4 }}>
+          <SoundInput size="sm" value={op.affix ?? ''} onChange={(v) => set({ affix: v })} placeholder={op.type === 'replaceVowel' ? 'with' : op.type} />
+          {(hasVowelChoice || op.type === 'replaceVowel') && <Placeholders value={op.affix ?? ''} onAdd={(v) => set({ affix: v })} />}
         </div>
+      )}
+      {op.type === 'replaceVowel' && (
+        <select className="input sm" style={{ width: 'auto' }} value={op.vowel ?? 'last'} onChange={(e) => set({ vowel: e.target.value as 'last' | 'first' })} aria-label="Which vowel">
+          <option value="last">the last vowel</option>
+          <option value="first">the first vowel</option>
+        </select>
       )}
       {op.type === 'circumfix' && (
         <>

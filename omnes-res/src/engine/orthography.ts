@@ -31,6 +31,13 @@ function index(o: Orthography): OrthoIndex {
   return ix;
 }
 
+/** Affix placeholders ({X} gendered vowel, {V} base vowel) pass through spelling unchanged. */
+function placeholderAt(s: string, i: number): string | null {
+  if (s[i] !== '{' || s[i + 2] !== '}') return null;
+  const k = s[i + 1]?.toUpperCase();
+  return k === 'X' || k === 'V' ? `{${k}}` : null;
+}
+
 /** IPA → spelling. Unmapped sounds pass through unchanged. */
 export function spell(ipa: string, o: Orthography): string {
   const { byIpa } = index(o);
@@ -38,6 +45,12 @@ export function spell(ipa: string, o: Orthography): string {
   let out = '';
   let i = 0;
   outer: while (i < s.length) {
+    const ph = placeholderAt(s, i);
+    if (ph) {
+      out += ph;
+      i += ph.length;
+      continue;
+    }
     for (const e of byIpa) {
       if (s.startsWith(e.ipa, i)) {
         out += e.spelling;
@@ -64,6 +77,12 @@ export function read(text: string, o: Orthography): ReadResult {
   const unknown: string[] = [];
   let i = 0;
   outer: while (i < s.length) {
+    const ph = placeholderAt(s, i);
+    if (ph) {
+      ipa += ph;
+      i += ph.length;
+      continue;
+    }
     for (const e of bySpelling) {
       if (s.startsWith(e.spelling, i)) {
         ipa += e.ipa;

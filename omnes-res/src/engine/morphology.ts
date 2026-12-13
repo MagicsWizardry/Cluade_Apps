@@ -10,6 +10,7 @@ import { Inventory, inventory, join, segment, testCondition } from './core';
 import { isVowel } from './ipa';
 import { syllabify } from './phonotactics';
 import { applyRules, splitRules } from './rules';
+import { BASE_VOWEL, GENDERED_VOWEL } from './types';
 import type {
   Bundle,
   Category,
@@ -20,6 +21,7 @@ import type {
   LanguageDoc,
   Operation,
   PartOfSpeech,
+  ID,
   Word,
 } from './types';
 
@@ -43,11 +45,20 @@ export interface FormResult {
 
 // ------------------------------------------------------------------ bundles
 
+/** Categories a part of speech inflects for (its fixed categories, like a noun's gender, are left out). */
 export function posCategories(lang: LanguageDoc, pos: PartOfSpeech | undefined): Category[] {
   if (!pos) return [];
+  const fixed = fixedCategoryIds(pos);
   return pos.categoryIds
+    .filter((id) => !fixed.includes(id))
     .map((id) => lang.grammar.categories.find((c) => c.id === id))
     .filter((c): c is Category => !!c && c.values.length > 0);
+}
+
+/** Categories each word of this part of speech has as a fixed property (e.g. noun gender). */
+export function fixedCategoryIds(pos: PartOfSpeech | undefined): ID[] {
+  if (!pos?.fixed) return [];
+  return pos.fixed.map((f) => f.categoryId).filter((id) => pos.categoryIds.includes(id));
 }
 
 export function allBundles(cats: Category[]): Bundle[] {
@@ -137,6 +148,12 @@ function reduplicant(segs: string[], part: Operation['part'], lang: LanguageDoc,
   return v < 0 ? [...segs] : segs.slice(0, v + 1);
 }
 
+/** Values for the affix placeholders: {X} the gendered vowel, {V} the base vowel (IPA). */
+export interface Placeholders {
+  X?: string;
+  V?: string;
+}
+
 /** Apply an operation to a morpheme list in place. Returns errors. */
 export function applyOperation(
   op: Operation,
@@ -144,45 +161,62 @@ export function applyOperation(
   gloss: string,
   lang: LanguageDoc,
   inv: Inventory,
+  ph: Placeholders = {},
 ): string[] {
   const stemIdx = Math.max(0, morphs.findIndex((m) => m.kind === 'stem'));
   const stem = morphs[stemIdx];
-  const seg = (s?: string) => (s ? segment(s, inv) : []);
+  const errs: string[] = [];
+  const fill = (s: string) =>
+    s.replace(/\{([XV])\}/gi, (_m, k: string) => {
+      const v = ph[k.toUpperCase() as 'X' | 'V'];
+      if (v === undefined) errs.push(k.toUpperCase() === 'X' ? 'No gendered vowel for this word ({X}): set the class’s gendered vowels and the word’s gender.' : 'The dictionary form has no vowel to use as the base vowel ({V}).');
+      return v ?? '';
+    });
+  const seg = (s?: string) => (s ? segment(fill(s), inv) : []);
+  const done = (more: string[] = []) => [...errs, ...more];
   switch (op.type) {
     case 'none':
       if (gloss) stem.gloss += '.' + gloss;
-      return [];
+      return done();
     case 'suffix':
       morphs.push({ segs: seg(op.affix), gloss, kind: 'affix' });
-      return [];
+      return done();
     case 'prefix':
       morphs.unshift({ segs: seg(op.affix), gloss, kind: 'affix' });
-      return [];
+      return done();
     case 'circumfix':
       morphs.unshift({ segs: seg(op.affix), gloss, kind: 'affix' });
       morphs.push({ segs: seg(op.affix2), gloss, kind: 'affix' });
-      return [];
+      return done();
     case 'infix': {
       const at = infixIndex(stem.segs, op.position);
       stem.segs = [...stem.segs.slice(0, at), ...seg(op.affix), ...stem.segs.slice(at)];
       if (gloss) stem.gloss += `<${gloss}>`;
-      return [];
+      return done();
     }
     case 'reduplicate': {
       const red = reduplicant(stem.segs, op.part, lang, inv);
       const m: Morpheme = { segs: red, gloss: gloss ? `RED.${gloss}` : 'RED', kind: 'affix' };
       if (op.side === 'suffix') morphs.splice(stemIdx + 1, 0, m);
       else morphs.splice(stemIdx, 0, m);
-      return [];
+      return done();
+    }
+    case 'replaceVowel': {
+      const vs = stem.segs.map((x, i) => (isVowel(x) ? i : -1)).filter((i) => i >= 0);
+      const at = op.vowel === 'first' ? vs[0] : vs[vs.length - 1];
+      if (at === undefined) return done(['There is no vowel to replace.']);
+      stem.segs = [...stem.segs.slice(0, at), ...seg(op.affix), ...stem.segs.slice(at + 1)];
+      if (gloss) stem.gloss += `\\${gloss}`;
+      return done();
     }
     case 'change': {
       const r = applyRules(splitRules(op.rule ?? ''), stem.segs, lang, inv);
       stem.segs = r.segs;
       if (gloss) stem.gloss += `\\${gloss}`;
-      return r.errors.map((e) => `${e.rule}: ${e.error}`);
+      return done(r.errors.map((e) => `${e.rule}: ${e.error}`));
     }
   }
-  return [];
+  return done();
 }
 
 function flatten(morphs: Morpheme[]): string[] {
@@ -267,8 +301,86 @@ export function effectiveLemma(w: Word, ctx: LemmaContext, depth = 0): string {
 
 // --------------------------------------------------------------- inflection
 
-export function wordClass(lang: LanguageDoc, w: Word): InflectionClass | undefined {
-  return w.classId ? lang.grammar.classes.find((c) => c.id === w.classId) : undefined;
+/** The last vowel sound of a form (diphthongs and long vowels in the inventory count as one). */
+export function baseVowel(ipa: string, inv: Inventory): string | undefined {
+  const segs = segment(ipa, inv);
+  for (let i = segs.length - 1; i >= 0; i--) if (isVowel(segs[i])) return segs[i];
+  return undefined;
+}
+
+/** Syllables = vowel sounds (diphthongs count once). */
+export function syllableCount(ipa: string, inv: Inventory): number {
+  return segment(ipa, inv).filter((x) => isVowel(x)).length;
+}
+
+const posOfWord = (lang: LanguageDoc, w: Word) => lang.grammar.partsOfSpeech.find((p) => p.id === w.posId);
+
+/** The class picked automatically by syllable count, if the part of speech has that set up. */
+export function autoClassId(lang: LanguageDoc, w: Word, inv: Inventory = inventory(lang)): ID | undefined {
+  const auto = posOfWord(lang, w)?.autoClass?.filter(Boolean);
+  if (!auto?.length) return undefined;
+  const n = Math.max(1, syllableCount(w.lemma, inv));
+  return auto[Math.min(n, auto.length) - 1];
+}
+
+/** The class a new word of this part of speech starts with: none when it's picked automatically. */
+export function defaultClassId(lang: Pick<LanguageDoc, 'grammar'>, posId: ID): ID | undefined {
+  const pos = lang.grammar.partsOfSpeech.find((p) => p.id === posId);
+  if (pos?.autoClass?.some(Boolean)) return undefined;
+  return lang.grammar.classes.find((c) => c.posId === posId)?.id;
+}
+
+export function wordClass(lang: LanguageDoc, w: Word, inv?: Inventory): InflectionClass | undefined {
+  const id = w.classId ?? autoClassId(lang, w, inv);
+  return id ? lang.grammar.classes.find((c) => c.id === id) : undefined;
+}
+
+export interface FixedValue {
+  categoryId: ID;
+  valueId?: ID;
+  /** word: set by hand; key: from the base vowel; none: the base vowel isn't in the key */
+  source: 'word' | 'key' | 'none';
+  vowel?: string;
+}
+
+const nfc = (s: string) => s.normalize('NFC');
+
+/** A word's fixed categories (e.g. a noun's gender) and where each value came from. */
+export function fixedInfo(lang: LanguageDoc, w: Word, ctx?: LemmaContext): FixedValue[] {
+  const pos = posOfWord(lang, w);
+  if (!pos?.fixed?.length) return [];
+  const c = ctx ?? lemmaContext(lang);
+  const lemma = effectiveLemma(w, c);
+  const vowel = baseVowel(lemma, c.inv);
+  const cls = wordClass(lang, w, c.inv);
+  const out: FixedValue[] = [];
+  for (const f of pos.fixed) {
+    if (!pos.categoryIds.includes(f.categoryId)) continue;
+    const cat = lang.grammar.categories.find((x) => x.id === f.categoryId);
+    const own = w.fixed?.[f.categoryId];
+    if (own && cat?.values.some((v) => v.id === own)) {
+      out.push({ categoryId: f.categoryId, valueId: own, source: 'word', vowel });
+      continue;
+    }
+    const key = cls?.fixedKeys?.[f.categoryId] ?? f.byBaseVowel ?? {};
+    const hit = vowel ? Object.entries(key).find(([vid, vs]) => cat?.values.some((v) => v.id === vid) && vs.some((x) => nfc(x) === nfc(vowel))) : undefined;
+    out.push(hit ? { categoryId: f.categoryId, valueId: hit[0], source: 'key', vowel } : { categoryId: f.categoryId, source: 'none', vowel });
+  }
+  return out;
+}
+
+/** A word's fixed category values as a bundle. */
+export function fixedValues(lang: LanguageDoc, w: Word, ctx?: LemmaContext): Bundle {
+  const out: Bundle = {};
+  for (const f of fixedInfo(lang, w, ctx)) if (f.valueId) out[f.categoryId] = f.valueId;
+  return out;
+}
+
+/** The bundle without the word's fixed categories (how forms and overrides are keyed). */
+function inflectedPart(lang: LanguageDoc, w: Word, b: Bundle): Bundle {
+  const fixed = fixedCategoryIds(posOfWord(lang, w));
+  if (!fixed.length) return b;
+  return Object.fromEntries(Object.entries(b).filter(([k]) => !fixed.includes(k)));
 }
 
 export function stemFor(cls: InflectionClass, stemId: string, w: Word, lemma: string, lang: LanguageDoc, inv: Inventory): string[] {
@@ -283,20 +395,29 @@ export function inflect(lang: LanguageDoc, w: Word, b: Bundle, ctx?: LemmaContex
   const c = ctx ?? lemmaContext(lang);
   const inv = c.inv;
   const lemma = effectiveLemma(w, c);
-  const cls = wordClass(lang, w);
+  const cls = wordClass(lang, w, inv);
   const errors: string[] = [];
+  // The word's own fixed values (e.g. its gender) always win over the asked-for bundle.
+  const full: Bundle = { ...b, ...fixedValues(lang, w, c) };
   let morphs: Morpheme[] = [{ segs: segment(lemma, inv), gloss: primaryGloss(w), kind: 'stem' }];
   let steps: HistoryStep[] = [];
   if (cls) {
+    // Placeholders come from the dictionary form, once, before any affix: {V} = its last vowel,
+    // {X} = the class's vowel for the word's value of the gendered category.
+    const ph: Placeholders = { V: baseVowel(lemma, inv) };
+    if (cls.gendered) {
+      const x = cls.gendered.vowels[full[cls.gendered.categoryId]];
+      if (x) ph.X = x;
+    }
     for (const slot of cls.slots) {
       const cur = flatten(morphs).filter((s) => s !== '+');
-      const rule = slot.rules.find((r) => whenMatches(r, b) && testCondition(r.condition, cur, inv));
+      const rule = slot.rules.find((r) => whenMatches(r, full) && testCondition(r.condition, cur, inv));
       if (!rule) continue;
       if (rule.stem) {
         const si = morphs.findIndex((m) => m.kind === 'stem');
         if (si >= 0) morphs[si] = { ...morphs[si], segs: stemFor(cls, rule.stem, w, lemma, lang, inv) };
       }
-      errors.push(...applyOperation(rule.op, morphs, ruleGloss(lang, rule, b), lang, inv));
+      errors.push(...applyOperation(rule.op, morphs, ruleGloss(lang, rule, full), lang, inv, ph));
     }
     const rules = [...cls.boundaryRules, ...lang.grammar.sandhi];
     if (rules.length) {
@@ -308,10 +429,10 @@ export function inflect(lang: LanguageDoc, w: Word, b: Bundle, ctx?: LemmaContex
   }
   morphs = morphs.filter((m) => m.segs.length > 0 || m.kind === 'stem');
   const regular = join(flatten(morphs));
-  const key = bundleKey(b);
+  const key = bundleKey(inflectedPart(lang, w, b));
   const ov = w.overrides?.[key];
   if (ov !== undefined) {
-    const all = bundleLabel(lang, b);
+    const all = bundleLabel(lang, full);
     return {
       ipa: ov,
       regular,
@@ -335,8 +456,10 @@ export function paradigm(lang: LanguageDoc, w: Word, ctx?: LemmaContext): Paradi
   const pos = lang.grammar.partsOfSpeech.find((p) => p.id === w.posId);
   const cats = posCategories(lang, pos);
   const c = ctx ?? lemmaContext(lang);
-  if (!wordClass(lang, w) || cats.length === 0) return [];
-  return allBundles(cats).map((b) => ({ bundle: b, key: bundleKey(b), form: inflect(lang, w, b, c) }));
+  if (!wordClass(lang, w, c.inv) || cats.length === 0) return [];
+  const fixed = fixedValues(lang, w, c);
+  // key: the inflected categories only (what overrides use); bundle: with the word's fixed values, for agreement.
+  return allBundles(cats).map((b) => ({ bundle: { ...b, ...fixed }, key: bundleKey(b), form: inflect(lang, w, b, c) }));
 }
 
 // --------------------------------------------------------- change previews

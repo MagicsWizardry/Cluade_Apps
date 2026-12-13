@@ -91,6 +91,17 @@ export interface PartOfSpeech {
   abbr: string;
   categoryIds: ID[];
   generator?: GeneratorProfile;
+  /** Categories (from categoryIds) each word HAS rather than inflects for, e.g. a noun's gender. */
+  fixed?: FixedCategory[];
+  /** Pick the class by syllable count: [one syllable, two, three or more…]; the last entry covers longer words. */
+  autoClass?: ID[];
+}
+
+/** A category that is a fixed property of each word, not a form it changes into. */
+export interface FixedCategory {
+  categoryId: ID;
+  /** value id → base vowels (IPA) that give it. The base vowel is the dictionary form's last vowel. */
+  byBaseVowel?: Record<ID, string[]>;
 }
 
 export type OpType =
@@ -100,7 +111,8 @@ export type OpType =
   | 'circumfix'
   | 'infix'
   | 'reduplicate'
-  | 'change';
+  | 'change'
+  | 'replaceVowel';
 
 export type InfixPosition = 'afterFirstC' | 'beforeFirstV' | 'afterFirstV' | 'beforeLastV';
 export type ReduplicatePart = 'firstCV' | 'firstSyllable' | 'whole';
@@ -114,7 +126,12 @@ export interface Operation {
   part?: ReduplicatePart; // reduplicate
   side?: 'prefix' | 'suffix'; // reduplicate
   rule?: string; // change: sound-change rule(s), one per line
+  vowel?: 'last' | 'first'; // replaceVowel: which vowel; affix is what replaces it
 }
+
+/** Placeholders an affix may contain: the class's gendered vowel and the word's base vowel. */
+export const GENDERED_VOWEL = '{X}';
+export const BASE_VOWEL = '{V}';
 
 export interface InflectionRule {
   id: ID;
@@ -152,6 +169,10 @@ export interface InflectionClass {
   /** Sound changes applied at morpheme boundaries for this class. */
   boundaryRules: string[];
   notes?: string;
+  /** The gendered vowel ({X} in affixes): one vowel (IPA) per value of a category, picked by the word's value. */
+  gendered?: { categoryId: ID; vowels: Record<ID, string> };
+  /** This class's own base-vowel key for fixed categories, instead of the part of speech's. */
+  fixedKeys?: Record<ID, Record<ID, string[]>>;
 }
 
 export interface DerivationRule {
@@ -266,7 +287,10 @@ export interface Word {
   /** Derived/compound/inherited: recompute lemma from its sources. */
   lemmaAuto?: boolean;
   posId: ID;
+  /** Inflection class. Unset with an automatic class on the part of speech = picked by syllable count. */
   classId?: ID;
+  /** Fixed categories set by hand (category id → value id), overriding the base-vowel key. */
+  fixed?: Record<ID, ID>;
   meanings: Meaning[];
   tags: ID[];
   /** bundle key → IPA. Empty string marks a form that does not exist. */

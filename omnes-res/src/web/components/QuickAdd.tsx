@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { dictionaryEntries, generateWords, seededRng, spell, uid, validate, type LanguageDoc, type Word } from '../../engine';
+import { defaultClassId, dictionaryEntries, generateWords, seededRng, spell, uid, validate, type LanguageDoc, type Word } from '../../engine';
 import { toast, update, useLang } from '../store';
 import { Modal } from './ui';
 import { PlayButton, SoundInput } from './lang';
@@ -50,12 +50,11 @@ export function QuickAdd({ items, onClose, onAdded, openAfter, suggest }: { item
     update((d) => {
       for (const r of rows) {
         if (!r.ipa.trim()) continue;
-        const cls = d.grammar.classes.find((c) => c.posId === r.posId);
         const w: Word = {
           id: uid('w_'),
           lemma: r.ipa,
           posId: r.posId,
-          classId: cls?.id,
+          classId: defaultClassId(d as LanguageDoc, r.posId),
           meanings: [{ gloss: r.gloss.trim() }],
           tags: [],
           overrides: {},

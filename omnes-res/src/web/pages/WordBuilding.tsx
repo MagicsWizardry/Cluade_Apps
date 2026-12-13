@@ -3,22 +3,22 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Plus, Trash2, Hammer, X } from 'lucide-react';
 import { Draft } from 'immer';
 import {
-  compoundLemma, deriveLemma, effectiveLemma, inventory, lemmaContext, primaryGloss, spell, uid, validate,
-  type CompoundPattern, type DerivationRule, type Word,
+  compoundLemma, defaultClassId, deriveLemma, effectiveLemma, inventory, lemmaContext, primaryGloss, spell, uid, validate,
+  type CompoundPattern, type DerivationRule, type Grammar as GrammarT, type LanguageDoc, type Word,
 } from '../../engine';
 import { toast, update, useLang } from '../store';
 import { Field, TextInput } from '../components/ui';
 import { OpEditor } from '../components/OpEditor';
 import { WordPicker } from '../components/lang';
 
-export function newDerivedWord(rule: DerivationRule, src: Word, classes: { id: string; posId: string }[]): Word {
+export function newDerivedWord(rule: DerivationRule, src: Word, lang: Pick<LanguageDoc, 'grammar'>): Word {
   const now = Date.now();
   return {
     id: uid('w_'),
     lemma: '',
     lemmaAuto: true,
     posId: rule.toPosId,
-    classId: rule.toClassId ?? classes.find((c) => c.posId === rule.toPosId)?.id,
+    classId: rule.toClassId ?? defaultClassId(lang, rule.toPosId),
     meanings: [{ gloss: rule.meaning ? rule.meaning.replace('{}', primaryGloss(src)) : primaryGloss(src) }],
     tags: [],
     overrides: {},
@@ -192,7 +192,7 @@ function Builder() {
   const create = () => {
     let w: Word;
     if (mode === 'derive' && rule && src) {
-      w = newDerivedWord(rule, src, g.classes);
+      w = newDerivedWord(rule, src, { grammar: g as GrammarT });
       if (gloss.trim()) w.meanings = [{ gloss: gloss.trim() }];
     } else if (pat && parts.length >= 2) {
       const head = pat.head === 'first' ? parts[0] : parts[parts.length - 1];
@@ -203,7 +203,7 @@ function Builder() {
         lemma: preview,
         lemmaAuto: true,
         posId,
-        classId: posId === head.posId ? head.classId : g.classes.find((c) => c.posId === posId)?.id,
+        classId: posId === head.posId ? head.classId : defaultClassId(lang, posId),
         meanings: [{ gloss: gloss.trim() || parts.map(primaryGloss).join('-') }],
         tags: [],
         overrides: {},

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { produce, Draft } from 'immer';
 import { ArrowDown, ArrowUp, Eye, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import {
-  bundleLabel, diffSnapshots, parseBundleKey, posCategories, snapshotForms, spell, uid, dictionaryEntries,
+  bundleLabel, diffSnapshots, wordClass, read, fixedInfo, GENDERED_VOWEL, BASE_VOWEL, parseBundleKey, posCategories, snapshotForms, spell, uid, dictionaryEntries,
   type FormChange, type Grammar as GrammarT, type InflectionClass, type InflectionRule, type LanguageDoc, type Word,
 } from '../../engine';
 import { update, useLang, useStore } from '../store';
@@ -163,12 +163,123 @@ function PartsOfSpeech({ g, edit, lang }: { g: GrammarT; edit: Edit; lang: Langu
                   </button>
                 ))}
             </div>
+            <FixedCategories p={p} pi={pi} g={g} edit={edit} lang={lang} />
+            <AutoClass p={p} pi={pi} g={g} edit={edit} />
           </div>
         );
       })}
       <button className="btn sm" style={{ alignSelf: 'flex-start' }} onClick={() => edit((d) => void d.partsOfSpeech.push({ id: uid('pos_'), name: 'New part of speech', abbr: 'x', categoryIds: [] }))}>
         <Plus /> Part of speech
       </button>
+    </div>
+  );
+}
+
+/** Vowels typed in the language's spelling, separated by spaces or commas; stored as IPA. */
+function VowelList({ value, onChange, lang, ariaLabel }: { value: string[]; onChange: (v: string[]) => void; lang: LanguageDoc; ariaLabel: string }) {
+  return (
+    <TextInput
+      className="sm lang"
+      ariaLabel={ariaLabel}
+      placeholder="e.g. a, u, ē"
+      value={value.map((v) => spell(v, lang.orthography)).join(', ')}
+      onChange={(t) => onChange(t.split(/[\s,]+/).filter(Boolean).map((x) => read(x, lang.orthography).ipa.normalize('NFC')))}
+    />
+  );
+}
+
+/** Categories a word has rather than inflects for (a noun's gender), and the base-vowel key that sets them. */
+function FixedCategories({ p, pi, g, edit, lang }: { p: GrammarT['partsOfSpeech'][number]; pi: number; g: GrammarT; edit: Edit; lang: LanguageDoc }) {
+  const cats = p.categoryIds.map((id) => g.categories.find((c) => c.id === id)).filter((c): c is GrammarT['categories'][number] => !!c);
+  if (!cats.length) return null;
+  const isFixed = (id: string) => !!p.fixed?.some((f) => f.categoryId === id);
+  const toggle = (id: string) =>
+    edit((d) => {
+      const pos = d.partsOfSpeech[pi];
+      if (isFixed(id)) pos.fixed = pos.fixed!.filter((f) => f.categoryId !== id);
+      else (pos.fixed ??= []).push({ categoryId: id, byBaseVowel: {} });
+      if (pos.fixed && !pos.fixed.length) delete pos.fixed;
+    });
+  return (
+    <div className="stack tight">
+      <div className="row" style={{ gap: 6 }}>
+        <span className="label">Fixed for each word (not inflected):</span>
+        {cats.map((c) => (
+          <button key={c.id} className={'chip' + (isFixed(c.id) ? ' on' : '')} aria-pressed={isFixed(c.id)} onClick={() => toggle(c.id)}>
+            {c.name}
+          </button>
+        ))}
+      </div>
+      {(p.fixed ?? []).map((f, fi) => {
+        const c = g.categories.find((x) => x.id === f.categoryId);
+        if (!c || !p.categoryIds.includes(c.id)) return null;
+        return (
+          <div key={f.categoryId} className="rule-card stack tight">
+            <span className="hint">
+              Each {p.name.toLowerCase()} has one {c.name.toLowerCase()}. It’s set by the <b>base vowel</b>, the last vowel of the dictionary form (long vowels and diphthongs that are single sounds count as one), unless a word sets its own. Leave a value empty to set it by hand.
+            </span>
+            <div className="fields">
+              {c.values.map((v) => (
+                <Field key={v.id} label={`${v.name} when the base vowel is`}>
+                  <VowelList
+                    lang={lang}
+                    ariaLabel={`${c.name} ${v.name} vowels`}
+                    value={f.byBaseVowel?.[v.id] ?? []}
+                    onChange={(vs) => edit((d) => void ((d.partsOfSpeech[pi].fixed![fi].byBaseVowel ??= {})[v.id] = vs))}
+                  />
+                </Field>
+              ))}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Pick a word's class by its number of syllables. */
+function AutoClass({ p, pi, g, edit }: { p: GrammarT['partsOfSpeech'][number]; pi: number; g: GrammarT; edit: Edit }) {
+  const classes = g.classes.filter((c) => c.posId === p.id);
+  if (!classes.length) return null;
+  const auto = p.autoClass ?? [];
+  const label = (i: number) => (i === auto.length - 1 ? `${i + 1}${i ? ' or more syllables' : '+ syllables'}` : `${i + 1} syllable${i ? 's' : ''}`);
+  return (
+    <div className="stack tight">
+      <label className="row" style={{ gap: 6 }}>
+        <input
+          type="checkbox"
+          checked={auto.length > 0}
+          onChange={(e) => edit((d) => {
+            if (e.target.checked) d.partsOfSpeech[pi].autoClass = [classes[0].id];
+            else delete d.partsOfSpeech[pi].autoClass;
+          })}
+        />
+        <span>Pick the class by syllable count</span>
+        <span className="hint">(a word’s own class choice still wins)</span>
+      </label>
+      {auto.length > 0 && (
+        <div className="row" style={{ gap: 8 }}>
+          {auto.map((cid, i) => (
+            <Field key={i} label={label(i)}>
+              <select className="input sm" value={cid} onChange={(e) => edit((d) => void (d.partsOfSpeech[pi].autoClass![i] = e.target.value))}>
+                {classes.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          ))}
+          <button className="btn ghost sm" onClick={() => edit((d) => void d.partsOfSpeech[pi].autoClass!.push(classes[Math.min(auto.length, classes.length - 1)].id))}>
+            <Plus /> Longer words
+          </button>
+          {auto.length > 1 && (
+            <button className="btn ghost icon sm" aria-label="Remove the last row" onClick={() => edit((d) => void d.partsOfSpeech[pi].autoClass!.pop())}>
+              <Trash2 />
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -281,9 +392,94 @@ function RuleEditor({ rule, cls, g, onChange, onDelete, onMove }: {
   );
 }
 
+/** Words grouped by their fixed category values (e.g. by gender), for the preview's sample picker. */
+function groupByFixed(lang: LanguageDoc, words: Word[]): [string, Word[]][] {
+  const groups = new Map<string, Word[]>();
+  for (const w of words) {
+    const label = fixedInfo(lang, w)
+      .map((f) => lang.grammar.categories.find((c) => c.id === f.categoryId)?.values.find((v) => v.id === f.valueId)?.name ?? 'not set')
+      .join(', ');
+    groups.set(label, [...(groups.get(label) ?? []), w]);
+  }
+  return [...groups];
+}
+
+/** The class's gendered vowel ({X}): one vowel per value of a category, plus an optional own base-vowel key. */
+function GenderedVowels({ cls, g, editCls, lang }: { cls: InflectionClass; g: GrammarT; editCls: (fn: (c: Draft<InflectionClass>) => void) => void; lang: LanguageDoc }) {
+  const pos = g.partsOfSpeech.find((p) => p.id === cls.posId);
+  const cats = (pos?.categoryIds ?? []).map((id) => g.categories.find((c) => c.id === id)).filter((c): c is GrammarT['categories'][number] => !!c);
+  const gv = cls.gendered;
+  const cat = g.categories.find((c) => c.id === gv?.categoryId);
+  const fixed = (pos?.fixed ?? []).map((f) => g.categories.find((c) => c.id === f.categoryId)).filter((c): c is GrammarT['categories'][number] => !!c);
+  return (
+    <div className="card stack">
+      <div>
+        <h3>Gendered vowel {GENDERED_VOWEL}</h3>
+        <p className="hint">
+          An affix can contain {GENDERED_VOWEL} (this vowel, picked by the word’s {cat?.name.toLowerCase() ?? 'category value'}) and {BASE_VOWEL} (the base vowel: the last vowel of the dictionary form). Both are worked out from the dictionary form before any affix is added.
+        </p>
+      </div>
+      <Field label="Picked by">
+        <select
+          className="input sm"
+          value={gv?.categoryId ?? ''}
+          onChange={(e) => editCls((c) => {
+            if (!e.target.value) delete c.gendered;
+            else c.gendered = { categoryId: e.target.value, vowels: c.gendered?.categoryId === e.target.value ? c.gendered.vowels : {} };
+          })}
+        >
+          <option value="">not used</option>
+          {cats.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+      </Field>
+      {gv && cat && (
+        <div className="fields">
+          {cat.values.map((v) => (
+            <Field key={v.id} label={v.name}>
+              <SoundInput size="sm" hideHint value={gv.vowels[v.id] ?? ''} ariaLabel={`Gendered vowel for ${v.name}`} onChange={(x) => editCls((c) => void (c.gendered!.vowels[v.id] = x))} />
+            </Field>
+          ))}
+        </div>
+      )}
+      {fixed.length > 0 && (
+        <details>
+          <summary className="hint">This class’s own base-vowel key (optional)</summary>
+          <div className="stack tight" style={{ marginTop: 8 }}>
+            <p className="hint">Leave empty to use the key under Parts of speech.</p>
+            {fixed.map((fc) => (
+              <div key={fc.id} className="fields">
+                {fc.values.map((v) => (
+                  <Field key={v.id} label={`${v.name} when the base vowel is`}>
+                    <VowelList
+                      lang={lang}
+                      ariaLabel={`Class ${fc.name} ${v.name} vowels`}
+                      value={cls.fixedKeys?.[fc.id]?.[v.id] ?? []}
+                      onChange={(vs) => editCls((c) => {
+                        const k = ((c.fixedKeys ??= {})[fc.id] ??= {});
+                        if (vs.length) k[v.id] = vs;
+                        else delete k[v.id];
+                        if (!Object.keys(k).length) delete c.fixedKeys![fc.id];
+                        if (!Object.keys(c.fixedKeys!).length) delete c.fixedKeys;
+                      })}
+                    />
+                  </Field>
+                ))}
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
+    </div>
+  );
+}
+
 function ClassEditor({ cls, ci, g, edit, lang }: { cls: InflectionClass; ci: number; g: GrammarT; edit: Edit; lang: LanguageDoc }) {
   const draftLang = useMemo(() => ({ ...lang, grammar: g }), [lang, g]);
-  const members = lang.words.filter((w) => w.classId === cls.id);
+  const members = lang.words.filter((w) => wordClass(draftLang, w)?.id === cls.id);
   const [sampleId, setSampleId] = useState<string>(members[0]?.id ?? '');
   const [testStem, setTestStem] = useState('');
   const sample: Word | undefined = testStem
@@ -314,6 +510,8 @@ function ClassEditor({ cls, ci, g, edit, lang }: { cls: InflectionClass; ci: num
           </Field>
           {posCategories(draftLang, pos).length === 0 && <div className="banner">{pos?.name ?? 'This part of speech'} has no categories yet — add some under “Parts of speech”.</div>}
         </div>
+
+        <GenderedVowels cls={cls} g={g} editCls={editCls} lang={lang} />
 
         <div className="stack">
           <div>
@@ -413,11 +611,14 @@ function ClassEditor({ cls, ci, g, edit, lang }: { cls: InflectionClass; ci: num
                 setTestStem('');
               }}>
                 {members.length === 0 && <option value="">(no words yet)</option>}
-                {members.map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {spell(w.lemma, lang.orthography)} — {w.meanings[0]?.gloss}
-                  </option>
-                ))}
+                {groupByFixed(draftLang, members).map(([label, ws]) => {
+                  const opts = ws.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {spell(w.lemma, lang.orthography)} — {w.meanings[0]?.gloss}
+                    </option>
+                  ));
+                  return label ? <optgroup key={label} label={label}>{opts}</optgroup> : opts;
+                })}
               </select>
             </Field>
             <Field label="…or try any stem">
@@ -471,7 +672,7 @@ function Classes({ g, edit, lang }: { g: GrammarT; edit: Edit; lang: LanguageDoc
             <button
               className="chip bad"
               onClick={async () => {
-                const n = lang.words.filter((w) => w.classId === cls.id).length;
+                const n = lang.words.filter((w) => wordClass(lang, w)?.id === cls.id).length;
                 if (await confirmDialog(`Delete “${cls.name}”?${n ? ` ${n} words will have no inflection class.` : ''}`, { danger: true, ok: 'Delete' }))
                   edit((d) => void d.classes.splice(ci, 1));
               }}

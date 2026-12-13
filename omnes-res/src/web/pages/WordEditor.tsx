@@ -11,7 +11,7 @@ import { confirmDialog, Field, Modal, TextInput } from '../components/ui';
 import { PlayButton, Recordings, ScriptText, SoundInput, WordPicker } from '../components/lang';
 import { ParadigmTable } from '../components/Paradigm';
 import { newDerivedWord } from './WordBuilding';
-import { ancestry, reflexes, resolveSyntax, type Word as W } from '../../engine';
+import { ancestry, autoClassId, defaultClassId, fixedInfo, reflexes, resolveSyntax, syllableCount, wordClass, type Word as W } from '../../engine';
 import { useFamilyDocs, useProjectLanguages } from '../family';
 import { MeaningFields } from '../components/Meanings';
 
@@ -241,7 +241,10 @@ export function WordEditor({ word, onBack }: { word: Word; onBack?: () => void }
   const pron = pronounce(lemma, lang, inv);
   const pos = lang.grammar.partsOfSpeech.find((p) => p.id === word.posId);
   const classes = lang.grammar.classes.filter((c) => c.posId === word.posId);
-  const cls = lang.grammar.classes.find((c) => c.id === word.classId);
+  const cls = wordClass(lang, word, inv);
+  const autoCls = lang.grammar.classes.find((c) => c.id === autoClassId(lang, word, inv));
+  const syllables = syllableCount(lemma, inv);
+  const fixed = fixedInfo(lang, word, ctx);
   const children = lang.words.filter((w) => (w.origin.type === 'derived' && w.origin.sourceId === word.id) || (w.origin.type === 'compound' && w.origin.sourceIds.includes(word.id)));
   const derivations = lang.grammar.derivations.filter((d) => d.fromPosId === word.posId);
   const redundant = useMemo(() => redundantOverrides(lang, word), [lang, word]);
@@ -279,7 +282,7 @@ export function WordEditor({ word, onBack }: { word: Word; onBack?: () => void }
 
   const derive = (ruleId: string) => {
     const rule = lang.grammar.derivations.find((d) => d.id === ruleId)!;
-    const w = newDerivedWord(rule, word, lang.grammar.classes);
+    const w = newDerivedWord(rule, word, lang);
     update((d) => {
       d.words.push(w);
       d.words[d.words.length - 1].lemma = effectiveLemma(w, lemmaContext({ ...lang, words: [...lang.words, w] }));
@@ -344,7 +347,8 @@ export function WordEditor({ word, onBack }: { word: Word; onBack?: () => void }
           <Field label="Part of speech">
             <select className="input" value={word.posId} onChange={(e) => edit((w) => {
               w.posId = e.target.value;
-              w.classId = lang.grammar.classes.find((c) => c.posId === e.target.value)?.id;
+              w.classId = defaultClassId(lang, e.target.value);
+              delete w.fixed;
             })}>
               {lang.grammar.partsOfSpeech.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -355,7 +359,7 @@ export function WordEditor({ word, onBack }: { word: Word; onBack?: () => void }
           </Field>
           <Field label="Inflection class">
             <select className="input" value={word.classId ?? ''} onChange={(e) => edit((w) => void (w.classId = e.target.value || undefined))}>
-              <option value="">none (doesn’t inflect)</option>
+              <option value="">{autoCls ? `automatic: ${autoCls.name} (${syllables} syllable${syllables === 1 ? '' : 's'})` : pos?.autoClass?.length ? 'automatic (no class fits)' : 'none (doesn’t inflect)'}</option>
               {classes.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
@@ -363,6 +367,45 @@ export function WordEditor({ word, onBack }: { word: Word; onBack?: () => void }
               ))}
             </select>
           </Field>
+          {fixed.map((f) => {
+            const c = lang.grammar.categories.find((x) => x.id === f.categoryId);
+            if (!c) return null;
+            const name = (id?: string) => c.values.find((v) => v.id === id)?.name;
+            const fromKey = fixedInfo(lang, { ...word, fixed: undefined }, ctx).find((x) => x.categoryId === f.categoryId);
+            const vowel = f.vowel ? spell(f.vowel, lang.orthography) : '';
+            return (
+              <Field
+                key={c.id}
+                label={c.name}
+                hint={
+                  f.source === 'word'
+                    ? 'Set by hand for this word.'
+                    : f.source === 'key'
+                      ? `From the base vowel “${vowel}”.`
+                      : f.vowel
+                        ? `The base vowel “${vowel}” isn’t in the ${c.name.toLowerCase()} key (Grammar → Parts of speech). Set it by hand.`
+                        : `The dictionary form has no vowel. Set it by hand.`
+                }
+                error={f.source === 'none' ? `${c.name} not set` : undefined}
+              >
+                <select className="input" aria-label={c.name} value={word.fixed?.[c.id] ?? ''} onChange={(e) => edit((w) => {
+                  const v = e.target.value;
+                  if (v) (w.fixed ??= {})[c.id] = v;
+                  else if (w.fixed) {
+                    delete w.fixed[c.id];
+                    if (!Object.keys(w.fixed).length) delete w.fixed;
+                  }
+                })}>
+                  <option value="">{fromKey?.valueId ? `automatic: ${name(fromKey.valueId)} (from “${vowel}”)` : 'automatic: not set'}</option>
+                  {c.values.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            );
+          })}
           {word.posId === resolveSyntax(lang).posMap.verb && (
             <Field label="Takes an object?" hint="Used when building and generating sentences">
               <select className="input" value={word.valency ?? 'either'} onChange={(e) => edit((w) => void (w.valency = e.target.value === 'either' ? undefined : (e.target.value as W['valency'])))}>

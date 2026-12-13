@@ -10,7 +10,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import {
   kindName,
-  buildClause, checkSentence, effectiveLemma, glossText, grammarSummary, inflect, lemmaContext, migrate, paradigm, posCategories, primaryGloss,
+  buildClause, checkSentence, effectiveLemma, fixedInfo, glossText, grammarSummary, inflect, lemmaContext, migrate, paradigm, posCategories, primaryGloss,
   readingLabel, searchDictionary, spell, bundleLabel,
   type Bundle, type ClauseSpec, type LanguageDoc, type PhraseSpec, type Word,
 } from '../engine';
@@ -110,6 +110,13 @@ function describeWord(lang: LanguageDoc, w: Word) {
     partOfSpeech: pos?.name ?? '',
     meanings: w.meanings.map((m) => (m.definition ? `${m.gloss} — ${m.definition}` : m.gloss)),
     inflectsFor: posCategories(lang, pos).map((c) => ({ category: c.name, values: c.values.map((v) => v.name) })),
+    ...Object.fromEntries(
+      fixedInfo(lang, w, ctx).flatMap((f) => {
+        const c = lang.grammar.categories.find((x) => x.id === f.categoryId);
+        const v = c?.values.find((x) => x.id === f.valueId);
+        return c && v ? [[c.name.toLowerCase(), v.name]] : [];
+      }),
+    ),
     ...(w.valency ? { valency: w.valency } : {}),
     ...(w.kinds?.length ? { kind: w.kinds.map((k) => kindName(lang, k)) } : {}),
     ...(w.subjectKinds?.length ? { doneBy: w.subjectKinds.map((k) => kindName(lang, k)) } : {}),

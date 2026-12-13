@@ -1,7 +1,7 @@
 import { Fragment, useMemo } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import {
-  allBundles, bundleKey, inflect, inventory, lemmaContext, posCategories, spell, validate,
+  allBundles, bundleKey, inflect, inventory, lemmaContext, posCategories, spell, validate, wordClass,
   type Bundle, type Category, type FormResult, type LanguageDoc, type Word,
 } from '../../engine';
 
@@ -25,7 +25,7 @@ export function ParadigmTable({ lang, word, onCellClick, showIpa = true, checkPh
     return m;
   }, [lang, word, ctx, cats]);
   if (cats.length === 0) return <p className="hint">This part of speech has no categories, so it doesn’t inflect.</p>;
-  if (!word.classId) return <p className="hint">Pick an inflection class to see the forms.</p>;
+  if (!wordClass(lang, word, inv)) return <p className="hint">Pick an inflection class to see the forms.</p>;
 
   const [rowCat, colCat, ...rest] = cats as [Category, Category | undefined, ...Category[]];
   const tables = allBundles(rest);

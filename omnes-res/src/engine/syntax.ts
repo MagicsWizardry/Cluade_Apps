@@ -5,7 +5,7 @@
  * engine makes and checks every form.
  */
 import { describeNoun, describeRequirement, fits, markKey, requirement, type MeaningRole } from './meanings';
-import { effectiveLemma, inflect, lemmaContext, posCategories, primaryGloss, type LemmaContext } from './morphology';
+import { effectiveLemma, fixedCategoryIds, fixedValues, inflect, lemmaContext, posCategories, primaryGloss, type LemmaContext } from './morphology';
 import { glossLines, glossText, type FormEntry } from './gloss';
 import { spell } from './orthography';
 import { searchDictionary } from './search';
@@ -111,7 +111,8 @@ export function completeBundle(lang: LanguageDoc, w: Word, b: Bundle): Bundle {
   const pos = posOf(lang, w);
   const out = baseBundle(lang, pos);
   for (const c of posCategories(lang, pos)) if (b[c.id] && c.values.some((v) => v.id === b[c.id])) out[c.id] = b[c.id];
-  return out;
+  // Fixed categories (a noun's gender) come from the word itself, so adjectives and verbs can agree with them.
+  return { ...out, ...fixedValues(lang, w) };
 }
 
 // ------------------------------------------------------------------- build
@@ -662,6 +663,10 @@ export function grammarSummary(lang: LanguageDoc, opts: { maxWords?: number } = 
   for (const p of g.partsOfSpeech) {
     const cats = posCategories(lang, p);
     lines.push(`- ${p.name} (${p.abbr})${cats.length ? ': ' + cats.map((c) => `${c.name} [${c.values.map((v) => `${v.name}=${v.abbr}`).join(', ')}]`).join('; ') : ': does not inflect'}`);
+    for (const id of fixedCategoryIds(p)) {
+      const c = g.categories.find((x) => x.id === id);
+      if (c) lines.push(`  - Each ${p.name.toLowerCase()} has a fixed ${c.name.toLowerCase()} [${c.values.map((v) => `${v.name}=${v.abbr}`).join(', ')}]; it does not change, and words that agree with it copy it.`);
+    }
   }
   const roleName = (r: ClauseRole) => {
     const m = syn.roleMarking[r];
