@@ -97,6 +97,18 @@ export interface PartOfSpeech {
   autoClass?: ID[];
   /** Combinations of categories that have no form (e.g. no future subjunctive). */
   gaps?: FormGap[];
+  /** Values that remove other categories (e.g. mood = infinitive has no person or number). */
+  switchOffs?: SwitchOff[];
+}
+
+/**
+ * When a form has a value listed in `when` (e.g. mood = infinitive), the categories in `off`
+ * (e.g. person, number) don't apply to it: it has one form for all of them and no such label.
+ */
+export interface SwitchOff {
+  id: ID;
+  when: Record<ID, ID[]>;
+  off: ID[];
 }
 
 /**

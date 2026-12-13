@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { produce, Draft } from 'immer';
 import { ArrowDown, ArrowUp, Eye, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import {
-  bundleLabel, diffSnapshots, wordClass, allBundles, gapFor, read, fixedInfo, GENDERED_VOWEL, BASE_VOWEL, parseBundleKey, posCategories, snapshotForms, spell, uid, dictionaryEntries,
+  bundleLabel, diffSnapshots, wordClass, allBundles, posBundles, gapFor, read, fixedInfo, GENDERED_VOWEL, BASE_VOWEL, parseBundleKey, posCategories, snapshotForms, spell, uid, dictionaryEntries,
   type FormChange, type Grammar as GrammarT, type InflectionClass, type InflectionRule, type LanguageDoc, type Word,
 } from '../../engine';
 import { useBlocker } from 'react-router-dom';
@@ -165,6 +165,7 @@ function PartsOfSpeech({ g, edit, lang }: { g: GrammarT; edit: Edit; lang: Langu
                 ))}
             </div>
             <FixedCategories p={p} pi={pi} g={g} edit={edit} lang={lang} />
+            <SwitchOffs p={p} pi={pi} g={g} edit={edit} />
             <FormGaps p={p} pi={pi} g={g} edit={edit} />
             <AutoClass p={p} pi={pi} g={g} edit={edit} />
           </div>
@@ -245,8 +246,9 @@ function FormGaps({ p, pi, g, edit }: { p: GrammarT['partsOfSpeech'][number]; pi
   const cats = p.categoryIds.map((id) => g.categories.find((c) => c.id === id)).filter((c): c is GrammarT['categories'][number] => !!c && !fixed.has(c.id) && c.values.length > 0);
   if (!cats.length) return null;
   const draftLang = { grammar: g } as LanguageDoc;
-  const removed = (gi: number) => allBundles(cats).filter((b) => gapFor({ ...p, gaps: [p.gaps![gi]] }, b)).length;
-  const total = allBundles(cats).length;
+  const forms = posBundles(draftLang, p);
+  const removed = (gi: number) => forms.filter((b) => gapFor({ ...p, gaps: [p.gaps![gi]] }, b)).length;
+  const total = forms.length;
   const toggle = (gi: number, part: 'when' | 'only', cid: string, vid: string) =>
     edit((d) => {
       const gp = d.partsOfSpeech[pi].gaps![gi];
@@ -296,7 +298,7 @@ function FormGaps({ p, pi, g, edit }: { p: GrammarT['partsOfSpeech'][number]; pi
                   ]}
                 />
                 <span className="grow" />
-                <span className="hint nowrap">{n ? `${n} of ${total} forms removed` : 'removes nothing yet'}</span>
+                <span className="hint nowrap">{n ? `${n} of ${total} forms removed` : listedAny(gp.when) || listedAny(gp.only) ? 'removes nothing now, so it can go' : 'removes nothing yet'}</span>
                 <button className="btn ghost icon sm" aria-label="Delete this rule" onClick={() => edit((d) => void d.partsOfSpeech[pi].gaps!.splice(gi, 1))}>
                   <Trash2 />
                 </button>
@@ -321,6 +323,98 @@ function FormGaps({ p, pi, g, edit }: { p: GrammarT['partsOfSpeech'][number]; pi
         })}
         <button className="btn sm" style={{ alignSelf: 'flex-start' }} onClick={() => edit((d) => void (d.partsOfSpeech[pi].gaps ??= []).push({ id: uid('gap_'), when: {} }))}>
           <Plus /> Forms that don’t exist
+        </button>
+      </div>
+    </details>
+  );
+}
+
+const listedAny = (r?: Record<string, string[]>) => Object.values(r ?? {}).some((vs) => vs?.length);
+
+/** Values that switch off other categories ("an infinitive has no person or number"). */
+function SwitchOffs({ p, pi, g, edit }: { p: GrammarT['partsOfSpeech'][number]; pi: number; g: GrammarT; edit: Edit }) {
+  const fixed = new Set((p.fixed ?? []).map((f) => f.categoryId));
+  const cats = p.categoryIds.map((id) => g.categories.find((c) => c.id === id)).filter((c): c is GrammarT['categories'][number] => !!c && !fixed.has(c.id) && c.values.length > 0);
+  if (cats.length < 2) return null;
+  const draftLang = { grammar: g } as LanguageDoc;
+  const all = allBundles(cats).length;
+  const forms = posBundles(draftLang, p).length;
+  const toggleWhen = (si: number, cid: string, vid: string) =>
+    edit((d) => {
+      const so = d.partsOfSpeech[pi].switchOffs![si];
+      const vs = so.when[cid] ?? [];
+      so.when[cid] = vs.includes(vid) ? vs.filter((x) => x !== vid) : [...vs, vid];
+      if (!so.when[cid].length) delete so.when[cid];
+      // a category can't switch itself off
+      so.off = so.off.filter((c) => !so.when[c]?.length);
+    });
+  const toggleOff = (si: number, cid: string) =>
+    edit((d) => {
+      const so = d.partsOfSpeech[pi].switchOffs![si];
+      so.off = so.off.includes(cid) ? so.off.filter((x) => x !== cid) : [...so.off, cid];
+    });
+  return (
+    <details open={!!p.switchOffs?.length}>
+      <summary className="label">Values that switch off other categories{p.switchOffs?.length ? ` (${p.switchOffs.length})` : ''}</summary>
+      <div className="stack tight" style={{ marginTop: 6 }}>
+        <span className="hint">
+          Like “an infinitive has no person or number”: that form is then one form, not one per person, it is labelled without them (INF, not
+          INF.3SG), rules for those categories don’t touch it, and the checker doesn’t expect it to agree.
+        </span>
+        {(p.switchOffs ?? []).map((so, si) => {
+          const whenLabel = bundleLabelMulti(draftLang, so.when);
+          const offNames = so.off.map((id) => g.categories.find((c) => c.id === id)?.name.toLowerCase()).filter(Boolean);
+          return (
+            <div key={so.id} className="rule-card stack tight">
+              <div className="row nowrap">
+                <span className="label grow">When a form is</span>
+                <button className="btn ghost icon sm" aria-label="Delete this rule" onClick={() => edit((d) => void d.partsOfSpeech[pi].switchOffs!.splice(si, 1))}>
+                  <Trash2 />
+                </button>
+              </div>
+              {cats.map((c) => (
+                <div key={c.id} className="row" style={{ gap: 4 }}>
+                  <span className="small muted" style={{ width: 90 }}>{c.name}</span>
+                  {c.values.map((v) => {
+                    const on = !!so.when[c.id]?.includes(v.id);
+                    return (
+                      <button key={v.id} className={'chip' + (on ? ' on' : '')} aria-pressed={on} onClick={() => toggleWhen(si, c.id, v.id)}>
+                        {v.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+              <span className="label">…it has no</span>
+              <div className="row" style={{ gap: 4 }}>
+                {cats
+                  .filter((c) => !so.when[c.id]?.length)
+                  .map((c) => {
+                    const on = so.off.includes(c.id);
+                    return (
+                      <button key={c.id} className={'chip' + (on ? ' on' : '')} aria-pressed={on} onClick={() => toggleOff(si, c.id)}>
+                        {c.name}
+                      </button>
+                    );
+                  })}
+              </div>
+              <span className="hint">
+                {whenLabel && offNames.length
+                  ? `The ${whenLabel} form has no ${offNames.join(' or ')}.`
+                  : !whenLabel
+                    ? 'Pick the value (like Infinitive), then the categories it doesn’t have.'
+                    : 'Pick the categories it doesn’t have.'}
+              </span>
+            </div>
+          );
+        })}
+        {forms < all && <span className="hint">{forms} forms instead of {all}.</span>}
+        <button
+          className="btn sm"
+          style={{ alignSelf: 'flex-start' }}
+          onClick={() => edit((d) => void (d.partsOfSpeech[pi].switchOffs ??= []).push({ id: uid('so_'), when: {}, off: [] }))}
+        >
+          <Plus /> Value that switches off categories
         </button>
       </div>
     </details>

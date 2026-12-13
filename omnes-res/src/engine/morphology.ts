@@ -122,9 +122,43 @@ function ruleGloss(lang: LanguageDoc, rule: InflectionRule, b: Bundle): string {
   return parts.join('.');
 }
 
-// ---------------------------------------------------------------------- gaps
+// ------------------------------------------------------------ switch-offs
 
 const listed = (r: Record<ID, ID[]> | undefined) => Object.entries(r ?? {}).filter(([, vs]) => vs?.length);
+
+/** The categories a bundle's values switch off (e.g. infinitive → person, number). */
+export function switchedOff(pos: PartOfSpeech | undefined, b: Bundle): ID[] {
+  const out: ID[] = [];
+  for (const s of pos?.switchOffs ?? []) {
+    const when = listed(s.when);
+    if (!when.length || !s.off.length) continue;
+    if (when.every(([c, vs]) => b[c] !== undefined && vs.includes(b[c]))) for (const c of s.off) if (!when.some(([w]) => w === c)) out.push(c);
+  }
+  return out;
+}
+
+/** The bundle without the categories its own values switch off. */
+export function reduceBundle(pos: PartOfSpeech | undefined, b: Bundle): Bundle {
+  const off = switchedOff(pos, b);
+  if (!off.length) return b;
+  return Object.fromEntries(Object.entries(b).filter(([k]) => !off.includes(k)));
+}
+
+/** Every form a part of speech has: all combinations, with switched-off categories dropped (one per form). */
+export function posBundles(lang: LanguageDoc, pos: PartOfSpeech | undefined): Bundle[] {
+  const seen = new Set<string>();
+  const out: Bundle[] = [];
+  for (const b of allBundles(posCategories(lang, pos))) {
+    const r = reduceBundle(pos, b);
+    const k = bundleKey(r);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(r);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------- gaps
 
 /** The gap (if any) that removes this combination for a part of speech, with the values that caused it. */
 export function gapFor(pos: PartOfSpeech | undefined, b: Bundle): { gap: FormGap; values: Bundle } | undefined {
@@ -425,8 +459,13 @@ export function inflect(lang: LanguageDoc, w: Word, b: Bundle, ctx?: LemmaContex
   const lemma = effectiveLemma(w, c);
   const cls = wordClass(lang, w, inv);
   const errors: string[] = [];
+  const pos = posOfWord(lang, w);
   // The word's own fixed values (e.g. its gender) always win over the asked-for bundle.
-  const full: Bundle = { ...b, ...fixedValues(lang, w, c) };
+  const fixed = fixedValues(lang, w, c);
+  // Categories a value switches off (an infinitive's person) are dropped before any rule sees them.
+  b = reduceBundle(pos, { ...b, ...fixed });
+  for (const k of Object.keys(fixed)) delete b[k];
+  const full: Bundle = { ...b, ...fixed };
   let morphs: Morpheme[] = [{ segs: segment(lemma, inv), gloss: primaryGloss(w), kind: 'stem' }];
   let steps: HistoryStep[] = [];
   if (cls) {
@@ -458,8 +497,7 @@ export function inflect(lang: LanguageDoc, w: Word, b: Bundle, ctx?: LemmaContex
   morphs = morphs.filter((m) => m.segs.length > 0 || m.kind === 'stem');
   const regular = join(flatten(morphs));
   const key = bundleKey(inflectedPart(lang, w, b));
-  const ov = w.overrides?.[key];
-  const pos = posOfWord(lang, w);
+  const ov = w.overrides?.[key] ?? (pos?.switchOffs?.length ? olderOverride(lang, w, pos, key) : undefined);
   const gap = ov === undefined ? gapFor(pos, full) : undefined;
   if (gap) return { ipa: '', regular, morphemes: morphs, overridden: false, missing: true, gap: gapMessage(lang, pos, gap.values), steps, errors };
   if (ov !== undefined) {
@@ -477,6 +515,23 @@ export function inflect(lang: LanguageDoc, w: Word, b: Bundle, ctx?: LemmaContex
   return { ipa: regular, regular, morphemes: morphs, overridden: false, missing: false, steps, errors };
 }
 
+/**
+ * An irregular form typed before a category was switched off is stored under the full bundle
+ * (e.g. the infinitive under "3rd singular"). Use it for the single form, preferring one that a
+ * "forms that don't exist" rule didn't remove.
+ */
+function olderOverride(lang: LanguageDoc, w: Word, pos: PartOfSpeech, key: string): string | undefined {
+  let found: string | undefined;
+  for (const [k, v] of Object.entries(w.overrides ?? {})) {
+    const kb = parseBundleKey(k);
+    const reduced = reduceBundle(pos, { ...kb, ...fixedValues(lang, w) });
+    if (bundleKey(inflectedPart(lang, w, reduced)) !== key || bundleKey(kb) === key) continue;
+    if (!gapFor(pos, kb) && v !== '') return v;
+    found ??= v;
+  }
+  return found;
+}
+
 export interface ParadigmCell {
   bundle: Bundle;
   key: string;
@@ -490,7 +545,7 @@ export function paradigm(lang: LanguageDoc, w: Word, ctx?: LemmaContext): Paradi
   if (!wordClass(lang, w, c.inv) || cats.length === 0) return [];
   const fixed = fixedValues(lang, w, c);
   // key: the inflected categories only (what overrides use); bundle: with the word's fixed values, for agreement.
-  return allBundles(cats).map((b) => ({ bundle: { ...b, ...fixed }, key: bundleKey(b), form: inflect(lang, w, b, c) }));
+  return posBundles(lang, pos).map((b) => ({ bundle: { ...b, ...fixed }, key: bundleKey(b), form: inflect(lang, w, b, c) }));
 }
 
 // --------------------------------------------------------- change previews

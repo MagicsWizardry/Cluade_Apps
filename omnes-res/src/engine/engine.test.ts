@@ -7,7 +7,7 @@ import {
   searchDictionary, snapshotForms, diffSnapshots, pronounce, deriveDaughter, textToGlyphs, strokeToPolygons,
   previewSet, syncDaughter, ancestry, reflexes, familyTree, buildClause, checkSentence, guessSyntax,
   generatePairs, exportPairs, corpusLines, englishClause, englishNP, pluralize,
-  checkText, knownWords, splitSentences,
+  checkText, knownWords, splitSentences, bundleLabel, grammarSummary,
 } from './index';
 import type { Word } from './types';
 
@@ -445,5 +445,39 @@ describe('forms that do not exist', () => {
     expect(b.errors.join(' ')).toMatch(/no future first person form/);
     // generated sentences never use them
     for (const p of generatePairs(G, { count: 200, seed: 3 })) expect(p.conlang).not.toContain(written);
+  });
+});
+
+describe('values that switch off other categories', () => {
+  // Pretend the Velisi future has no person (like an infinitive has no person or number).
+  const G = structuredClone(L);
+  const verb = G.grammar.partsOfSpeech.find((p) => p.id === 'verb')!;
+  verb.switchOffs = [{ id: 's1', when: { tense: ['fut'] }, off: ['person'] }];
+  const ken = G.words.find((w) => w.id === 'w_amun')!;
+  it('gives one form, keyed and glossed without the switched-off category', () => {
+    const cells = paradigm(G, ken);
+    const fut = cells.filter((c) => c.bundle.tense === 'fut');
+    expect(fut.map((c) => c.key)).toEqual(['tense=fut']);
+    expect(cells.length).toBe(paradigm(L, ken).length - 2);
+    const any = inflect(G, ken, { tense: 'fut', person: 'p1' });
+    expect(any.ipa).toBe(inflect(G, ken, { tense: 'fut' }).ipa);
+    expect(any.morphemes.map((m) => m.gloss).join('-')).not.toMatch(/\b[123]\b|1SG|3SG|\.1|\.3/);
+    expect(bundleLabel(G, fut[0].bundle)).toBe(bundleLabel(G, { tense: 'fut' }));
+  });
+  it('uses an irregular form typed earlier under one of the old cells', () => {
+    const w = { ...ken, overrides: { 'person=p3|tense=fut': 'amunisa' } };
+    expect(inflect(G, w, { tense: 'fut' })).toMatchObject({ ipa: 'amunisa', overridden: true });
+    // a gap workaround ("future only in 3rd person") no longer removes it
+    const G2 = structuredClone(G);
+    G2.grammar.partsOfSpeech.find((p) => p.id === 'verb')!.gaps = [{ id: 'g', when: { tense: ['fut'] }, only: { person: ['p3'] } }];
+    expect(inflect(G2, ken, { tense: 'fut' }).missing).toBe(false);
+  });
+  it('the checker expects no agreement, and the summary says so', () => {
+    const fut = spell(inflect(G, ken, { tense: 'fut' }).ipa, G.orthography);
+    const r = checkSentence(G, `Amunol ${fut}.`);
+    expect(r.issues.filter((i) => /agree/.test(i.message))).toEqual([]);
+    expect(grammarSummary(G)).toMatch(/future form has no person/);
+    const b = buildClause(G, { verb: { wordId: ken.id, bundle: { tense: 'fut', person: 'p1' } } });
+    expect(b.errors).toEqual([]);
   });
 });
