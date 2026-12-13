@@ -4,6 +4,7 @@ name: Omnes Res image
 # ghcr.io/magicswizardry/omnes-res, so TrueNAS can pull it like any other app.
 on:
   push:
+    branches: [main, 'claude/**']
     paths:
       - 'omnes-res/**'
       - '.github/workflows/omnes-res-image.yml'
@@ -47,8 +48,8 @@ jobs:
         with:
           images: ghcr.io/magicswizardry/omnes-res
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=raw,value=${{ steps.version.outputs.version }},enable={{is_default_branch}}
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
+            type=raw,value=${{ steps.version.outputs.version }},enable=${{ github.ref == 'refs/heads/main' }}
             type=sha,prefix=sha-
           labels: |
             org.opencontainers.image.title=Omnes Res

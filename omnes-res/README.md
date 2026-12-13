@@ -23,7 +23,7 @@ Start with **Explore the sample** on the first screen. *Velisi* is a small examp
 
 ## Install (Docker)
 
-A ready-made image is published at `ghcr.io/magicswizardry/omnes-res` (amd64). Every push that changes `omnes-res/` rebuilds it (`.github/workflows/omnes-res-image.yml`) and tags it `latest`, the version from `package.json` (e.g. `0.1.0`) and `sha-<commit>`.
+A ready-made image is published at `ghcr.io/magicswizardry/omnes-res` (amd64). Every push that changes `omnes-res/` builds it (`.github/workflows/omnes-res-image.yml`). Only pushes to `main` move `latest` and the version tag from `package.json` (e.g. `0.1.0`), so work in progress on other branches never reaches your server; those builds get only a `sha-<commit>` tag.
 
 ```bash
 cd omnes-res
