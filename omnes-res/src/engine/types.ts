@@ -184,7 +184,29 @@ export interface Grammar {
   sandhi: string[];
   derivations: DerivationRule[];
   compounds: CompoundPattern[];
+  /** Phase 2 (AI & corpus): basic syntax, used to build and check sentences. */
+  syntax?: Syntax;
 }
+
+/** Phase 2: word order and agreement, enough to assemble and check simple clauses. */
+export interface Syntax {
+  /** Basic clause order, e.g. 'SOV'. */
+  wordOrder: 'SOV' | 'SVO' | 'VSO' | 'VOS' | 'OVS' | 'OSV' | 'free';
+  /** Where modifiers go relative to their head noun. */
+  adjective: 'before' | 'after';
+  genitive: 'before' | 'after';
+  adposition: 'pre' | 'post' | 'none';
+  /** Which bundle each clause role takes, e.g. object → case=acc. Category id → value id. */
+  roleMarking: Partial<Record<ClauseRole, Record<ID, ID>>>;
+  /** Categories the verb copies from its subject (agreement), e.g. ['person', 'number']. */
+  verbAgreesWith: ID[];
+  /** How questions and commands are formed: a particle word id, a bundle on the verb, or word order. */
+  question?: { particleWordId?: ID; position?: 'start' | 'end'; verbBundle?: Record<ID, ID>; invert?: boolean };
+  command?: { verbBundle?: Record<ID, ID>; dropSubject?: boolean };
+  negation?: { particleWordId?: ID; position?: 'before-verb' | 'after-verb'; verbBundle?: Record<ID, ID> };
+}
+
+export type ClauseRole = 'subject' | 'object' | 'indirect' | 'possessor' | 'location' | 'instrument';
 
 // ------------------------------------------------------------------- words
 
@@ -234,6 +256,9 @@ export interface Tag {
   id: ID;
   name: string;
   color: string;
+  /** Phase 2: worldbuilding kind, so generated sentences can be steered by topic. */
+  kind?: 'general' | 'place' | 'history' | 'belief' | 'people' | 'culture' | 'nature';
+  description?: string;
 }
 
 // ----------------------------------------------------------------- scripts
@@ -278,6 +303,80 @@ export interface Text {
   /** token index → chosen reading index when ambiguous */
   choices?: Record<number, number>;
   updated: number;
+  /** Phase 2 corpus: draft by default; approved texts become training data. */
+  status?: 'draft' | 'approved';
+  genre?: SentenceType;
+  tagIds?: ID[];
+  /** Who wrote it: the author, an AI they then approved, or the sentence generator. */
+  source?: 'author' | 'ai' | 'generated';
+  /** Frozen at approval so training data doesn't shift when the grammar changes later. */
+  approved?: { at: number; lines: CorpusLine[]; grammarHash: string };
+}
+
+// ------------------------------------------- phase 2: AI & corpus (model)
+
+export type SentenceType = 'narration' | 'description' | 'dialogue' | 'question' | 'command' | 'other';
+
+/** One aligned line: conlang, English, IPA and Leipzig gloss. */
+export interface CorpusLine {
+  conlang: string;
+  english: string;
+  ipa: string;
+  gloss: string;
+  /** word ids used, for coverage stats and re-checking after grammar changes */
+  wordIds: ID[];
+}
+
+/** A reusable sentence frame for the pair generator. Slots are filled from the dictionary. */
+export interface SentenceTemplate {
+  id: ID;
+  type: SentenceType;
+  /** Clause pieces in logical order; the engine applies Syntax for real word order. */
+  slots: TemplateSlot[];
+  /** English frame with {slotId} placeholders, inflected by a small English helper (plural, past, 3sg). */
+  english: string;
+  weight: number;
+  /** Restrict to words carrying these tags (e.g. a place or belief) to steer topics. */
+  tagIds?: ID[];
+}
+
+export interface TemplateSlot {
+  id: ID;
+  role: ClauseRole | 'verb' | 'modifier' | 'adverb' | 'particle';
+  posId: ID;
+  /** Fixed bundle values; anything left out is varied by the generator. */
+  bundle?: Record<ID, ID>;
+  /** Modifier slots attach to another slot. */
+  modifies?: ID;
+  optional?: boolean;
+  /** Pick only words with these tags / this semantic field. */
+  tagIds?: ID[];
+}
+
+export interface GeneratorSettings {
+  count: number;
+  seed: number;
+  /** relative weights by sentence type */
+  typeWeights: Partial<Record<SentenceType, number>>;
+  /** target length range in words */
+  minWords: number;
+  maxWords: number;
+  /** probability of joining two clauses ('and', 'because'…) using these connector word ids */
+  compoundChance: number;
+  connectorWordIds: ID[];
+  /** boost words carrying these tags */
+  topicTagIds: ID[];
+  includeApprovedCorpus: boolean;
+  format: 'jsonl-chat' | 'jsonl-pairs' | 'tsv';
+}
+
+export interface AiSettings {
+  /** Short style notes given to a model, e.g. register, tone, idioms. */
+  styleNotes: string;
+  /** Example sentences to include in a model's context. */
+  exampleTextIds: ID[];
+  templates: SentenceTemplate[];
+  generator?: GeneratorSettings;
 }
 
 // --------------------------------------------- phase 2: diachronics (model)
@@ -318,6 +417,8 @@ export interface LanguageDoc {
   soundChanges: SoundChangeSet[];
   /** Generator workbench: locked candidate words (IPA). */
   generatorLocked: string[];
+  /** Phase 2: settings for AI-assisted writing and training-data generation. */
+  ai?: AiSettings;
 }
 
 export interface Project {

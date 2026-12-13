@@ -108,6 +108,28 @@ The data model already holds everything Phase 2 needs, so no migration will be r
 
 Still to build in Phase 2: a sound-change editor with a live before/after table across the lexicon, a "create daughter language" flow, a family tree view, a word history timeline (proto-form → each change → modern form, across generations), and re-running changes when the parent changes.
 
+### Phase 2, part B: using AI in your languages
+
+The goal, over time, is a local model (e.g. in LM Studio) or Claude that can translate into your languages and write in them freely. It gets there in three steps, each useful on its own.
+
+**1. AI-assisted writing (no training needed).** The model chooses the words and the sentence shape, and the engine builds and checks every form. This stays correct when you change a rule, while a trained model would need retraining.
+- A local HTTP API under `/api/ai/…`, guarded by per-device API tokens (a server-side `api_tokens` table that never enters exports): `lookup` (English ↔ conlang, with glosses), `inflect` (word + bundle → form), `paradigm`, `analyze` (sentence → gloss and readings, unknown words), `check` (sentence → problems: unknown words, wrong agreement or case, word order, phonotactics), `build` (a structured clause → a sentence in correct word order), and `context` (a compact grammar summary, style notes and examples, sized for a model's prompt).
+- An **MCP endpoint** (`/mcp`, streamable HTTP) exposing the same tools, so LM Studio, Claude Desktop or Claude Code can call them directly. LM Studio on another PC reaches it over Tailscale.
+- In the scratchpad, an optional "ask a model" panel (pointed at any OpenAI-compatible URL such as LM Studio's) drafts a translation through those tools. Its sentences are checked and marked before you keep them.
+
+**2. Training corpus.** Every scratchpad text gets a status (draft or approved), a type (narration, description, dialogue, question, command), worldbuilding tags, and a source (you, an AI you approved, or the generator). On approval the text's aligned lines (conlang, English, IPA, gloss, word ids) are frozen. If you later change the grammar, the app flags approved lines whose forms no longer match, so you can update or keep them.
+
+**3. Sentence-pair generator and export.** This builds grammatically correct English/conlang pairs from your dictionary and rules, at the scale of tens of thousands, for fine-tuning.
+- **Syntax settings:** word order, modifier and genitive position, which case each clause role takes, verb agreement, and how questions, commands and negation are formed.
+- **Sentence templates:** typed frames with slots ("subject verb object", "where is X?", dialogue lines…) and an English frame, filled from the dictionary. Bundles left open vary (tense, number, person) so the whole paradigm is covered.
+- **Variety controls:** weights per sentence type, a sentence-length range, joined clauses with connector words, and topic steering by tag kind (places, history, beliefs, people, culture, nature) so the data reflects your world. The settings use a fixed seed, so runs can be reproduced.
+- **Export:** JSONL in chat format (`{"messages":[…]}` for LM Studio / Unsloth / Axolotl), plain pairs, or TSV. Translation in both directions, plus "write in the language" prompts. Your approved corpus is mixed in, and deduplication and a coverage report (which words and forms appear, and how often) are included.
+- **Caveat:** generated text is correct but plain. Your own approved writing is what teaches style, so the export weights it more heavily.
+
+The data model for all of this is already in `src/engine/types.ts` (`Syntax`, `Tag.kind`, `Text.status/genre/source/approved`, `CorpusLine`, `SentenceTemplate`, `GeneratorSettings`, `AiSettings`). All fields are optional, so current data needs no migration.
+
+Fine-tuning itself happens outside the app. With an Nvidia GPU, a LoRA on an 8B model (e.g. with Unsloth) is practical at home. AMD works but needs more setup, especially on Windows.
+
 ## Development
 
 ```bash
