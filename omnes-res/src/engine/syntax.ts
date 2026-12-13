@@ -353,7 +353,9 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   // A verb whose own case frame uses the possessor case (e.g. "remember" + genitive) takes the first such noun as its argument.
   const frameTaken = new Set<number>();
   for (const m of Object.values(v?.word.caseFrame ?? {})) {
-    const n = nouns.find((x) => !frameTaken.has(x.tok) && matches(x.bundle, m) && matches(x.bundle, syn.roleMarking.possessor));
+    // ...unless it has a noun on its usual possessor side, which it more likely belongs to.
+    const hasOwner = (x: Choice) => nouns.some((h) => h !== x && !matches(h.bundle, syn.roleMarking.possessor) && (syn.genitive === 'before' ? h.tok > x.tok : h.tok < x.tok));
+    const n = nouns.find((x) => !frameTaken.has(x.tok) && matches(x.bundle, m) && matches(x.bundle, syn.roleMarking.possessor) && !hasOwner(x));
     if (n) frameTaken.add(n.tok);
   }
   const possessors = nouns.filter((n) => !frameTaken.has(n.tok) && matches(n.bundle, syn.roleMarking.possessor));
@@ -411,7 +413,7 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     if (!v) continue;
     const vg = words(v);
     const wantObj = v.word.caseFrame?.object;
-    if (wantObj && !obj.length && v.word.valency !== 'intransitive') {
+    if (wantObj && !obj.some((o) => matches(o.bundle, wantObj) && o.tok !== n.tok) && v.word.valency !== 'intransitive') {
       const fixed = inflect(lang, n.word, { ...n.bundle, ...wantObj }, ctx);
       issues.push({
         severity: 'error',
@@ -662,7 +664,17 @@ export function grammarSummary(lang: LanguageDoc, opts: { maxWords?: number } = 
     return `${r}: ${parts.join(', ')}`;
   };
   lines.push('', '## Syntax');
-  lines.push(`- Word order: ${syn.wordOrder}. Adjectives come ${syn.adjective} the noun. Possessors come ${syn.genitive} the noun.`);
+  const how = (w: 'clause' | 'adjective' | 'genitive') => ({ always: 'always', usually: 'usually', free: 'freely, any order' })[orderRule(syn, w).strength];
+  lines.push(`- Word order: ${syn.wordOrder} (${how('clause')}). Adjectives come ${syn.adjective} the noun (${how('adjective')}). Possessors come ${syn.genitive} the noun (${how('genitive')}).`);
+  if (syn.roleMarking.subject || syn.roleMarking.object) lines.push('- Roles come from case and agreement, not position: words that agree may stand apart.');
+  const frames = lang.words.filter((w) => w.caseFrame && Object.keys(w.caseFrame).length);
+  if (frames.length)
+    lines.push(
+      `- Verbs with their own cases: ${frames
+        .slice(0, 40)
+        .map((w) => `${spell(effectiveLemma(w, ctx), lang.orthography)} (${Object.entries(w.caseFrame!).map(([r, m]) => `${r} ${caseName(lang, m!)}`).join(', ')})`)
+        .join('; ')}.`,
+    );
   const marks = (['subject', 'object', 'indirect', 'possessor', 'location', 'instrument'] as ClauseRole[]).map(roleName).filter(Boolean);
   if (marks.length) lines.push(`- Case by role: ${marks.join('; ')}.`);
   if (syn.verbAgreesWith.length) lines.push(`- The verb agrees with its subject in: ${syn.verbAgreesWith.map((c) => g.categories.find((x) => x.id === c)?.name ?? c).join(', ')}.`);

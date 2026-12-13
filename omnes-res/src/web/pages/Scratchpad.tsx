@@ -1,11 +1,12 @@
 import { useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Copy, Plus, ScrollText, Trash2, Search } from 'lucide-react';
-import { glossLines, glossText, readingLabel, searchDictionary, uid, type GlossToken, type LanguageDoc } from '../../engine';
+import { checkSentence, glossLines, glossText, readingLabel, searchDictionary, uid, type GlossToken, type LanguageDoc } from '../../engine';
 import { toast, update, useLang, useStore } from '../store';
 import { confirmDialog, Empty, TextInput, useDebounced } from '../components/ui';
 import { insertText, ScriptText } from '../components/lang';
-import { AskModel, CorpusControls, SentenceIssues } from '../components/AiPanels';
+import { AskModel, CorpusControls, SentenceIssues, sentences } from '../components/AiPanels';
+import { StructureView, UnderlineBar } from '../components/Structure';
 import { QuickAdd } from '../components/QuickAdd';
 
 interface Row {
@@ -53,6 +54,7 @@ export default function Scratchpad() {
   const choices = text?.choices ?? {};
   const script = lang.scripts.find((s) => s.id === prefs.glossScriptId);
   const unknown = rows.flatMap((r) => r.tokens.filter((t) => t.tok.readings.length === 0));
+  const structures = useMemo(() => (text ? sentences(body).slice(0, 40).map((s) => ({ s, r: checkSentence(lang, s, text.parseChoices?.[s]) })) : []), [lang, body, text?.parseChoices]);
   const lookupHits = useMemo(() => (lookup.trim() ? searchDictionary(lang, { query: lookup, direction: 'english' }).slice(0, 8) : []), [lang, lookup]);
 
   const editText = (fn: (t: NonNullable<typeof text>) => void, key?: string) =>
@@ -226,6 +228,30 @@ export default function Scratchpad() {
               ),
             )}
             {text.translation && <p style={{ fontStyle: 'italic' }}>‘{text.translation}’</p>}
+          {structures.length > 0 && (
+            <div className="stack" style={{ borderTop: '1px solid var(--line)', paddingTop: 12 }}>
+              <div className="card-head">
+                <div>
+                  <h2>Sentence structure</h2>
+                  <p className="hint">How the checker reads each sentence: arcs point from a word to the word it belongs to.</p>
+                </div>
+              </div>
+              <UnderlineBar lang={lang} />
+              {structures.map(({ s, r }, k) => (
+                <StructureView
+                  key={k + s}
+                  lang={lang}
+                  result={r}
+                  onChoose={(clause, option) =>
+                    editText((t) => {
+                      t.parseChoices ??= {};
+                      t.parseChoices[s] = { ...(t.parseChoices[s] ?? {}), [clause]: option };
+                    })
+                  }
+                />
+              ))}
+            </div>
+          )}
           </div></div>
             <div className="card stack">
               <div className="row">

@@ -3,13 +3,14 @@ import { Link } from 'react-router-dom';
 import { Bot, Copy, Download, KeyRound, Plus, Trash2 } from 'lucide-react';
 import { Draft } from 'immer';
 import {
-  approvedPairs, checkSentence, coverage, defaultGeneratorSettings, exportPairs, generatePairs, guessSyntax, posCategories, primaryGloss, resolveSyntax, spell,
-  type ClauseRole, type GeneratorSettings, type LanguageDoc, type SentencePair, type Syntax,
+  approvedPairs, checkSentence, coverage, defaultGeneratorSettings, exportPairs, generatePairs, guessSyntax, orderRule, posCategories, primaryGloss, resolveSyntax, spell,
+  type ClauseRole, type OrderStrength, type GeneratorSettings, type LanguageDoc, type SentencePair, type Syntax,
 } from '../../engine';
 import { api, ApiError } from '../api';
 import { toast, update, useLang } from '../store';
 import { Field, NumberInput, Seg, download } from '../components/ui';
 import { SENTENCE_TYPES } from '../components/AiPanels';
+import { editSyntax, StructureView, UnderlineBar, UnderlineStyles } from '../components/Structure';
 
 export default function AiCorpus() {
   const lang = useLang();
@@ -48,6 +49,36 @@ const ROLES: { role: ClauseRole; label: string }[] = [
   { role: 'instrument', label: 'Instrument' },
 ];
 
+const STRENGTH_LABEL: Record<OrderStrength, string> = { always: 'fixed (others are a warning)', usually: 'usual (others get a gentle note)', free: 'free (any order, no message)' };
+
+/** How strict one order rule is, and for "usually", how often the generator keeps it. */
+function StrictnessRow({ which, label, syn }: { which: 'clause' | 'adjective' | 'genitive'; label: string; syn: Syntax }) {
+  const r = orderRule(syn, which);
+  const set = (v: { strength: OrderStrength; share?: number }) => editSyntax((s) => void (s.orderStrength = { ...(s.orderStrength ?? {}), [which]: v }), 'os' + which);
+  if (which === 'clause' && syn.wordOrder === 'free') return null;
+  return (
+    <div className="row">
+      <span className="small" style={{ width: 160, flex: 'none' }}>
+        {label}
+      </span>
+      <select className="input sm" style={{ width: 'auto' }} value={r.strength} aria-label={label} onChange={(e) => set({ strength: e.target.value as OrderStrength, share: r.share })}>
+        {(['always', 'usually', 'free'] as const).map((k) => (
+          <option key={k} value={k}>
+            {STRENGTH_LABEL[k]}
+          </option>
+        ))}
+      </select>
+      {r.strength === 'usually' && (
+        <label className="small row" style={{ gap: 6 }}>
+          generated sentences use it
+          <input type="range" min={0.5} max={0.95} step={0.05} value={r.share} style={{ width: 90 }} aria-label="How often" onChange={(e) => set({ strength: 'usually', share: Number(e.target.value) })} />
+          {Math.round(r.share * 100)}%
+        </label>
+      )}
+    </div>
+  );
+}
+
 function SyntaxCard() {
   const lang = useLang();
   const g = lang.grammar;
@@ -62,6 +93,7 @@ function SyntaxCard() {
   const nounCats = g.categories.filter((c) => syn.posMap.noun.some((p) => g.partsOfSpeech.find((x) => x.id === p)?.categoryIds.includes(c.id)));
   const verbPos = g.partsOfSpeech.find((p) => p.id === syn.posMap.verb);
   const verbCats = posCategories(lang, verbPos);
+  const adjCats = posCategories(lang, g.partsOfSpeech.find((p) => p.id === syn.posMap.adjective));
   const particles = lang.words.filter((w) => w.posId === syn.posMap.particle || w.posId === syn.posMap.adverb);
   const wordSelect = (value: string | undefined, onChange: (v: string | undefined) => void, label: string) => (
     <select className="input sm" value={value ?? ''} onChange={(e) => onChange(e.target.value || undefined)} aria-label={label}>
@@ -89,6 +121,7 @@ function SyntaxCard() {
           ))}
         </select>
       </Field>
+      <StrictnessRow which="clause" label="Word order is" syn={syn} />
       <div className="fields">
         <Field label="Adjectives go">
           <Seg value={syn.adjective} options={[{ value: 'before', label: 'before the noun' }, { value: 'after', label: 'after' }]} onChange={(v) => edit((s) => void (s.adjective = v))} />
@@ -97,6 +130,34 @@ function SyntaxCard() {
           <Seg value={syn.genitive} options={[{ value: 'before', label: 'before the noun' }, { value: 'after', label: 'after' }]} onChange={(v) => edit((s) => void (s.genitive = v))} />
         </Field>
       </div>
+      <StrictnessRow which="adjective" label="Adjective position is" syn={syn} />
+      <StrictnessRow which="genitive" label="Possessor position is" syn={syn} />
+      {adjCats.length > 0 && (
+        <div className="stack tight">
+          <span className="label">Adjectives agree with their noun in</span>
+          <div className="row">
+            {adjCats.map((c) => {
+              const on = !syn.adjectiveAgreesWith || syn.adjectiveAgreesWith.includes(c.id);
+              return (
+                <label key={c.id} className="check small">
+                  <input
+                    type="checkbox"
+                    checked={on}
+                    onChange={() =>
+                      edit((s) => {
+                        const cur = s.adjectiveAgreesWith ?? adjCats.map((x) => x.id);
+                        s.adjectiveAgreesWith = on ? cur.filter((x) => x !== c.id) : [...cur, c.id];
+                      })
+                    }
+                  />
+                  {c.name}
+                </label>
+              );
+            })}
+          </div>
+          <p className="hint">Adjectives are linked to the noun they agree with, wherever it stands, so split phrases work.</p>
+        </div>
+      )}
       {nounCats.length > 0 && (
         <div className="stack tight">
           <span className="label">How each role is marked on the noun</span>
@@ -216,13 +277,17 @@ function SyntaxCard() {
           placeholder="e.g. Formal speech drops the subject. Poetry puts the verb first."
         />
       </Field>
+      <div className="stack tight">
+        <UnderlineBar lang={lang} hideKey />
+        <UnderlineStyles lang={lang} />
+      </div>
       <Field label="Test a sentence">
         <input className="input lang" value={test} onChange={(e) => setTest(e.target.value)} placeholder="Type a sentence to check" />
       </Field>
       {res && (
         <div className="stack tight small">
-          <span className="mono">{res.gloss}</span>
-          {res.issues.length === 0 ? <span style={{ color: 'var(--ok)' }}>Looks right.</span> : res.issues.map((i, k) => <span key={k} className={i.severity === 'error' ? 'err' : 'muted'}>{i.message}{i.suggestion ? ` → ${i.suggestion}` : ''}</span>)}
+          <StructureView lang={lang} result={res} />
+          {res.issues.length === 0 ? <span style={{ color: 'var(--ok)' }}>Looks right.</span> : res.issues.map((i, k) => <span key={k} className={i.severity === 'error' ? 'err' : i.severity === 'note' ? 'faint' : 'muted'}>{i.message}{i.suggestion ? ` → ${i.suggestion}` : ''}</span>)}
         </div>
       )}
     </div>

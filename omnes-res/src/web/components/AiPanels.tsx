@@ -17,7 +17,7 @@ export const SENTENCE_TYPES: { value: SentenceType; label: string }[] = [
 
 type Edit = (fn: (t: Text) => void, key?: string) => void;
 
-function sentences(body: string): string[] {
+export function sentences(body: string): string[] {
   return body
     .split(/\n+/)
     .flatMap((l) => l.match(/[^.!?…]+[.!?…]*["”’)]*/g) ?? [])
@@ -57,7 +57,7 @@ function MeaningMark({ m }: { m: NonNullable<SentenceIssue['meaning']> }) {
 export function SentenceIssues({ text, edit }: { text: Text; edit: Edit }) {
   const lang = useLang();
   const body = useDebounced(text.body, 300);
-  const results = useMemo(() => sentences(body).map((s) => ({ s, r: checkSentence(lang, s) })), [lang, body]);
+  const results = useMemo(() => sentences(body).map((s) => ({ s, r: checkSentence(lang, s, text.parseChoices?.[s]) })), [lang, body, text.parseChoices]);
   const problems = results.flatMap(({ s, r }) => r.issues.filter((i) => !i.message.includes('isn’t in the dictionary')).map((i) => ({ s, r, i })));
   if (!body.trim()) return null;
   return (
@@ -72,7 +72,7 @@ export function SentenceIssues({ text, edit }: { text: Text; edit: Edit }) {
           const tok = i.token >= 0 ? r.tokens[i.token]?.text : undefined;
           return (
             <div key={k} className="small" style={{ display: 'flex', gap: 6, alignItems: 'flex-start' }}>
-              <AlertTriangle style={{ width: 15, flex: 'none', marginTop: 2, color: i.severity === 'error' ? 'var(--bad)' : 'var(--warn, #b7791f)' }} />
+              <AlertTriangle style={{ width: 15, flex: 'none', marginTop: 2, color: i.severity === 'error' ? 'var(--bad)' : i.severity === 'note' ? 'var(--text-3)' : 'var(--warn, #b7791f)' }} />
               <span>
                 <span className="lang muted">{s}</span> — {i.message}{' '}
                 {i.suggestion && tok && (

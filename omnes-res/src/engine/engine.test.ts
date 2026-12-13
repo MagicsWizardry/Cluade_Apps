@@ -382,4 +382,11 @@ describe('case-driven checking', () => {
     expect(share).toBeGreaterThan(0.55);
     expect(share).toBeLessThan(0.9);
   });
+  it('keeps a genitive with its owner even when the verb takes a genitive object', () => {
+    const F = structuredClone(C);
+    F.words.find((w) => w.id === 'w_ken')!.caseFrame = { object: { case: 'gen' } };
+    const r = checkSentence(F, `Amunolsha talo ${rivers} ken.`);
+    expect(r.links).toContainEqual({ from: 0, to: 1, type: 'possessor' });
+    expect(r.issues[0].message).toMatch(/genitive/);
+  });
 });

@@ -15,6 +15,66 @@ import { ancestry, reflexes, resolveSyntax, type Word as W } from '../../engine'
 import { useFamilyDocs, useProjectLanguages } from '../family';
 import { MeaningFields } from '../components/Meanings';
 
+/** Which case this verb wants for each argument, when it isn't the language's usual one. */
+function CaseFrame({ word, edit }: { word: W; edit: (fn: (w: W) => void) => void }) {
+  const lang = useLang();
+  const syn = resolveSyntax(lang);
+  const nounCats = lang.grammar.categories.filter((c) => syn.posMap.noun.some((p) => lang.grammar.partsOfSpeech.find((x) => x.id === p)?.categoryIds.includes(c.id)));
+  if (!nounCats.length) return null;
+  const roles = [
+    ['subject', 'Subject'],
+    ['object', 'Object'],
+    ['indirect', 'Indirect object'],
+  ] as const;
+  const label = (m: Record<string, string> | undefined) =>
+    m
+      ? Object.entries(m)
+          .map(([c, v]) => lang.grammar.categories.find((x) => x.id === c)?.values.find((x) => x.id === v)?.name ?? v)
+          .join(' ')
+      : 'not marked';
+  return (
+    <details className="case-frame" open={!!word.caseFrame && Object.keys(word.caseFrame).length > 0}>
+      <summary className="label">Cases it takes{word.caseFrame && Object.keys(word.caseFrame).length ? ' (its own)' : ''}</summary>
+      <p className="hint">Only for verbs that differ from the usual marking, e.g. a verb whose object is in the dative.</p>
+      {roles.map(([role, name]) => {
+        if (role !== 'subject' && word.valency === 'intransitive') return null;
+        const own = word.caseFrame?.[role];
+        const [cid, vid] = own ? Object.entries(own)[0] : ['', ''];
+        return (
+          <div key={role} className="row nowrap">
+            <span className="small" style={{ width: 120, flex: 'none' }}>
+              {name}
+            </span>
+            <select
+              className="input sm"
+              value={own ? `${cid}=${vid}` : ''}
+              aria-label={`Case of the ${name.toLowerCase()}`}
+              onChange={(e) =>
+                edit((w) => {
+                  const [c, v] = e.target.value.split('=');
+                  const f = { ...(w.caseFrame ?? {}) };
+                  if (c && v) f[role] = { [c]: v };
+                  else delete f[role];
+                  w.caseFrame = Object.keys(f).length ? f : undefined;
+                })
+              }
+            >
+              <option value="">usual ({label(syn.roleMarking[role])})</option>
+              {nounCats.map((c) =>
+                c.values.map((v) => (
+                  <option key={c.id + v.id} value={`${c.id}=${v.id}`}>
+                    {c.name}: {v.name}
+                  </option>
+                )),
+              )}
+            </select>
+          </div>
+        );
+      })}
+    </details>
+  );
+}
+
 /** Where an inherited word came from, generation by generation, and what it became in daughter languages. */
 function WordHistory({ word }: { word: W }) {
   const lang = useLang();
@@ -315,6 +375,7 @@ export function WordEditor({ word, onBack }: { word: Word; onBack?: () => void }
           )}
         </div>
         <MeaningFields lang={lang} word={word} edit={(fn) => edit((w) => fn(w as Word))} />
+        {word.posId === resolveSyntax(lang).posMap.verb && <CaseFrame word={word} edit={(fn) => edit((w) => fn(w as Word))} />}
       </div>
 
       <div className="card stack">
