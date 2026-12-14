@@ -21,6 +21,7 @@ import AiCorpus from './pages/AiCorpus';
 import Quiz from './pages/Quiz';
 import ExportPage from './pages/Export';
 import Characters from './pages/Characters';
+import Settings from './pages/Settings';
 import PrintGlossary from './pages/Print';
 
 const Scripts = lazy(() => import('./pages/Scripts'));
@@ -133,6 +134,7 @@ const router = createBrowserRouter(
         <Route element={<Layout />}>
           <Route path="/" element={<Home />} />
           <Route path="/characters" element={<Characters />} />
+          <Route path="/settings" element={<Settings />} />
           <Route path="/l/:langId" element={<LanguageRoute />}>
             <Route index element={<Overview />} />
             <Route path="phonology" element={<Phonology />} />

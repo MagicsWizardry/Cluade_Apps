@@ -1,0 +1,40 @@
+{
+  "name": "omnes-res-desktop",
+  "productName": "Omnes Res",
+  "version": "1.0.0",
+  "description": "Omnes Res for Windows: your conlangs on your PC, synced with your server",
+  "private": true,
+  "main": "app/main.cjs",
+  "author": "Omnes Res",
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "electron .",
+    "dist": "electron-builder --win nsis --publish never",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "devDependencies": {
+    "electron": "45.7.0",
+    "electron-builder": "^26.18.0",
+    "electron-updater": "^6.8.11",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2",
+    "@types/node": "^26.6.12"
+  },
+  "build": {
+    "appId": "net.omnesres.desktop",
+    "productName": "Omnes Res",
+    "asar": false,
+    "files": ["app/**/*", "package.json"],
+    "directories": { "output": "release", "buildResources": "build" },
+    "win": { "target": ["nsis"], "icon": "app/icon.png", "artifactName": "OmnesRes-Setup.${ext}" },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "Omnes Res",
+      "deleteAppDataOnUninstall": false
+    },
+    "publish": [{ "provider": "generic", "url": "https://github.com/magicswizardry/cluade_apps/releases/download/omnes-res-desktop" }]
+  }
+}

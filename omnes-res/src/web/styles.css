@@ -189,6 +189,7 @@ p {
   top: 0;
   height: 100dvh;
   overflow-y: auto;
+  overflow-x: hidden;
   border-right: 1px solid var(--line);
   background: var(--bg-2);
   padding: 14px 10px;
@@ -315,6 +316,30 @@ p {
 }
 .tabbar {
   display: none;
+}
+.sync-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-3);
+  flex: none;
+}
+.sync-dot.synced {
+  background: var(--ok);
+}
+.sync-dot.syncing {
+  background: var(--warn);
+  animation: sync-pulse 1s ease-in-out infinite alternate;
+}
+.sync-dot.signin,
+.sync-dot.error {
+  background: var(--bad);
+}
+@keyframes sync-pulse {
+  to {
+    opacity: 0.35;
+  }
 }
 
 @media (max-width: 860px) {

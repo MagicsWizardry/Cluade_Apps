@@ -46,6 +46,8 @@ export function initSyncTables(db: DatabaseSync) {
   `);
   const cols = db.prepare('PRAGMA table_info(snapshots)').all() as { name: string }[];
   if (!cols.some((c) => c.name === 'label')) db.exec('ALTER TABLE snapshots ADD COLUMN label TEXT');
+  // "Recently deleted" keeps things 90 days; after that only the note that they were deleted stays, so syncs agree
+  db.prepare('UPDATE deleted_items SET data = NULL WHERE data IS NOT NULL AND deleted_at < ?').run(Date.now() - 90 * 86400_000);
 }
 
 /** A device token for /api/sync/* (Authorization: Bearer …). */

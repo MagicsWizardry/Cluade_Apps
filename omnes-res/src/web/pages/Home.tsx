@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { FolderPlus, Plus, Upload, Trash2, Pencil, Languages, BookOpen } from 'lucide-react';
+import { FolderPlus, Plus, Upload, Trash2, Pencil, Languages, BookOpen, ArchiveRestore } from 'lucide-react';
 import { emptyLanguage, sampleLanguage } from '../../engine';
 import { api } from '../api';
 import { toast, useStore } from '../store';
@@ -110,9 +110,10 @@ export default function Home() {
                   className="btn sm ghost danger"
                   aria-label="Delete project"
                   onClick={async () => {
-                    if (await confirmDialog(`Delete “${p.name}” and all ${p.languages.length} of its languages? This can’t be undone.`, { danger: true, ok: 'Delete' })) {
+                    if (await confirmDialog(`Delete “${p.name}” and all ${p.languages.length} of its languages? You can restore it from Recently deleted below.`, { danger: true, ok: 'Delete' })) {
                       await api.deleteProject(p.id);
-                      loadProjects();
+                      await loadProjects();
+                      window.dispatchEvent(new Event('omnes:trash'));
                     }
                   }}
                 >
@@ -140,6 +141,8 @@ export default function Home() {
           </section>
         ))}
       </div>
+
+      <RecentlyDeleted onRestore={() => loadProjects()} />
 
       {newLang && (
         <Modal
@@ -184,5 +187,57 @@ export default function Home() {
         </Modal>
       )}
     </div>
+  );
+}
+
+/** Deleted projects and languages, kept for 90 days. A restore syncs back like any edit. */
+function RecentlyDeleted({ onRestore }: { onRestore: () => void }) {
+  const [items, setItems] = useState<Awaited<ReturnType<typeof api.trash>>>([]);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const load = () => api.trash().then(setItems, () => {});
+    load();
+    window.addEventListener('omnes:trash', load);
+    return () => window.removeEventListener('omnes:trash', load);
+  }, []);
+  if (items.length === 0) return null;
+  return (
+    <section className="card stack" style={{ marginTop: 18 }}>
+      <button className="row between" style={{ border: 0, background: 'none', padding: 0, cursor: 'pointer', color: 'inherit' }} onClick={() => setOpen(!open)} aria-expanded={open}>
+        <span className="row">
+          <Trash2 style={{ width: 18 }} />
+          <h2>Recently deleted</h2>
+          <span className="muted small">{items.length}</span>
+        </span>
+        <span className="muted small">{open ? 'Hide' : 'Show'}</span>
+      </button>
+      {open && (
+        <div className="stack tight">
+          <p className="hint">Kept for 90 days. Restoring brings back the recordings and quiz progress too.</p>
+          {items.map((t) => (
+            <div key={t.kind + t.id} className="row between" style={{ borderBottom: '1px solid var(--line)', paddingBottom: 6 }}>
+              <span className="small">
+                <b>{t.name || t.id}</b> <span className="faint">· {t.kind} · deleted {new Date(t.deletedAt).toLocaleString()}</span>
+              </span>
+              <button
+                className="btn sm"
+                onClick={async () => {
+                  try {
+                    await api.restoreTrash(t.kind, t.id);
+                    toast(`Restored “${t.name || t.id}”`);
+                    setItems(items.filter((x) => x !== t));
+                    onRestore();
+                  } catch (e) {
+                    toast('Could not restore: ' + (e instanceof Error ? e.message : e));
+                  }
+                }}
+              >
+                <ArchiveRestore /> Restore
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
   );
 }

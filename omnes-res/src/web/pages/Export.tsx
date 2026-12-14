@@ -12,7 +12,7 @@ export default function ExportPage() {
   const nav = useNavigate();
   const replace = useStore((s) => s.replace);
   const loadProjects = useStore((s) => s.loadProjects);
-  const [snaps, setSnaps] = useState<{ id: number; version: number; wordCount: number; created: number }[]>([]);
+  const [snaps, setSnaps] = useState<{ id: number; version: number; wordCount: number; created: number; label?: string | null }[]>([]);
   useEffect(() => {
     api.snapshots(lang.id).then(setSnaps).catch(() => {});
   }, [lang.id]);
@@ -76,12 +76,13 @@ export default function ExportPage() {
             <History style={{ width: 18 }} />
             <h2>History</h2>
           </div>
-          <p className="hint">A snapshot is kept every 10 minutes while you work. Restoring can be undone.</p>
+          <p className="hint">A snapshot is kept every 10 minutes while you work, and whenever a sync replaces this language with a newer edit. Restoring can be undone.</p>
           <div className="stack tight" style={{ maxHeight: 340, overflow: 'auto' }}>
             {snaps.map((s) => (
               <div key={s.id} className="row between" style={{ borderBottom: '1px solid var(--line)', paddingBottom: 6 }}>
                 <span className="small">
                   {new Date(s.created).toLocaleString()} <span className="faint">· {s.wordCount} words</span>
+                  {s.label && <div className="tiny muted">{s.label}</div>}
                 </span>
                 <button
                   className="btn sm"
@@ -100,11 +101,11 @@ export default function ExportPage() {
         </section>
         <section className="card stack">
           <h2>Delete</h2>
-          <p className="hint">Deletes this language and its recordings from the server. Export first if you might want it back.</p>
+          <p className="hint">Moves this language, its recordings and quiz progress to Recently deleted on the Projects page, where you can restore it for 90 days.</p>
           <button
             className="btn danger"
             onClick={async () => {
-              if (!(await confirmDialog(`Delete “${lang.name}” permanently?`, { danger: true, ok: 'Delete' }))) return;
+              if (!(await confirmDialog(`Delete “${lang.name}”? You can restore it from Recently deleted on the Projects page.`, { danger: true, ok: 'Delete' }))) return;
               await api.deleteLanguage(lang.id);
               useStore.getState().closeLanguage();
               await loadProjects();

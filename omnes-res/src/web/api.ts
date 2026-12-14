@@ -47,7 +47,11 @@ export const api = {
   saveLanguage: (id: string, doc: LanguageDoc, baseVersion: number, force = false) =>
     req<{ version: number }>('PUT', `/api/languages/${id}`, { doc, baseVersion, force }),
   deleteLanguage: (id: string) => req('DELETE', `/api/languages/${id}`),
-  snapshots: (id: string) => req<{ id: number; version: number; wordCount: number; created: number }[]>('GET', `/api/languages/${id}/snapshots`),
+  snapshots: (id: string) => req<{ id: number; version: number; wordCount: number; created: number; label?: string | null }[]>('GET', `/api/languages/${id}/snapshots`),
+  trash: () => req<{ kind: 'project' | 'language'; id: string; name: string | null; deletedAt: number }[]>('GET', '/api/trash'),
+  restoreTrash: (kind: string, id: string) => req<{ ok: true }>('POST', `/api/trash/${kind}/${encodeURIComponent(id)}/restore`, {}),
+  syncDevices: () => req<{ id: string; name: string; created: number; lastSeen: number | null }[]>('GET', '/api/sync-devices'),
+  deleteSyncDevice: (id: string) => req('DELETE', `/api/sync-devices/${id}`),
   snapshot: (sid: number) => req<LanguageDoc>('GET', `/api/snapshots/${sid}`),
   tts: (ipa: string, speed?: number) => req<Blob>('POST', '/api/tts', { ipa, speed }),
   uploadAudio: (languageId: string, wordId: string, blob: Blob) =>

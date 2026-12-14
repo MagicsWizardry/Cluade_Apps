@@ -29,6 +29,8 @@ export interface SyncResult {
   pulled: number;
   conflicts: { kind: ItemKind; id: string; winner: 'local' | 'remote' }[];
   errors: string[];
+  /** languages this sync wrote or removed on the local side, so an open one can reload */
+  changedLocal: string[];
   state: SyncState;
 }
 
@@ -62,7 +64,7 @@ export async function sync(local: SyncSide, remote: SyncSide, prev: SyncState): 
   const L = index(lm);
   const R = index(rm);
   const state: SyncState = { items: { ...prev.items }, lastSync: prev.lastSync };
-  const res: SyncResult = { pushed: 0, pulled: 0, conflicts: [], errors: [], state };
+  const res: SyncResult = { pushed: 0, pulled: 0, conflicts: [], errors: [], changedLocal: [], state };
   const keys = [...new Set([...L.keys(), ...R.keys()])].sort((a, b) => ORDER.indexOf(a.split(':')[0] as ItemKind) - ORDER.indexOf(b.split(':')[0] as ItemKind));
 
   for (const key of keys) {
@@ -100,6 +102,14 @@ export async function sync(local: SyncSide, remote: SyncSide, prev: SyncState): 
         if (x.v && y.v) state.items[key] = { l: x.v, r: y.v };
         continue;
       }
+      if (kind === 'language' && lv !== DELETED && rv !== DELETED) {
+        // e.g. reconnecting after a disconnect: both copies may already be the same
+        const [a, b] = await Promise.all([local.get('language', id), remote.get('language', id)]);
+        if (a && b && JSON.stringify(a.doc) === JSON.stringify(b.doc)) {
+          state.items[key] = { l: lv, r: rv };
+          continue;
+        }
+      }
       const winner = l.t + offset > r.t ? 'local' : 'remote';
       res.conflicts.push({ kind, id, winner });
       await copy(winner, true);
@@ -115,7 +125,10 @@ export async function sync(local: SyncSide, remote: SyncSide, prev: SyncState): 
       const record = (dstV: string) => {
         state.items[key] = from === 'local' ? { l: se.v, r: dstV } : { l: dstV, r: se.v };
         if (from === 'local') res.pushed++;
-        else res.pulled++;
+        else {
+          res.pulled++;
+          if (kind === 'language') res.changedLocal.push(id);
+        }
       };
       if (se.v === DELETED) {
         // a language deleted here goes to "Recently deleted" on the other side too

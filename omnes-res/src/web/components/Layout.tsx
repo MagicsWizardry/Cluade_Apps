@@ -4,12 +4,13 @@ import { Link, NavLink, Outlet, useLocation, useNavigate, useParams } from 'reac
 import {
   AudioLines, BookOpen, Boxes, Dices, Download, FolderOpen, GitBranch, Grid3x3, LayoutDashboard, Menu, PenTool,
   Redo2, ScrollText, Sparkles, Undo2, Moon, Sun, Type, LogOut,
-  Shuffle, Network, Bot, ListChecks,
+  Shuffle, Network, Bot, ListChecks, Settings as SettingsIcon,
 } from 'lucide-react';
 import { useStore } from '../store';
 import { api } from '../api';
 import { CharPaletteButton } from './lang';
 import { Modal } from './ui';
+import { desktop, SYNC_LABEL, type DesktopStatus } from '../desktop';
 
 const SECTIONS = [
   { path: '', label: 'Overview', icon: LayoutDashboard },
@@ -54,6 +55,28 @@ function SaveIndicator() {
         </>
       )}
     </span>
+  );
+}
+
+/** In the Windows app: how the sync with the server is doing. Reloads an open language the sync changed. */
+function SyncIndicator() {
+  const [st, setSt] = useState<DesktopStatus | null>(null);
+  useEffect(() => {
+    const d = desktop();
+    if (!d) return;
+    d.status().then(setSt);
+    return d.onStatus((s) => {
+      setSt(s);
+      const { lang, saveState, reloadFromServer } = useStore.getState();
+      if (lang && s.changed?.includes(lang.id) && saveState === 'saved') reloadFromServer();
+    });
+  }, []);
+  if (!st || st.state === 'off') return null;
+  return (
+    <Link to="/settings" className="save-state" title={st.message ? `${SYNC_LABEL[st.state]}: ${st.message}` : SYNC_LABEL[st.state]} style={{ textDecoration: 'none' }}>
+      <span className={'sync-dot ' + st.state} />
+      <span className="hide-mobile">{SYNC_LABEL[st.state]}</span>
+    </Link>
   );
 }
 
@@ -129,6 +152,9 @@ export function Layout() {
         <NavLink to={inLang ? `${base}/characters` : '/characters'} className="nav-link">
           <Type /> Characters
         </NavLink>
+        <NavLink to="/settings" className="nav-link">
+          <SettingsIcon /> Settings
+        </NavLink>
         <div style={{ flex: 1 }} />
         <div className="row" style={{ padding: '0 6px' }}>
           <button className="btn ghost sm" onClick={() => setPrefs({ theme: dark ? 'light' : 'dark' })} title="Toggle dark mode">
@@ -159,6 +185,8 @@ export function Layout() {
               </>
             ) : loc.pathname === '/characters' ? (
               'Characters'
+            ) : loc.pathname === '/settings' ? (
+              'Settings'
             ) : (
               'Projects'
             )}
@@ -175,6 +203,7 @@ export function Layout() {
           )}
           <CharPaletteButton />
           {inLang && <SaveIndicator />}
+          <SyncIndicator />
         </header>
         <UpdateBar />
         <PageErrorBoundary resetKey={loc.pathname}>
@@ -212,6 +241,9 @@ export function Layout() {
             </NavLink>
             <NavLink to="/" end className="nav-link">
               <Boxes /> All projects
+            </NavLink>
+            <NavLink to="/settings" className="nav-link">
+              <SettingsIcon /> Settings
             </NavLink>
             <button className="nav-link" style={{ border: 0, background: 'none', textAlign: 'left' }} onClick={() => setPrefs({ theme: dark ? 'light' : 'dark' })}>
               {dark ? <Sun /> : <Moon />} {dark ? 'Light mode' : 'Dark mode'}
