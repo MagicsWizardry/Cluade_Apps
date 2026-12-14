@@ -18,6 +18,8 @@ interface UiPrefs {
   showIpaInGloss: boolean;
   glossScriptId: string;
   ttsSpeed: number;
+  /** Forms tables: hide rows, columns and tables whose forms don't exist */
+  hideBlank: boolean;
 }
 
 interface State {
@@ -49,7 +51,7 @@ interface State {
 }
 
 const PREFS_KEY = 'omnes-res:prefs';
-const defaultPrefs: UiPrefs = { inputMode: 'spelling', theme: 'auto', showIpaInGloss: false, glossScriptId: '', ttsSpeed: 130 };
+const defaultPrefs: UiPrefs = { inputMode: 'spelling', theme: 'auto', showIpaInGloss: false, glossScriptId: '', ttsSpeed: 130, hideBlank: false };
 function loadPrefs(): UiPrefs {
   try {
     return { ...defaultPrefs, ...JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}') };

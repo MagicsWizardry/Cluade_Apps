@@ -11,6 +11,7 @@ import { isVowel } from './ipa';
 import { syllabify } from './phonotactics';
 import { applyRules, splitRules } from './rules';
 import { BASE_VOWEL, GENDERED_VOWEL } from './types';
+import { englishParticiple } from './english';
 import type {
   Bundle,
   Category,
@@ -20,6 +21,7 @@ import type {
   InflectionRule,
   LanguageDoc,
   Operation,
+  ParticipleDef,
   PartOfSpeech,
   FormGap,
   ID,
@@ -313,13 +315,93 @@ export function primaryGloss(w: Word): string {
 
 export interface LemmaContext {
   lang: LanguageDoc;
+  /** every word by id, including the participles made from verbs ("verbId~participleId") */
   byId: Map<string, Word>;
   memo: Map<string, string>;
   inv: Inventory;
+  /** the participles of every verb, as adjective-like words */
+  participles: Word[];
 }
 
 export function lemmaContext(lang: LanguageDoc): LemmaContext {
-  return { lang, byId: new Map(lang.words.map((w) => [w.id, w])), memo: new Map(), inv: inventory(lang) };
+  const ctx: LemmaContext = { lang, byId: new Map(lang.words.map((w) => [w.id, w])), memo: new Map(), inv: inventory(lang), participles: [] };
+  if (lang.grammar.partsOfSpeech.some((p) => p.participles?.length))
+    for (const w of lang.words)
+      for (const d of posOfWord(lang, w)?.participles ?? []) {
+        const pw = participleWord(lang, w, d, ctx);
+        if (!pw) continue;
+        ctx.byId.set(pw.id, pw);
+        ctx.participles.push(pw);
+      }
+  return ctx;
+}
+
+// -------------------------------------------------------------- participles
+
+/** Separates a verb's id from its participle's in the participle's id and override keys. */
+export const PTCP = '~';
+const ptcpStems = new WeakMap<Word, Morpheme[]>();
+
+/** The participle's stem: the verb (or its named stem) with the participle's marker. */
+export function participleStem(lang: LanguageDoc, verb: Word, def: ParticipleDef, ctx: LemmaContext): { ipa: string; morphs: Morpheme[]; errors: string[] } {
+  const inv = ctx.inv;
+  const lemma = effectiveLemma(verb, ctx);
+  const cls = wordClass(lang, verb, inv);
+  const how = (cls && def.byClass?.[cls.id]) || def;
+  const segs = how.stem && cls ? stemFor(cls, how.stem, verb, lemma, lang, inv) : segment(lemma, inv);
+  let morphs: Morpheme[] = [{ segs, gloss: primaryGloss(verb), kind: 'stem' }];
+  const ph: Placeholders = { V: baseVowel(lemma, inv) };
+  if (cls?.vowel) ph.X = cls.vowel;
+  const errors = applyOperation(how.op, morphs, def.abbr, lang, inv, ph).map((e) => e.replace(/No gendered vowel.*$/, 'No conjugation vowel for {X}: set the vowel of this verb’s class under Grammar.'));
+  if (lang.grammar.sandhi.length) {
+    const r = runBoundary(lang.grammar.sandhi, morphs, lang, inv);
+    morphs = r.morphs;
+    errors.push(...r.errors);
+  }
+  morphs = morphs.filter((m) => m.segs.length > 0 || m.kind === 'stem');
+  return { ipa: join(flatten(morphs)), morphs, errors };
+}
+
+/** A verb's participle as an adjective-like word, declined with the participle's adjective class. */
+export function participleWord(lang: LanguageDoc, verb: Word, def: ParticipleDef, ctx: LemmaContext): Word | undefined {
+  const cls = def.declineAs ? lang.grammar.classes.find((c) => c.id === def.declineAs) : undefined;
+  if (!cls) return undefined;
+  const st = participleStem(lang, verb, def, ctx);
+  const prefix = `${PTCP}${def.id}:`;
+  const overrides: Record<string, string> = {};
+  for (const [k, v] of Object.entries(verb.overrides ?? {})) if (k.startsWith(prefix)) overrides[k.slice(prefix.length)] = v;
+  const w: Word = {
+    id: `${verb.id}${PTCP}${def.id}`,
+    lemma: st.ipa,
+    posId: cls.posId,
+    classId: cls.id,
+    meanings: [{ gloss: englishParticiple(primaryGloss(verb), def.english) }],
+    tags: verb.tags,
+    overrides,
+    stems: {},
+    origin: { type: 'root' },
+    participleOf: { verbId: verb.id, participleId: def.id },
+    created: verb.created,
+    updated: verb.updated,
+  };
+  ptcpStems.set(w, st.morphs);
+  return w;
+}
+
+/** Label for a form key, including a participle's ("~p1:case=acc" → "PTCP.PRS.ACT ACC"). */
+export function formKeyLabel(lang: LanguageDoc, verb: Word, key: string): string {
+  if (!key.startsWith(PTCP)) return bundleLabel(lang, parseBundleKey(key));
+  const [pid, rest] = key.slice(1).split(/:(.*)/s);
+  const d = posOfWord(lang, verb)?.participles?.find((x) => x.id === pid);
+  return [d?.abbr || 'PTCP', bundleLabel(lang, parseBundleKey(rest ?? ''))].filter(Boolean).join(' ');
+}
+
+/** The participle definition behind a participle word. */
+export function participleDef(lang: LanguageDoc, w: Word): ParticipleDef | undefined {
+  const p = w.participleOf;
+  if (!p) return undefined;
+  const verb = lang.words.find((x) => x.id === p.verbId);
+  return verb ? posOfWord(lang, verb)?.participles?.find((d) => d.id === p.participleId) : undefined;
 }
 
 /** Morphemes of a derived lemma from its source, using a derivation rule. */
@@ -466,7 +548,9 @@ export function inflect(lang: LanguageDoc, w: Word, b: Bundle, ctx?: LemmaContex
   b = reduceBundle(pos, { ...b, ...fixed });
   for (const k of Object.keys(fixed)) delete b[k];
   const full: Bundle = { ...b, ...fixed };
-  let morphs: Morpheme[] = [{ segs: segment(lemma, inv), gloss: primaryGloss(w), kind: 'stem' }];
+  // A participle starts from its marked stem (lar-an-), so its gloss shows the marker too.
+  const ps = ptcpStems.get(w);
+  let morphs: Morpheme[] = ps ? ps.map((m) => ({ ...m, segs: [...m.segs] })) : [{ segs: segment(lemma, inv), gloss: primaryGloss(w), kind: 'stem' }];
   let steps: HistoryStep[] = [];
   if (cls) {
     // Placeholders come from the dictionary form, once, before any affix: {V} = its last vowel,
@@ -475,7 +559,7 @@ export function inflect(lang: LanguageDoc, w: Word, b: Bundle, ctx?: LemmaContex
     if (cls.gendered) {
       const x = cls.gendered.vowels[full[cls.gendered.categoryId]];
       if (x) ph.X = x;
-    }
+    } else if (cls.vowel) ph.X = cls.vowel;
     for (const slot of cls.slots) {
       const cur = flatten(morphs).filter((s) => s !== '+');
       const rule = slot.rules.find((r) => whenMatches(r, full) && testCondition(r.condition, cur, inv));

@@ -99,6 +99,36 @@ export interface PartOfSpeech {
   gaps?: FormGap[];
   /** Values that remove other categories (e.g. mood = infinitive has no person or number). */
   switchOffs?: SwitchOff[];
+  /** Where each category goes in the Forms tables. Missing categories are placed automatically. */
+  layout?: Record<ID, LayoutPlace>;
+  /** Forms tables: add the inflection class to each table's title ("Indicative · Active · 2nd conjugation") */
+  layoutClassInTitle?: boolean;
+  /** Verbs: participles, part of each verb and declined like an adjective. */
+  participles?: ParticipleDef[];
+}
+
+/** Forms tables: down the side, across the top, stacked blocks inside a table, or one table each. */
+export type LayoutPlace = 'rows' | 'cols' | 'blocks' | 'tables';
+
+/**
+ * A participle of every verb (e.g. the present active participle): the verb's dictionary form (or a
+ * named stem) with a marker, then declined with an adjective class. {X} in the marker is the
+ * conjugation's vowel, {V} the verb's base vowel.
+ */
+export interface ParticipleDef {
+  id: ID;
+  name: string;
+  /** gloss for the marker, e.g. PTCP.PRS.ACT */
+  abbr: string;
+  /** English: "praising" (active: describes who does it) or "praised" (passive: what it's done to) */
+  english: 'ing' | 'ed';
+  op: Operation;
+  /** start from this named stem of the verb's class instead of the dictionary form */
+  stem?: ID;
+  /** a conjugation that makes it differently: class id → its own marker */
+  byClass?: Record<ID, { op: Operation; stem?: ID }>;
+  /** the adjective class it's declined with */
+  declineAs?: ID;
 }
 
 /**
@@ -197,6 +227,8 @@ export interface InflectionClass {
   gendered?: { categoryId: ID; vowels: Record<ID, string> };
   /** This class's own base-vowel key for fixed categories, instead of the part of speech's. */
   fixedKeys?: Record<ID, Record<ID, string[]>>;
+  /** The class's own vowel ({X} in affixes) when it has no gendered vowels, e.g. a conjugation's vowel. */
+  vowel?: string;
 }
 
 export interface DerivationRule {
@@ -277,6 +309,8 @@ export interface Syntax {
    * Missing: 'always' for the clause (or 'free' when wordOrder is 'free'), 'usually' for the rest.
    */
   orderStrength?: Partial<Record<'clause' | 'adjective' | 'genitive', { strength: OrderStrength; share?: number }>>;
+  /** Where participles go next to their noun. Missing: where adjectives go. */
+  participle?: 'before' | 'after';
   /** Categories an adjective agrees with its noun in. Missing: every category they share. */
   adjectiveAgreesWith?: ID[];
   /** Underlines in glossed sentences: by clause role, or by the values of one category (e.g. case). */
@@ -342,6 +376,8 @@ export interface Word {
   /** Named stems (StemDef id → IPA). */
   stems: Record<ID, string>;
   origin: WordOrigin;
+  /** Only on the participles the app makes from verbs (never stored): which verb and participle. */
+  participleOf?: { verbId: ID; participleId: ID };
   /** Verbs: whether it takes an object. Used by the sentence builder and generator. */
   valency?: 'intransitive' | 'transitive' | 'ditransitive' | 'either';
   /** Verbs: which case each argument takes, when it differs from the language's usual marking ("help": object = dative). */

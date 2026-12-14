@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { AlertTriangle, BookOpen, Plus, Search, Tags } from 'lucide-react';
-import { bundleLabel, dictionaryEntries, inventory, parseBundleKey, searchDictionary, validate, type Word } from '../../engine';
+import { dictionaryEntries, formKeyLabel, inventory, searchDictionary, validate, type Word } from '../../engine';
 import { useLang } from '../store';
 import { Empty, Seg, useDebounced } from '../components/ui';
 import { PlayButton } from '../components/lang';
@@ -127,7 +127,7 @@ export default function Dictionary() {
                       })}
                     </div>
                     <span className="gloss small">
-                      {h.via && <span className="chip tiny" style={{ height: 18, marginRight: 4 }}>{bundleLabel(lang, parseBundleKey(h.via))}</span>}
+                      {h.via && <span className="chip tiny" style={{ height: 18, marginRight: 4 }}>{formKeyLabel(lang, h.entry.word, h.via)}</span>}
                       {w.meanings.map((m) => m.gloss).filter(Boolean).join('; ') || <i className="faint">no meaning yet</i>}
                     </span>
                   </div>

@@ -5,7 +5,7 @@
  */
 import { expandKinds, fits, requirement, type MeaningRole } from './meanings';
 import { englishClause, englishNP, meaningOf, pronoun, sentenceCase, valueMeanings, type EnglishNP, type ValueMeaning } from './english';
-import { posCategories, primaryGloss } from './morphology';
+import { lemmaContext, participleDef, posCategories, primaryGloss } from './morphology';
 import { glossText } from './gloss';
 import { seededRng } from './phonotactics';
 import { buildClause, checkSentence, orderRule, resolveSyntax, type ClauseSpec, type PhraseSpec } from './syntax';
@@ -91,6 +91,8 @@ interface GenCtx {
   p: Pools;
   vm: Map<string, ValueMeaning>;
   syn: ReturnType<typeof resolveSyntax>;
+  /** the verbs' participles (adjective-like words) */
+  participles: Word[];
 }
 
 /** A noun phrase in both languages. */
@@ -125,6 +127,24 @@ function makeNP(g: GenCtx, o: { adjChance: number; maxAdj: number; possChance: n
     adjs.push(primaryGloss(a));
     ids.push(a.id);
   }
+  // Sometimes a participle: "the praising priest", "the praised gods". It must make sense with the
+  // noun: an active one needs a noun that can do the verb, a passive one a noun it can be done to.
+  if (g.participles.length && o.maxAdj > 0 && rng() < o.adjChance * 0.4) {
+    const ok = g.participles.filter((pw) => {
+      const v = lang.words.find((x) => x.id === pw.participleOf!.verbId);
+      const d = v && participleDef(lang, pw);
+      if (!v || !d || o.avoid.has(v.id)) return false;
+      const f = fits(lang, v, d.english === 'ing' ? 'subject' : 'object', n);
+      return f !== 'mismatch' && f !== 'wrong';
+    });
+    if (ok.length) {
+      const pw = pick(rng, ok);
+      o.avoid.add(pw.participleOf!.verbId);
+      mods.push({ wordId: pw.id });
+      adjs.push(primaryGloss(pw));
+      ids.push(pw.participleOf!.verbId);
+    }
+  }
   let possessor: PhraseSpec | undefined;
   let possEn: string | undefined;
   if (g.syn.roleMarking.possessor && rng() < o.possChance) {
@@ -150,6 +170,7 @@ function makeClause(g: GenCtx, type: SentenceType): { spec: ClauseSpec; english:
   const transitive = p.transitive.length && (!p.intransitive.length || rng() < 0.55);
   const verb = choose(rng, transitive ? p.transitive : p.intransitive, p);
   if (!verb) return null;
+  avoid.add(verb.id); // no "the praising man praises"
   const ids = [verb.id];
   const vpos = lang.grammar.partsOfSpeech.find((x) => x.id === verb.posId);
   const vcats = posCategories(lang, vpos);
@@ -235,7 +256,12 @@ export function generatePairs(lang: LanguageDoc, settings: Partial<GeneratorSett
   const s = { ...defaultGeneratorSettings(), ...settings };
   const rng = seededRng(s.seed);
   const syn = resolveSyntax(lang);
-  const g: GenCtx = { lang, rng, p: pools(lang, s.topicTagIds), vm: valueMeanings(lang), syn };
+  const participles = lemmaContext(lang).participles.filter((w) => {
+    const v = lang.words.find((x) => x.id === w.participleOf?.verbId);
+    // English puts a one-word participle before the noun ("the singing bird"); multi-word glosses would read oddly
+    return v && /^(to\s+)?\S+$/i.test(primaryGloss(v));
+  });
+  const g: GenCtx = { lang, rng, p: pools(lang, s.topicTagIds), vm: valueMeanings(lang), syn, participles };
   const connectors = (s.connectorWordIds.length ? s.connectorWordIds : syn.connectorWordIds).map((id) => lang.words.find((w) => w.id === id)).filter((w): w is Word => !!w);
   const types = Object.entries(s.typeWeights).filter(([, w]) => (w ?? 0) > 0) as [SentenceType, number][];
   if (!types.length || !g.p.nouns.length || !(g.p.transitive.length + g.p.intransitive.length)) return [];

@@ -39,7 +39,8 @@ export function formIndex(lang: LanguageDoc): FormIndex {
   };
   // Forms that don't exist are still recognised (so the checker can say so), after every real reading.
   const gaps: FormEntry[] = [];
-  for (const w of lang.words) {
+  // Participles ("verbId~participleId") are indexed with their own forms, as forms of their verb.
+  for (const w of [...lang.words, ...ctx.participles]) {
     const lemma = effectiveLemma(w, ctx);
     const cells = paradigm(lang, w, ctx);
     for (const c of cells) {
@@ -49,7 +50,7 @@ export function formIndex(lang: LanguageDoc): FormIndex {
       }
       add({ wordId: w.id, ipa: c.form.ipa, bundle: c.bundle, key: c.key, morphemes: c.form.morphemes });
     }
-    if (!cells.some((c) => c.form.ipa === lemma))
+    if (!w.participleOf && !cells.some((c) => c.form.ipa === lemma))
       add({ wordId: w.id, ipa: lemma, bundle: null, key: '', morphemes: [{ segs: segment(lemma, inv), gloss: primaryGloss(w), kind: 'stem' }] });
   }
   for (const g of gaps) add(g);

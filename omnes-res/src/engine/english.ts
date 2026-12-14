@@ -74,8 +74,32 @@ function pastOf(v: string): string {
   if (PAST[v]) return PAST[v];
   if (v.endsWith('e')) return v + 'd';
   if (/[^aeiou]y$/.test(v)) return v.slice(0, -1) + 'ied';
-  if (/^[^aeiou]*[aeiou][bdgmnprt]$/.test(v) && v.length <= 4) return v + v.slice(-1) + 'ed';
+  if (doubles(v)) return v + v.slice(-1) + 'ed';
   return v + 'ed';
+}
+
+/** Past participles that differ from the past tense. */
+export const PAST_PARTICIPLE: Record<string, string> = {
+  be: 'been', do: 'done', go: 'gone', see: 'seen', sing: 'sung', take: 'taken', give: 'given', know: 'known', eat: 'eaten', drink: 'drunk', run: 'run',
+  speak: 'spoken', write: 'written', fall: 'fallen', fly: 'flown', swim: 'swum', break: 'broken', forget: 'forgotten', get: 'gotten', grow: 'grown', hide: 'hidden',
+  ride: 'ridden', rise: 'risen', steal: 'stolen', throw: 'thrown', wake: 'woken', wear: 'worn', begin: 'begun', bite: 'bitten', blow: 'blown', choose: 'chosen',
+  draw: 'drawn', drive: 'driven', forgive: 'forgiven', freeze: 'frozen', lie: 'lain', ring: 'rung', shake: 'shaken', sink: 'sunk', slay: 'slain', spring: 'sprung',
+  swear: 'sworn', tear: 'torn', weave: 'woven', become: 'become', bear: 'borne', come: 'come', show: 'shown', sew: 'sewn', mow: 'mown', strive: 'striven',
+};
+
+const doubles = (v: string) => /^[^aeiou]*[aeiou][bdgmnprt]$/.test(v) && v.length <= 4;
+
+/** "to praise" → "praising" (ing) or "praised" (ed); keeps particles: "look at" → "looked at". */
+export function englishParticiple(gloss: string, kind: 'ing' | 'ed'): string {
+  const { head: v, rest } = splitVerb(gloss);
+  let out: string;
+  if (kind === 'ed') out = PAST_PARTICIPLE[v] ?? pastOf(v);
+  else if (v === 'be' || v === 'see' || v === 'flee' || v === 'agree') out = v + 'ing';
+  else if (v.endsWith('ie')) out = v.slice(0, -2) + 'ying';
+  else if (/[^aeiouy]e$/.test(v) || /[^e]ue$/.test(v)) out = v.slice(0, -1) + 'ing';
+  else if (doubles(v)) out = v + v.slice(-1) + 'ing';
+  else out = v + 'ing';
+  return rest ? `${out} ${rest}` : out;
 }
 
 function thirdOf(v: string): string {

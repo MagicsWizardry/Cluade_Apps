@@ -833,6 +833,16 @@ table.tbl {
   color: var(--text-2);
   white-space: nowrap;
 }
+.paradigm tr.block-head th {
+  background: var(--bg-2);
+  color: var(--text);
+  font-size: 0.82rem;
+  font-weight: 680;
+  text-align: left;
+}
+.paradigm.compact {
+  border-top: 1px solid var(--line);
+}
 .paradigm td.cell {
   cursor: pointer;
   min-width: 96px;

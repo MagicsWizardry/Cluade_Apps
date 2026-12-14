@@ -1,6 +1,6 @@
 /** Dictionary search in both directions. */
 import { formIndex } from './gloss';
-import { effectiveLemma, lemmaContext } from './morphology';
+import { effectiveLemma, lemmaContext, PTCP } from './morphology';
 import { collationKey, compareKeys, fold, read, spell } from './orthography';
 import type { LanguageDoc, Word } from './types';
 
@@ -90,9 +90,11 @@ export function searchDictionary(lang: LanguageDoc, o: SearchOptions): SearchHit
     const allowed = new Set(filtered.map((e) => e.word.id));
     for (const f of found ?? []) {
       if (f.gap) continue;
-      if (!allowed.has(f.wordId) || hits.some((h) => h.entry.word.id === f.wordId)) continue;
-      const entry = entries.find((e) => e.word.id === f.wordId);
-      if (entry) hits.push({ entry, score: 80, via: f.key });
+      // a participle's form is found under its verb
+      const [wid, ptcp] = f.wordId.split(PTCP);
+      if (!allowed.has(wid) || hits.some((h) => h.entry.word.id === wid)) continue;
+      const entry = entries.find((e) => e.word.id === wid);
+      if (entry) hits.push({ entry, score: 80, via: ptcp ? `${PTCP}${ptcp}:${f.key}` : f.key });
     }
   }
   hits.sort((a, b) => b.score - a.score || compareKeys(a.entry.key, b.entry.key));

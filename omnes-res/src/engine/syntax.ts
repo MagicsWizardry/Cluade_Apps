@@ -4,8 +4,9 @@
  * settings. This is what lets an AI choose words and structure while the
  * engine makes and checks every form.
  */
+import { englishParticiple } from './english';
 import { describeNoun, describeRequirement, fits, markKey, requirement, type MeaningRole } from './meanings';
-import { bundleLabel, reduceBundle, effectiveLemma, fixedCategoryIds, fixedValues, inflect, lemmaContext, posCategories, primaryGloss, type LemmaContext } from './morphology';
+import { bundleLabel, reduceBundle, effectiveLemma, fixedCategoryIds, fixedValues, inflect, lemmaContext, participleDef, posCategories, primaryGloss, type LemmaContext } from './morphology';
 import { glossLines, glossText, type FormEntry } from './gloss';
 import { spell } from './orthography';
 import { searchDictionary } from './search';
@@ -89,6 +90,9 @@ export function resolveSyntax(lang: LanguageDoc): ResolvedSyntax {
   };
 }
 
+/** Where participles go: their own setting, or where adjectives go. */
+export const participleSide = (syn: Syntax): 'before' | 'after' => syn.participle ?? syn.adjective;
+
 export type WordKind = 'noun' | 'verb' | 'adjective' | 'adverb' | 'particle' | 'adposition' | 'other';
 
 export function kindOf(syn: ResolvedSyntax, posId: ID): WordKind {
@@ -156,6 +160,7 @@ export interface ClauseSpec {
   /** Use this order instead of the language's usual one (the generator varies it in freer languages). */
   order?: 'SOV' | 'SVO' | 'VSO' | 'VOS' | 'OVS' | 'OSV';
   adjective?: 'before' | 'after';
+  participle?: 'before' | 'after';
   genitive?: 'before' | 'after';
 }
 
@@ -211,12 +216,16 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
     if (!w) return null;
     const bundle = completeBundle(lang, w, { ...(p.bundle ?? {}), ...(marking ?? (role === 'complement' ? {} : syn.roleMarking[role]) ?? {}) });
     const head = buildWord(lang, ctx, w, bundle, role, errors);
-    const mods = (p.modifiers ?? []).flatMap((m) => {
-      const mw = get(m.wordId);
-      return mw ? [buildWord(lang, ctx, mw, agreeWith(lang, mw, bundle, m.bundle), 'modifier', errors)] : [];
-    });
+    const mods = (ptcp: boolean) =>
+      (p.modifiers ?? []).flatMap((m) => {
+        const mw = get(m.wordId);
+        return mw && !!mw.participleOf === ptcp ? [buildWord(lang, ctx, mw, agreeWith(lang, mw, bundle, m.bundle), 'modifier', errors)] : [];
+      });
     const poss = p.possessor ? phrase(p.possessor, 'possessor') : null;
-    let words = (spec.adjective ?? syn.adjective) === 'before' ? [...mods, head] : [head, ...mods];
+    const adjSide = spec.adjective ?? syn.adjective;
+    const ptcpSide = spec.participle ?? syn.participle ?? adjSide;
+    let words = adjSide === 'before' ? [...mods(false), head] : [head, ...mods(false)];
+    words = ptcpSide === 'before' ? [...mods(true), ...words] : [...words, ...mods(true)];
     if (poss) words = (spec.genitive ?? syn.genitive) === 'before' ? [...poss.words, ...words] : [...words, ...poss.words];
     return { words, bundle };
   };
@@ -597,7 +606,8 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     roles.set(a.tok, 'modifier');
     const cats = posCategories(lang, posOf(lang, a.word)).filter((c) => !syn.adjectiveAgreesWith || syn.adjectiveAgreesWith.includes(c.id));
     const mismatches = (n: Choice) => cats.filter((c) => n.bundle[c.id] && a.bundle[c.id] !== n.bundle[c.id]);
-    const sideOk = (n: Choice) => (syn.adjective === 'after' ? n.tok < a.tok : n.tok > a.tok);
+    const side = a.word.participleOf ? participleSide(syn) : syn.adjective;
+    const sideOk = (n: Choice) => (side === 'after' ? n.tok < a.tok : n.tok > a.tok);
     const dist = (n: Choice) => Math.abs(n.tok - a.tok);
     // Best noun: agrees, then on the usual side, then nearest.
     const pool = comparatives.includes(a) ? nouns.filter((n) => !standards.some((s) => s.n === n)) : nouns;
@@ -620,7 +630,35 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     }
     const sev = orderSeverity(adjRule.strength);
     if (!sideOk(head) && sev)
-      issues.push({ severity: sev, kind: 'order', token: a.tok, message: `In ${name}, adjectives ${adjRule.strength === 'always' ? 'come' : 'usually come'} ${syn.adjective} the noun they describe.` });
+      issues.push({
+        severity: sev,
+        kind: 'order',
+        token: a.tok,
+        message: `In ${name}, ${a.word.participleOf ? 'participles' : 'adjectives'} ${adjRule.strength === 'always' ? 'come' : 'usually come'} ${a.word.participleOf ? participleSide(syn) : syn.adjective} the noun they describe.`,
+      });
+    // A participle's noun must make sense with its verb: "praising" needs someone who can praise,
+    // "praised" something that can be praised.
+    const pv = a.word.participleOf && ctx.byId.get(a.word.participleOf.verbId);
+    const pd = pv && participleDef(lang, a.word);
+    if (pv && pd) {
+      const role: MeaningRole = pd.english === 'ing' ? 'subject' : 'object';
+      const f = fits(lang, pv, role, head.word);
+      if (f === 'mismatch' || f === 'wrong') {
+        const req = describeRequirement(lang, requirement(pv, role));
+        const ag = words(a);
+        const ng = words(head);
+        issues.push({
+          severity: f === 'wrong' ? 'error' : 'warning',
+          kind: 'meaning',
+          token: a.tok,
+          message:
+            f === 'wrong'
+              ? `You marked “${ng}” with “${ag}” as a mistake.`
+              : `“${ag}” goes with something that can ${role === 'subject' ? primaryGloss(pv).replace(/^to\s+/i, '') : 'be ' + englishParticiple(primaryGloss(pv), 'ed')} (${req}); “${ng}” is ${describeNoun(lang, head.word)}.`,
+          meaning: { key: markKey(pv.id, role, head.word.id), verbId: pv.id, nounId: head.word.id, role, marked: f === 'wrong' ? 'wrong' : undefined },
+        });
+      }
+    }
   }
 
   // 7. Comparison: the standard links to the comparative; its case is checked.
@@ -843,6 +881,13 @@ export function grammarSummary(lang: LanguageDoc, opts: { maxWords?: number } = 
       if (!when.length || !off.length) continue;
       const what = when.map(([c, vs]) => vs.map((v) => g.categories.find((x) => x.id === c)?.values.find((x) => x.id === v)?.name ?? v).join(' or ')).join(', ');
       lines.push(`  - The ${what} form has no ${off.join(' or ').toLowerCase()}: one form, glossed without them.`);
+    }
+    for (const d of p.participles ?? []) {
+      const cls = g.classes.find((c) => c.id === d.declineAs);
+      const op = d.op.type === 'infix' ? `infix “${d.op.affix}”` : `${d.op.type} “${d.op.affix ?? ''}”`;
+      lines.push(
+        `  - ${d.name[0].toUpperCase() + d.name.slice(1)} (${d.abbr}, English “-${d.english}”): the ${p.name.toLowerCase()} with ${op}${/\{X\}/.test(d.op.affix ?? '') ? ' ({X} = the conjugation’s vowel)' : ''}, declined like ${cls?.name ?? 'an adjective'}; it agrees with its noun like an adjective and comes ${participleSide(syn)} it.`,
+      );
     }
     for (const id of fixedCategoryIds(p)) {
       const c = g.categories.find((x) => x.id === id);
