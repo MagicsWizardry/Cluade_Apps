@@ -1,4 +1,4 @@
-import { posCategories, primaryGloss, resolveSyntax, spell, type ComparisonRule, type LanguageDoc } from '../../engine';
+import { infinitiveBundle, posCategories, primaryGloss, resolveSyntax, spell, type Category, type ComparisonRule, type LanguageDoc, type TensePair } from '../../engine';
 import { update } from '../store';
 import { Field, Seg } from './ui';
 import { editSyntax } from './Structure';
@@ -68,10 +68,166 @@ export function ClauseRules({ lang }: { lang: LanguageDoc }) {
                 ))}
               </div>
             ))}
+            {w.meanings.map((m, mi) => (
+              <details key={'tp' + mi} className="stack tight" open={!!m.tensePairs?.pairs.length}>
+                <summary className="small">Tense pairs{w.meanings.length > 1 ? ` for “${m.gloss || '…'}”` : ''} (for “if” clauses; replaces the sequence of tenses)</summary>
+                <TensePairs
+                  cats={verbCats}
+                  value={m.tensePairs}
+                  label={`Tense pairs for ${primaryGloss(w)}`}
+                  onChange={(v) =>
+                    update((d) => {
+                      const mm = d.words.find((x) => x.id === w.id)?.meanings[mi];
+                      if (mm) mm.tensePairs = v;
+                    })
+                  }
+                />
+              </details>
+            ))}
             <span className="hint">Add meanings (like “so that” and “as”) in the word’s dictionary entry.</span>
           </div>
         ))}
+      {verbCats.length > 0 && <Sequence lang={lang} cats={verbCats} />}
       <Comparison lang={lang} />
+    </div>
+  );
+}
+
+/** Which tense a clause may use after each tense of its main verb. */
+function TensePairs({ cats, value, onChange, label }: { cats: Category[]; value?: { tense: string; pairs: TensePair[] }; onChange: (v: { tense: string; pairs: TensePair[] } | undefined) => void; label: string }) {
+  const guess = cats.find((c) => /tense/i.test(c.name)) ?? cats[0];
+  const tense = cats.find((c) => c.id === value?.tense) ?? guess;
+  const pairs = value?.pairs ?? [];
+  const set = (ps: TensePair[], t = tense.id) => onChange(ps.length ? { tense: t, pairs: ps } : undefined);
+  const flip = (list: string[], v: string) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
+  return (
+    <div className="stack tight" aria-label={label}>
+      <div className="row">
+        <span className="small muted">Category</span>
+        <select className="input sm" style={{ width: 'auto' }} aria-label="Tense category" value={tense.id} onChange={(e) => set(pairs.map(() => ({ main: [], sub: [] })), e.target.value)}>
+          {cats.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+      </div>
+      {pairs.map((p, i) => (
+        <div key={i} className="rule-row stack tight">
+          <div className="row" style={{ gap: 4 }}>
+            <span className="small" style={{ width: 120 }}>
+              After a main verb in
+            </span>
+            {tense.values.map((v) => (
+              <button key={v.id} className={'chip' + (p.main.includes(v.id) ? ' on' : '')} aria-pressed={p.main.includes(v.id)} onClick={() => set(pairs.map((x, k) => (k === i ? { ...x, main: flip(x.main, v.id) } : x)))}>
+                {v.name}
+              </button>
+            ))}
+          </div>
+          <div className="row" style={{ gap: 4 }}>
+            <span className="small" style={{ width: 120 }}>
+              the clause uses
+            </span>
+            {tense.values.map((v) => (
+              <button key={v.id} className={'chip' + (p.sub.includes(v.id) ? ' on' : '')} aria-pressed={p.sub.includes(v.id)} onClick={() => set(pairs.map((x, k) => (k === i ? { ...x, sub: flip(x.sub, v.id) } : x)))}>
+                {v.name}
+              </button>
+            ))}
+            <button className="btn ghost sm" onClick={() => set(pairs.filter((_, k) => k !== i))}>
+              Remove
+            </button>
+          </div>
+        </div>
+      ))}
+      <div>
+        <button className="btn sm" onClick={() => set([...pairs, { main: [], sub: [] }])}>
+          + Pair
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** The infinitive's form, and the sequence of tenses: one table for every dependent clause. */
+function Sequence({ lang, cats }: { lang: LanguageDoc; cats: Category[] }) {
+  const syn = resolveSyntax(lang);
+  const seq = syn.sequence;
+  const inf = infinitiveBundle(lang, syn);
+  const flip = (list: string[] | undefined, v: string) => ((list ?? []).includes(v) ? (list ?? []).filter((x) => x !== v) : [...(list ?? []), v]);
+  return (
+    <div className="stack tight" style={{ borderTop: '1px solid var(--border)', paddingTop: 12 }}>
+      <h3>Verbs that take a clause</h3>
+      <p className="hint">
+        Mark a verb in its dictionary entry (“Cases it takes”) as taking accusative + infinitive (“say”), an indirect question (“ask”) or an infinitive (“want”). Say here which form is the infinitive.
+      </p>
+      <Field label="The infinitive is">
+        <select
+          className="input sm"
+          aria-label="The infinitive is"
+          value={inf ? Object.entries(inf).map(([c, v]) => `${c}=${v}`)[0] : ''}
+          onChange={(e) =>
+            editSyntax((s) => {
+              const [c, v] = e.target.value.split('=');
+              s.infinitive = c && v ? { [c]: v } : undefined;
+            })
+          }
+        >
+          <option value="">not set</option>
+          {cats.flatMap((c) =>
+            c.values.map((v) => (
+              <option key={c.id + v.id} value={`${c.id}=${v.id}`}>
+                {c.name}: {v.name}
+              </option>
+            )),
+          )}
+        </select>
+      </Field>
+      <h3>Sequence of tenses</h3>
+      <p className="hint">
+        Which tense a dependent clause may use after each tense of its main verb, like Latin: after a present, a present or perfect subjunctive; after a past, an imperfect or pluperfect. One table for
+        every dependent clause (joining words, relative clauses, indirect questions). Joining words with their own tense pairs above use those instead.
+      </p>
+      <div className="row" style={{ gap: 4 }}>
+        <span className="small" style={{ width: 120 }}>
+          Only when its verb is
+        </span>
+        {cats
+          .filter((c) => c.id !== seq?.tense)
+          .flatMap((c) =>
+            c.values.map((v) => {
+              const on = !!seq?.when?.[c.id]?.includes(v.id);
+              return (
+                <button
+                  key={c.id + v.id}
+                  className={'chip' + (on ? ' on' : '')}
+                  aria-pressed={on}
+                  disabled={!seq}
+                  onClick={() =>
+                    editSyntax((s) => {
+                      if (!s.sequence) return;
+                      const w = { ...(s.sequence.when ?? {}) };
+                      w[c.id] = flip(w[c.id], v.id);
+                      if (!w[c.id].length) delete w[c.id];
+                      s.sequence.when = Object.keys(w).length ? w : undefined;
+                    })
+                  }
+                >
+                  {v.name}
+                </button>
+              );
+            }),
+          )}
+      </div>
+      <TensePairs
+        cats={cats}
+        value={seq}
+        label="Sequence of tenses"
+        onChange={(v) =>
+          editSyntax((s) => {
+            s.sequence = v ? { ...v, when: s.sequence?.when } : undefined;
+          })
+        }
+      />
     </div>
   );
 }

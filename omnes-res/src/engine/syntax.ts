@@ -345,6 +345,8 @@ export interface CheckedToken {
   bundle?: Bundle;
   /** readings the word could have; the chosen one is first */
   readings: number;
+  /** a clitic split off the word before or after it */
+  clitic?: 'before' | 'after';
 }
 
 /** "this word depends on that one": an adjective on its noun, a genitive on its owner, an argument on its verb. */
@@ -885,7 +887,7 @@ export function checkSentence(lang: LanguageDoc, text: string, choices: Record<n
   const ctx = lemmaContext(lang);
   const toks = glossText(lang, text);
   const issues: SentenceIssue[] = [];
-  const tokens: CheckedToken[] = toks.map((t) => ({ text: t.text, readings: t.readings.length }));
+  const tokens: CheckedToken[] = toks.map((t) => ({ text: t.text, readings: t.readings.length, ...(t.clitic ? { clitic: t.clitic } : {}) }));
 
   toks.forEach((t, i) => {
     if (!t.text) return;

@@ -11,7 +11,7 @@ import { confirmDialog, Field, Modal, TextInput } from '../components/ui';
 import { PlayButton, Recordings, ScriptText, SoundInput, WordPicker } from '../components/lang';
 import { ParadigmTable } from '../components/Paradigm';
 import { newDerivedWord } from './WordBuilding';
-import { ancestry, autoClassId, defaultClassId, fixedInfo, reflexes, resolveSyntax, syllableCount, wordClass, type Word as W } from '../../engine';
+import { ancestry, autoClassId, defaultClassId, fixedInfo, infinitiveBundle, reflexes, resolveSyntax, syllableCount, wordClass, type Word as W } from '../../engine';
 import { useFamilyDocs, useProjectLanguages } from '../family';
 import { MeaningFields } from '../components/Meanings';
 
@@ -33,9 +33,9 @@ function CaseFrame({ word, edit }: { word: W; edit: (fn: (w: W) => void) => void
           .join(' ')
       : 'not marked';
   return (
-    <details className="case-frame" open={!!word.caseFrame && Object.keys(word.caseFrame).length > 0}>
-      <summary className="label">Cases it takes{word.caseFrame && Object.keys(word.caseFrame).length ? ' (its own)' : ''}</summary>
-      <p className="hint">Only for verbs that differ from the usual marking, e.g. a verb whose object is in the dative.</p>
+    <details className="case-frame" open={(!!word.caseFrame && Object.keys(word.caseFrame).length > 0) || !!word.complement}>
+      <summary className="label">Cases it takes{(word.caseFrame && Object.keys(word.caseFrame).length) || word.complement ? ' (its own)' : ''}</summary>
+      <p className="hint">Only for verbs that differ from the usual marking, e.g. a verb whose object is in the dative (“trust”), or one that takes a clause.</p>
       {roles.map(([role, name]) => {
         if (role !== 'subject' && word.valency === 'intransitive') return null;
         const own = word.caseFrame?.[role];
@@ -71,7 +71,105 @@ function CaseFrame({ word, edit }: { word: W; edit: (fn: (w: W) => void) => void
           </div>
         );
       })}
+      <ClauseFrame word={word} edit={edit} nounCats={nounCats} />
     </details>
+  );
+}
+
+/** A clause the verb takes as its object: accusative + infinitive, an indirect question, or an infinitive. */
+function ClauseFrame({ word, edit, nounCats }: { word: W; edit: (fn: (w: W) => void) => void; nounCats: { id: string; name: string; values: { id: string; name: string }[] }[] }) {
+  const lang = useLang();
+  const syn = resolveSyntax(lang);
+  const verbPos = lang.grammar.partsOfSpeech.find((p) => p.id === syn.posMap.verb);
+  const verbCats = lang.grammar.categories.filter((c) => verbPos?.categoryIds.includes(c.id));
+  const comp = word.complement;
+  const inf = infinitiveBundle(lang, syn);
+  const set = (fn: (c: NonNullable<W['complement']>) => void) =>
+    edit((w) => {
+      if (w.complement) fn(w.complement);
+    });
+  return (
+    <div className="stack tight" style={{ marginTop: 8 }}>
+      <div className="row nowrap">
+        <span className="small" style={{ width: 120, flex: 'none' }}>
+          Takes a clause
+        </span>
+        <select
+          className="input sm"
+          aria-label="Takes a clause"
+          value={comp?.type ?? ''}
+          onChange={(e) =>
+            edit((w) => {
+              const t = e.target.value as '' | 'accInf' | 'question' | 'infinitive';
+              w.complement = t ? { type: t } : undefined;
+            })
+          }
+        >
+          <option value="">no</option>
+          <option value="accInf">accusative + infinitive (“say”, “think” that…)</option>
+          <option value="question">an indirect question (“ask” what…)</option>
+          <option value="infinitive">an infinitive (“want” to…)</option>
+        </select>
+      </div>
+      {comp && comp.type !== 'question' && !inf && (
+        <p className="hint" style={{ color: "var(--bad)" }}>Set which form is the infinitive under Grammar → Syntax → Clause rules (“The infinitive is”).</p>
+      )}
+      {comp?.type === 'accInf' && (
+        <div className="row nowrap">
+          <span className="small" style={{ width: 120, flex: 'none' }}>
+            Its subject is in
+          </span>
+          <select
+            className="input sm"
+            aria-label="Case of the infinitive's subject"
+            value={comp.subjectCase ? Object.entries(comp.subjectCase).map(([c, v]) => `${c}=${v}`)[0] : ''}
+            onChange={(e) =>
+              set((c) => {
+                const [k, v] = e.target.value.split('=');
+                c.subjectCase = k && v ? { [k]: v } : undefined;
+              })
+            }
+          >
+            <option value="">the object case</option>
+            {nounCats.map((c) =>
+              c.values.map((v) => (
+                <option key={c.id + v.id} value={`${c.id}=${v.id}`}>
+                  {c.name}: {v.name}
+                </option>
+              )),
+            )}
+          </select>
+        </div>
+      )}
+      {comp?.type === 'question' && (
+        <div className="row nowrap">
+          <span className="small" style={{ width: 120, flex: 'none' }}>
+            Its verb is in
+          </span>
+          <select
+            className="input sm"
+            aria-label="Verb form of the question"
+            value={Object.entries(comp.needs ?? {}).flatMap(([c, vs]) => vs.map((v) => `${c}=${v}`))[0] ?? ''}
+            onChange={(e) =>
+              set((c) => {
+                const [k, v] = e.target.value.split('=');
+                c.needs = k && v ? { [k]: [v] } : undefined;
+              })
+            }
+          >
+            <option value="">any form</option>
+            {verbCats.map((c) =>
+              c.values.map((v) => (
+                <option key={c.id + v.id} value={`${c.id}=${v.id}`}>
+                  {c.name}: {v.name}
+                </option>
+              )),
+            )}
+          </select>
+        </div>
+      )}
+      {comp?.type === 'question' && <p className="hint">The question starts with a question word: mark those words as “Question word” in their own entry.</p>}
+    </div>
   );
 }
 
@@ -454,6 +552,22 @@ export function WordEditor({ word, onBack }: { word: Word; onBack?: () => void }
                 <option value="transitive">yes (“see something”)</option>
                 <option value="intransitive">no (“sleep”)</option>
                 <option value="ditransitive">two (“give someone something”)</option>
+              </select>
+            </Field>
+          )}
+          <Field label="Written joined to" hint="A clitic like -que (and) or -ne (question) is written onto its neighbour">
+            <select className="input" aria-label="Written joined to" value={word.clitic ?? ''} onChange={(e) => edit((w) => void (w.clitic = (e.target.value || undefined) as W['clitic']))}>
+              <option value="">nothing (a separate word)</option>
+              <option value="before">the word before it (puella-que)</option>
+              <option value="after">the word after it</option>
+            </select>
+          </Field>
+          {word.posId !== resolveSyntax(lang).posMap.verb && (
+            <Field label="Special word" hint="Relative pronouns start a clause and agree with their noun; question words can start an indirect question">
+              <select className="input" aria-label="Special word" value={word.special ?? ''} onChange={(e) => edit((w) => void (w.special = (e.target.value || undefined) as W['special']))}>
+                <option value="">no</option>
+                <option value="relative">relative pronoun (who, which)</option>
+                <option value="question">question word (what? where?)</option>
               </select>
             </Field>
           )}

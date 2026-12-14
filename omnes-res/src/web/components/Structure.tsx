@@ -37,6 +37,9 @@ const LINK_LABEL: Record<ParseLink['type'], string> = {
   adposition: 'prep',
   clause: 'clause',
   comparison: 'than',
+  complement: 'comp',
+  relative: 'rel',
+  and: 'and',
 };
 
 export const editSyntax = (fn: (s: Draft<Syntax>) => void, key?: string) =>
@@ -128,10 +131,11 @@ export function StructureView({ lang, result, onChoose, compact }: { lang: Langu
               const color = keyed.get(l.type)?.color;
               return (
                 <g key={k} style={color ? { color } : undefined} className="arc">
-                  <path d={`M${x1},${y} C${x1},${y - h} ${x2},${y - h} ${x2},${y}`} fill="none" stroke="currentColor" strokeWidth="1.2" />
+                  <path d={`M${x1},${y} C${x1},${y - h} ${x2},${y - h} ${x2},${y}`} fill="none" stroke="currentColor" strokeWidth="1.2" strokeDasharray={l.shared ? '3 3' : undefined} />
                   <circle cx={x2} cy={y - 1} r={2.6} fill="currentColor" />
                   <text x={(x1 + x2) / 2} y={y - h * 0.75 - 2} textAnchor="middle" className="arc-label">
                     {LINK_LABEL[l.type]}
+                    {l.shared ? ' (shared)' : ''}
                   </text>
                 </g>
               );
@@ -141,7 +145,7 @@ export function StructureView({ lang, result, onChoose, compact }: { lang: Langu
           {words.map(({ t, i }) => (
             <span key={i} className="structure-word" data-tok={i} title={t.role ? ROLE_NAMES[t.role] ?? 'describes a noun' : undefined}>
               <span className={'lang sw' + (t.wordId ? '' : ' unknown')} style={decoration(styleFor(lang, keyed, t.role, t.bundle))}>
-                {t.text}
+                {t.clitic === 'before' ? '-' + t.text : t.clitic === 'after' ? t.text + '-' : t.text}
               </span>
               {!compact && <span className="sg mono">{t.gloss || '?'}</span>}
             </span>

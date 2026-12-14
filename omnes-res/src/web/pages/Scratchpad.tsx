@@ -1,7 +1,8 @@
 import { useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Copy, Plus, ScrollText, Trash2, Search } from 'lucide-react';
-import { checkSentence, PTCP, glossLines, glossText, readingLabel, searchDictionary, uid, type GlossToken, type LanguageDoc } from '../../engine';
+import { Copy, Plus, ScrollText, Trash2, Search, Table2, X } from 'lucide-react';
+import { checkSentence, PTCP, effectiveLemma, glossLines, glossText, lemmaContext, primaryGloss, readingLabel, searchDictionary, spell, uid, type GlossToken, type LanguageDoc } from '../../engine';
+import { ParadigmTable } from '../components/Paradigm';
 import { toast, update, useLang, useStore } from '../store';
 import { confirmDialog, Empty, TextInput, useDebounced } from '../components/ui';
 import { insertText, ScriptText } from '../components/lang';
@@ -38,6 +39,35 @@ function plainGloss(lang: LanguageDoc, rows: Row[], choices: Record<number, numb
     .join('\n\n');
 }
 
+/** A word's forms table, shown beside the text so its endings can be checked without leaving the page. */
+function FormsPreview({ lang, wordId, onClose }: { lang: LanguageDoc; wordId: string; onClose: () => void }) {
+  const ctx = useMemo(() => lemmaContext(lang), [lang]);
+  const prefs = useStore((s) => s.prefs);
+  const w = ctx.byId.get(wordId);
+  if (!w) return null;
+  const dictId = wordId.split(PTCP)[0];
+  return (
+    <div className="card stack forms-preview" aria-label="Forms preview">
+      <div className="row nowrap">
+        <div className="grow">
+          <h3>
+            <span className="lang">{spell(effectiveLemma(w, ctx), lang.orthography)}</span> <span className="muted" style={{ fontWeight: 400 }}>“{primaryGloss(w)}”</span>
+          </h3>
+          <Link className="small" to={`/l/${lang.id}/dictionary/${dictId}`}>
+            Open in dictionary
+          </Link>
+        </div>
+        <button className="btn ghost icon" aria-label="Close forms" onClick={onClose}>
+          <X />
+        </button>
+      </div>
+      <div className="scroll-x">
+        <ParadigmTable lang={lang} word={w} showIpa={false} checkPhonology={false} hideBlank={prefs.hideBlank} />
+      </div>
+    </div>
+  );
+}
+
 export default function Scratchpad() {
   const lang = useLang();
   const { textId } = useParams();
@@ -47,6 +77,7 @@ export default function Scratchpad() {
   const text = lang.texts.find((t) => t.id === textId) ?? (textId ? undefined : lang.texts[0]);
   const [adding, setAdding] = useState<{ ipa: string } | null>(null);
   const [lookup, setLookup] = useState('');
+  const [preview, setPreview] = useState<string | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
   const body = useDebounced(text?.body ?? '', 150);
   const rows = useMemo(() => (text ? lineToRows(lang, body) : []), [lang, body, text?.id]);
@@ -191,12 +222,17 @@ export default function Scratchpad() {
                       return (
                         <div key={index} className={cls}>
                           {reading ? (
-                            <Link className="w" to={`/l/${lang.id}/dictionary/${reading.wordId.split(PTCP)[0]}`} style={{ color: 'inherit', textDecoration: 'none' }} title={readingLabel(lang, reading)}>
-                              {tok.text}
+                            <button
+                              className="w"
+                              style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer', textAlign: 'left', color: 'inherit', font: 'inherit', fontWeight: 600 }}
+                              onClick={() => setPreview(reading.wordId)}
+                              title={`${readingLabel(lang, reading)} · show its forms`}
+                            >
+                              {tok.clitic === 'before' ? '-' + tok.text : tok.clitic === 'after' ? tok.text + '-' : tok.text}
                               <span className="faint" style={{ fontWeight: 400 }}>
                                 {tok.trail.trim()}
                               </span>
-                            </Link>
+                            </button>
                           ) : (
                             <button className="w" style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer', textAlign: 'left', color: 'var(--bad)' }} onClick={() => setAdding({ ipa: tok.ipa })} title="Add this word">
                               {tok.text}
@@ -253,6 +289,8 @@ export default function Scratchpad() {
             </div>
           )}
           </div></div>
+            <div className="stack scratch-rest">
+            {preview && <FormsPreview lang={lang} wordId={preview} onClose={() => setPreview(null)} />}
             <div className="card stack">
               <div className="row">
                 <Search style={{ width: 16, color: 'var(--text-3)' }} />
@@ -266,11 +304,23 @@ export default function Scratchpad() {
                   <span className="head">{h.entry.spelling}</span>
                   <span className="gloss">{h.entry.word.meanings.map((m) => m.gloss).join('; ')}</span>
                   <span className="hint">insert</span>
+                  <button
+                    className="btn ghost icon sm"
+                    aria-label={`Forms of ${h.entry.spelling}`}
+                    title="Show its forms"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setPreview(h.entry.word.id);
+                    }}
+                  >
+                    <Table2 />
+                  </button>
                 </div>
               ))}
               {lookup && lookupHits.length === 0 && <p className="hint">No word for “{lookup}” yet.</p>}
             </div>
             <AskModel text={text} edit={editText} lang={lang} />
+            </div>
         </div>
       )}
       {adding && <QuickAdd items={[{ ipa: adding.ipa }]} onClose={() => setAdding(null)} />}

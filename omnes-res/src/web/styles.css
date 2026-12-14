@@ -456,9 +456,18 @@ p {
   .split.even {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
+  /* The gloss column spans both rows; the second row is flexible, so a long gloss grows that row
+     and the editor keeps its own height. */
+  .split.scratch {
+    grid-template-rows: auto 1fr;
+  }
   .split.scratch > .gloss-col {
     grid-column: 2;
     grid-row: 1 / span 2;
+  }
+  .split.scratch > .scratch-rest {
+    grid-column: 1;
+    grid-row: 2;
   }
   .sticky-col {
     position: sticky;
