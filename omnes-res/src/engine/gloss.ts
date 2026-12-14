@@ -95,11 +95,12 @@ export interface GlossLine {
 }
 
 /** Leipzig-style lines for one reading. */
-export function glossLines(lang: LanguageDoc, tok: GlossToken, reading: FormEntry | undefined, word?: Word): GlossLine {
+/** `meaningGloss`: gloss the stem with this meaning instead of the first (a preposition's "by means of"). */
+export function glossLines(lang: LanguageDoc, tok: GlossToken, reading: FormEntry | undefined, word?: Word, meaningGloss?: string): GlossLine {
   if (!reading) return { word: tok.text, morphs: tok.text, gloss: '???', ipa: tok.ipa };
   const morphs = reading.morphemes.filter((m) => m.segs.length || m.kind === 'stem');
   const raw = word ? primaryGloss(word) : '';
-  const dotted = raw.replace(/\s+/g, '.');
+  const dotted = (meaningGloss?.trim() || raw).replace(/\s+/g, '.');
   return {
     word: tok.text,
     morphs: morphs.map((m) => spell(m.segs.join(''), lang.orthography)).join('-'),

@@ -259,14 +259,28 @@ export function generatePairs(lang: LanguageDoc, settings: Partial<GeneratorSett
     if (c1.mood === 'statement' && connectors.length && rng() < s.compoundChance) {
       const c2 = makeClause(g, type);
       if (c2 && c2.mood === 'statement') {
-        const b2 = buildClause(lang, c2.spec);
         const conn = pick(rng, connectors);
-        const cs = buildClause(lang, { verb: { wordId: conn.id } }).words[0];
+        // A clause rule ("cum" + subjunctive) sets what the joined clause's verb needs.
+        const mi = conn.meanings.length > 1 ? Math.floor(rng() * conn.meanings.length) : 0;
+        const needs = Object.entries(conn.meanings[mi]?.clauseNeeds ?? {}).filter(([, vs]) => vs?.length);
+        if (needs.length) c2.spec.verb = { ...c2.spec.verb, bundle: { ...(c2.spec.verb.bundle ?? {}), ...Object.fromEntries(needs.map(([c, vs]) => [c, vs[Math.floor(rng() * vs.length)]])) } };
+        const b2 = buildClause(lang, c2.spec);
+        const built = buildClause(lang, { verb: { wordId: conn.id } }).words[0];
+        const connGloss = conn.meanings[mi]?.gloss || primaryGloss(conn);
+        const cs = built && { ...built, gloss: built.gloss.replace(primaryGloss(conn).replace(/\s+/g, '.'), connGloss.replace(/\s+/g, '.')) };
         if (!b2.errors.length && cs) {
-          conlang = `${b1.text.slice(0, -1)} ${cs.spelling} ${b2.text[0].toLowerCase()}${b2.text.slice(1)}`;
-          english = sentenceCase(`${c1.english} ${primaryGloss(conn)} ${c2.english}`, 'statement');
-          ipa = `${b1.ipa} ${cs.ipa} ${b2.ipa}`;
-          gloss = `${b1.gloss} ${cs.gloss} ${b2.gloss}`;
+          const low = `${b2.text[0].toLowerCase()}${b2.text.slice(1)}`;
+          if (syn.joinerPosition === 'end') {
+            // "[clause it introduces] joiner, [main clause]"
+            conlang = `${b2.text.slice(0, -1)} ${cs.spelling}, ${b1.text[0].toLowerCase()}${b1.text.slice(1)}`;
+            ipa = `${b2.ipa} ${cs.ipa} ${b1.ipa}`;
+            gloss = `${b2.gloss} ${cs.gloss} ${b1.gloss}`;
+          } else {
+            conlang = `${b1.text.slice(0, -1)} ${cs.spelling} ${low}`;
+            ipa = `${b1.ipa} ${cs.ipa} ${b2.ipa}`;
+            gloss = `${b1.gloss} ${cs.gloss} ${b2.gloss}`;
+          }
+          english = sentenceCase(`${c1.english} ${connGloss} ${c2.english}`, 'statement');
           ids = [...ids, conn.id, ...c2.ids];
           words += b2.words.length + 1;
         }

@@ -79,7 +79,7 @@ function StrictnessRow({ which, label, syn }: { which: 'clause' | 'adjective' | 
   );
 }
 
-function SyntaxCard() {
+export function SyntaxCard() {
   const lang = useLang();
   const g = lang.grammar;
   const syn = resolveSyntax(lang);
@@ -128,6 +128,32 @@ function SyntaxCard() {
         </Field>
         <Field label="Possessors go">
           <Seg value={syn.genitive} options={[{ value: 'before', label: 'before the noun' }, { value: 'after', label: 'after' }]} onChange={(v) => edit((s) => void (s.genitive = v))} />
+        </Field>
+      </div>
+      <div className="fields">
+        <Field label="Prepositions go" hint="Prepositions take the noun after them; postpositions the one before.">
+          <Seg
+            value={syn.adposition === 'post' ? 'post' : 'pre'}
+            options={[
+              { value: 'pre', label: 'before the noun' },
+              { value: 'post', label: 'after it' },
+            ]}
+            onChange={(v) => edit((s) => void (s.adposition = v))}
+          />
+        </Field>
+        <Field label="Part of speech for prepositions">
+          <select
+            className="input sm"
+            value={syn.posMap.adposition ?? ''}
+            onChange={(e) => edit((s) => void (s.posMap = { ...(s.posMap ?? {}), adposition: e.target.value || undefined }))}
+          >
+            <option value="">none (particles can still take a case)</option>
+            {g.partsOfSpeech.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
         </Field>
       </div>
       <StrictnessRow which="adjective" label="Adjective position is" syn={syn} />

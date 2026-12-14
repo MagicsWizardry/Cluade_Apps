@@ -34,6 +34,9 @@ const LINK_LABEL: Record<ParseLink['type'], string> = {
   instrument: 'ins',
   possessor: 'gen',
   modifier: 'adj',
+  adposition: 'prep',
+  clause: 'clause',
+  comparison: 'than',
 };
 
 export const editSyntax = (fn: (s: Draft<Syntax>) => void, key?: string) =>

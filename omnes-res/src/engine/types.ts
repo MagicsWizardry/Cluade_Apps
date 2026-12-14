@@ -233,6 +233,18 @@ export interface Grammar {
   syntax?: Syntax;
 }
 
+/**
+ * The standard of comparison ("taller than X"). `degree` is the comparative value (degree →
+ * comparative). The standard is marked by a case on the noun, or by a word ("quam") after which
+ * the noun takes `case`, or the same case as the thing compared when `case` is unset.
+ */
+export interface ComparisonRule {
+  degree?: Record<ID, ID>;
+  marking: 'case' | 'word';
+  case?: Record<ID, ID>;
+  wordId?: ID;
+}
+
 /** Phase 2: word order and agreement, enough to assemble and check simple clauses. */
 export interface Syntax {
   /** Basic clause order, e.g. 'SOV'. */
@@ -248,7 +260,11 @@ export interface Syntax {
   /** What a noun subject supplies for agreement categories it doesn't carry itself, e.g. person → third. */
   nounAgreement?: Record<ID, ID>;
   /** Which parts of speech play which part in a clause. Guessed from their names when missing. */
-  posMap?: { noun?: ID[]; verb?: ID; adjective?: ID; adverb?: ID; particle?: ID };
+  posMap?: { noun?: ID[]; verb?: ID; adjective?: ID; adverb?: ID; particle?: ID; adposition?: ID };
+  /** Where a joining word stands in the clause it introduces: first ("cum …", the default) or last. */
+  joinerPosition?: 'start' | 'end';
+  /** How "than" is marked in comparisons. */
+  comparison?: ComparisonRule;
   /** Words that join two clauses ("and", "but", "because"), for the sentence generator. */
   connectorWordIds?: ID[];
   /** How questions and commands are formed: a particle word id, a bundle on the verb, or word order. */
@@ -281,6 +297,10 @@ export interface Meaning {
   /** Short gloss used in interlinear glossing, e.g. "house". */
   gloss: string;
   definition?: string;
+  /** Prepositions: the case (category → value) its noun takes in this meaning, e.g. "through" + accusative. */
+  governs?: Record<ID, ID>;
+  /** Joining words: what the verb of the clause it introduces needs in this meaning (e.g. mood → subjunctive). */
+  clauseNeeds?: Record<ID, ID[]>;
 }
 
 export interface HistoryStep {

@@ -7,13 +7,15 @@ import {
 } from '../../engine';
 import { useBlocker } from 'react-router-dom';
 import { update, useLang, useStore } from '../store';
+import { SyntaxCard } from './AiCorpus';
+import { ClauseRules } from '../components/ClauseRules';
 import { confirmDialog, Field, Modal, Seg, TextInput, useDebounced } from '../components/ui';
 import { RuleListEditor } from '../components/RuleEditor';
 import { ParadigmTable } from '../components/Paradigm';
 import { OpEditor } from '../components/OpEditor';
 import { SoundInput } from '../components/lang';
 
-type Tab = 'categories' | 'pos' | 'classes' | 'sandhi';
+type Tab = 'categories' | 'pos' | 'classes' | 'sandhi' | 'syntax';
 type Edit = (fn: (g: Draft<GrammarT>) => void) => void;
 
 function computeChanges(lang: LanguageDoc, draft: GrammarT): FormChange[] {
@@ -963,7 +965,7 @@ function ReviewModal({ changes, lang, onApply, onClose }: { changes: FormChange[
 
 export default function Grammar() {
   const lang = useLang();
-  const [tab, setTab] = useState<Tab>('classes');
+  const [tab, setTab] = useState<Tab>(() => (new URLSearchParams(location.search).get('tab') as Tab) || 'classes');
   const [draft, setDraft] = useState<GrammarT>(lang.grammar);
   const base = useRef(lang.grammar);
   const dirty = draft !== base.current;
@@ -994,7 +996,8 @@ export default function Grammar() {
   const apply = (removeRedundant: boolean) => {
     const changes = review ?? [];
     update((d) => {
-      d.grammar = draft as Draft<GrammarT>;
+      // Syntax settings apply at once (not through this draft), so keep the live ones.
+      d.grammar = { ...(draft as Draft<GrammarT>), syntax: d.grammar.syntax };
       if (removeRedundant)
         for (const c of changes.filter((x) => x.redundantOverride)) {
           const w = d.words.find((x) => x.id === c.wordId);
@@ -1021,6 +1024,7 @@ export default function Grammar() {
             { value: 'pos', label: 'Parts of speech' },
             { value: 'classes', label: 'Inflection classes' },
             { value: 'sandhi', label: 'Boundary changes' },
+            { value: 'syntax', label: 'Syntax' },
           ]}
         />
       </div>
@@ -1047,6 +1051,12 @@ export default function Grammar() {
             <p className="hint">Sound changes that happen when affixes and stems (or compound parts) meet, in every class. They run in order, after each class’s own rules.</p>
           </div>
           <RuleListEditor lang={{ ...lang, grammar: draft }} rules={draft.sandhi} onChange={(r) => edit((d) => void (d.sandhi = r))} boundaryHint testDefault="" />
+        </div>
+      )}
+      {tab === 'syntax' && (
+        <div className="split even">
+          <SyntaxCard />
+          <ClauseRules lang={lang} />
         </div>
       )}
       {review && <ReviewModal changes={review} lang={lang} onApply={apply} onClose={() => setReview(null)} />}

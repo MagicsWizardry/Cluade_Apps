@@ -243,6 +243,10 @@ export function WordEditor({ word, onBack }: { word: Word; onBack?: () => void }
   const classes = lang.grammar.classes.filter((c) => c.posId === word.posId);
   const cls = wordClass(lang, word, inv);
   const autoCls = lang.grammar.classes.find((c) => c.id === autoClassId(lang, word, inv));
+  const syn = resolveSyntax(lang);
+  const nounCats = lang.grammar.categories.filter((c) => syn.posMap.noun.some((p) => lang.grammar.partsOfSpeech.find((x) => x.id === p)?.categoryIds.includes(c.id)));
+  // Prepositions (and particles, which some languages use as prepositions) can take a case per meaning.
+  const prepLike = nounCats.length > 0 && (word.posId === syn.posMap.adposition || word.posId === syn.posMap.particle || word.meanings.some((m) => m.governs));
   const syllables = syllableCount(lemma, inv);
   const fixed = fixedInfo(lang, word, ctx);
   const children = lang.words.filter((w) => (w.origin.type === 'derived' && w.origin.sourceId === word.id) || (w.origin.type === 'compound' && w.origin.sourceIds.includes(word.id)));
@@ -434,6 +438,31 @@ export function WordEditor({ word, onBack }: { word: Word; onBack?: () => void }
               <Field label="Definition / notes">
                 <TextInput value={m.definition ?? ''} onChange={(v) => edit((w) => void (w.meanings[i].definition = v))} placeholder="optional" />
               </Field>
+              {prepLike && (
+                <Field label={word.posId === syn.posMap.adposition ? 'Takes' : 'As a preposition, takes'}>
+                  <select
+                    className="input"
+                    aria-label={`Case meaning ${i + 1} takes`}
+                    value={m.governs ? Object.entries(m.governs).map(([c, v]) => `${c}=${v}`)[0] ?? '' : ''}
+                    onChange={(e) =>
+                      edit((w) => {
+                        const [c, v] = e.target.value.split('=');
+                        if (c && v) w.meanings[i].governs = { [c]: v };
+                        else delete w.meanings[i].governs;
+                      })
+                    }
+                  >
+                    <option value="">{word.posId === syn.posMap.adposition ? 'any case (not checked)' : 'not a preposition'}</option>
+                    {nounCats.map((c) =>
+                      c.values.map((v) => (
+                        <option key={c.id + v.id} value={`${c.id}=${v.id}`}>
+                          {c.name}: {v.name}
+                        </option>
+                      )),
+                    )}
+                  </select>
+                </Field>
+              )}
             </div>
             {word.meanings.length > 1 && (
               <button className="btn ghost icon sm" style={{ marginTop: 22 }} aria-label="Remove meaning" onClick={() => edit((w) => void w.meanings.splice(i, 1))}>
@@ -445,6 +474,14 @@ export function WordEditor({ word, onBack }: { word: Word; onBack?: () => void }
         <button className="btn sm ghost" style={{ alignSelf: 'flex-start' }} onClick={() => edit((w) => void w.meanings.push({ gloss: '' }))}>
           <Plus /> Another meaning
         </button>
+        {prepLike && nounCats.length > 0 && (
+          <p className="hint">A preposition can take a different case in each meaning (“through” + accusative, “by means of” + instrumental). The checker picks the meaning from the noun’s case.</p>
+        )}
+        {syn.connectorWordIds.includes(word.id) && (
+          <p className="hint">
+            This word joins clauses. What its clause needs (like the subjunctive) is set per meaning under <Link to={`/l/${lang.id}/grammar?tab=syntax`}>Grammar → Syntax</Link>.
+          </p>
+        )}
         <Field label="Tags">
           <Tags word={word} />
         </Field>
