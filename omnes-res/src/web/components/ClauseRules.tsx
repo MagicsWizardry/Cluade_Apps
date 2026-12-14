@@ -113,27 +113,23 @@ function TensePairs({ cats, value, onChange, label }: { cats: Category[]; value?
         </select>
       </div>
       {pairs.map((p, i) => (
-        <div key={i} className="rule-row stack tight">
+        <div key={i} className="rule-row" style={{ display: 'grid', gridTemplateColumns: 'max-content minmax(0, 1fr)', gap: '6px 10px', alignItems: 'center' }}>
+          <span className="small">After a main verb in</span>
           <div className="row" style={{ gap: 4 }}>
-            <span className="small" style={{ width: 120 }}>
-              After a main verb in
-            </span>
             {tense.values.map((v) => (
               <button key={v.id} className={'chip' + (p.main.includes(v.id) ? ' on' : '')} aria-pressed={p.main.includes(v.id)} onClick={() => set(pairs.map((x, k) => (k === i ? { ...x, main: flip(x.main, v.id) } : x)))}>
                 {v.name}
               </button>
             ))}
           </div>
+          <span className="small">its clause uses</span>
           <div className="row" style={{ gap: 4 }}>
-            <span className="small" style={{ width: 120 }}>
-              the clause uses
-            </span>
             {tense.values.map((v) => (
               <button key={v.id} className={'chip' + (p.sub.includes(v.id) ? ' on' : '')} aria-pressed={p.sub.includes(v.id)} onClick={() => set(pairs.map((x, k) => (k === i ? { ...x, sub: flip(x.sub, v.id) } : x)))}>
                 {v.name}
               </button>
             ))}
-            <button className="btn ghost sm" onClick={() => set(pairs.filter((_, k) => k !== i))}>
+            <button className="btn ghost sm" style={{ marginLeft: 'auto' }} onClick={() => set(pairs.filter((_, k) => k !== i))}>
               Remove
             </button>
           </div>
@@ -188,11 +184,11 @@ function Sequence({ lang, cats }: { lang: LanguageDoc; cats: Category[] }) {
         every dependent clause (joining words, relative clauses, indirect questions). Joining words with their own tense pairs above use those instead.
       </p>
       <div className="row" style={{ gap: 4 }}>
-        <span className="small" style={{ width: 120 }}>
+        <span className="small" style={{ minWidth: 150, whiteSpace: 'nowrap' }}>
           Only when its verb is
         </span>
         {cats
-          .filter((c) => c.id !== seq?.tense)
+          .filter((c) => c.id !== (seq?.tense ?? cats.find((x) => /tense/i.test(x.name))?.id) && !syn.verbAgreesWith.includes(c.id))
           .flatMap((c) =>
             c.values.map((v) => {
               const on = !!seq?.when?.[c.id]?.includes(v.id);
