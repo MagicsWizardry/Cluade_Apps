@@ -313,11 +313,24 @@ export interface Syntax {
   participle?: 'before' | 'after';
   /** Categories an adjective agrees with its noun in. Missing: every category they share. */
   adjectiveAgreesWith?: ID[];
+  /** The verb form a verb frame's infinitive uses (e.g. mood → infinitive). Missing: a value named "infinitive". */
+  infinitive?: Record<ID, ID>;
+  /**
+   * Sequence of tenses: which tenses a subordinate clause may use after each tense of its main verb.
+   * `when`: only for subordinate verbs with these values (e.g. mood → subjunctive). Joining words with
+   * their own tense pairs (conditionals) use those instead.
+   */
+  sequence?: { tense: ID; when?: Record<ID, ID[]>; pairs: TensePair[] };
   /** Underlines in glossed sentences: by clause role, or by the values of one category (e.g. case). */
   underline?: { mode: 'off' | 'roles' | 'category'; categoryId?: ID; styles?: Record<string, UnderlineStyle> };
 }
 
 export type OrderStrength = 'always' | 'usually' | 'free';
+/** After a main verb in one of `main`, a subordinate verb uses one of `sub` (values of one tense category). */
+export interface TensePair {
+  main: ID[];
+  sub: ID[];
+}
 export interface UnderlineStyle {
   line: 'solid' | 'dashed' | 'dotted' | 'double' | 'wavy';
   color?: string;
@@ -335,6 +348,8 @@ export interface Meaning {
   governs?: Record<ID, ID>;
   /** Joining words: what the verb of the clause it introduces needs in this meaning (e.g. mood → subjunctive). */
   clauseNeeds?: Record<ID, ID[]>;
+  /** Joining words: tense pairs between the main clause and the clause it introduces ("if" clauses), in place of the sequence of tenses. */
+  tensePairs?: { tense: ID; pairs: TensePair[] };
 }
 
 export interface HistoryStep {
@@ -382,6 +397,12 @@ export interface Word {
   valency?: 'intransitive' | 'transitive' | 'ditransitive' | 'either';
   /** Verbs: which case each argument takes, when it differs from the language's usual marking ("help": object = dative). */
   caseFrame?: Partial<Record<'subject' | 'object' | 'indirect', Record<ID, ID>>>;
+  /** Verbs: a clause it takes as its object: accusative + infinitive ("say", "think"), an indirect question ("ask"), or an infinitive ("want to run"). */
+  complement?: VerbComplement;
+  /** Written joined to the word before it (an enclitic like -que "and") or after it (a proclitic). */
+  clitic?: 'before' | 'after';
+  /** A relative pronoun ("who", "which"): starts a clause, agrees with its noun, takes its case from its own clause. Or a question word ("what?") that can start an indirect question. */
+  special?: 'relative' | 'question';
   /** Nouns: what kind of thing it is (person, animal, place… or a custom kind id). */
   kinds?: string[];
   /** Verbs: what can do it, and what it can be done to. Kind ids or groups (living, agent). Empty = anything. */
@@ -392,6 +413,14 @@ export interface Word {
   audio?: ID[];
   created: number;
   updated: number;
+}
+
+export interface VerbComplement {
+  type: 'accInf' | 'question' | 'infinitive';
+  /** accInf: the case of the infinitive's subject. Missing: the object case. */
+  subjectCase?: Record<ID, ID>;
+  /** question: what the question clause's verb needs (e.g. mood → subjunctive). */
+  needs?: Record<ID, ID[]>;
 }
 
 export interface Tag {

@@ -112,16 +112,25 @@ function whenMatches(rule: InflectionRule, b: Bundle): boolean {
   return true;
 }
 
-function ruleGloss(lang: LanguageDoc, rule: InflectionRule, b: Bundle): string {
+/**
+ * The gloss of one rule for this form. Automatic glosses name each category once per word: a tag
+ * already shown by an earlier piece (`used`) is left out, so praise<IND.PER><ACT>\SG.1, not
+ * <IND.PER><IND.PER.ACT>\SG.IND.1. A separate affix whose tags were all shown keeps them all.
+ */
+function ruleGloss(lang: LanguageDoc, rule: InflectionRule, b: Bundle, used?: Set<ID>): string {
   if (rule.gloss !== undefined && rule.gloss !== '') return rule.gloss;
   if (rule.op.type === 'none') return '';
-  const parts: string[] = [];
+  const all: [ID, string][] = [];
   for (const c of lang.grammar.categories) {
     if (!rule.when[c.id]?.length) continue;
     const v = c.values.find((x) => x.id === b[c.id]);
-    if (v) parts.push(v.abbr || v.name.toUpperCase());
+    if (v) all.push([c.id, v.abbr || v.name.toUpperCase()]);
   }
-  return parts.join('.');
+  if (!used) return all.map(([, t]) => t).join('.');
+  const fresh = all.filter(([c]) => !used.has(c));
+  for (const [c] of all) used.add(c);
+  const separate = ['suffix', 'prefix', 'circumfix', 'reduplicate'].includes(rule.op.type);
+  return (fresh.length || !separate ? fresh : all).map(([, t]) => t).join('.');
 }
 
 // ------------------------------------------------------------ switch-offs
@@ -560,6 +569,7 @@ export function inflect(lang: LanguageDoc, w: Word, b: Bundle, ctx?: LemmaContex
       const x = cls.gendered.vowels[full[cls.gendered.categoryId]];
       if (x) ph.X = x;
     } else if (cls.vowel) ph.X = cls.vowel;
+    const used = new Set<ID>();
     for (const slot of cls.slots) {
       const cur = flatten(morphs).filter((s) => s !== '+');
       const rule = slot.rules.find((r) => whenMatches(r, full) && testCondition(r.condition, cur, inv));
@@ -568,7 +578,7 @@ export function inflect(lang: LanguageDoc, w: Word, b: Bundle, ctx?: LemmaContex
         const si = morphs.findIndex((m) => m.kind === 'stem');
         if (si >= 0) morphs[si] = { ...morphs[si], segs: stemFor(cls, rule.stem, w, lemma, lang, inv) };
       }
-      errors.push(...applyOperation(rule.op, morphs, ruleGloss(lang, rule, full), lang, inv, ph));
+      errors.push(...applyOperation(rule.op, morphs, ruleGloss(lang, rule, full, used), lang, inv, ph));
     }
     const rules = [...cls.boundaryRules, ...lang.grammar.sandhi];
     if (rules.length) {

@@ -66,6 +66,8 @@ export interface GlossToken {
   ipa: string;
   readings: FormEntry[];
   unknownChars: string[];
+  /** A clitic split off a written word: joined to the word before it (puella=que) or after it. */
+  clitic?: 'before' | 'after';
 }
 
 export function tokenize(text: string): { word: string; trail: string }[] {
@@ -80,11 +82,31 @@ export function tokenize(text: string): { word: string; trail: string }[] {
 
 export function glossText(lang: LanguageDoc, text: string): GlossToken[] {
   const ix = formIndex(lang);
-  return tokenize(text).map(({ word, trail }) => {
-    if (!word) return { text: '', trail, ipa: '', readings: [], unknownChars: [] };
+  const readWord = (word: string, trail: string): GlossToken => {
     const r = read(word.replace(/^['’ʼ\-]+|['’ʼ\-]+$/g, ''), lang.orthography);
     const readings = ix.byIpa.get(r.ipa.normalize('NFC')) ?? [];
     return { text: word, trail, ipa: r.ipa, readings, unknownChars: r.unknown };
+  };
+  const clitics = lang.words.filter((w) => w.clitic).map((w) => ({ w, sp: spell(w.lemma, lang.orthography).toLowerCase() })).filter((c) => c.sp);
+  return tokenize(text).flatMap(({ word, trail }): GlossToken[] => {
+    if (!word) return [{ text: '', trail, ipa: '', readings: [], unknownChars: [] }];
+    const whole = readWord(word, trail);
+    if (whole.readings.length || !clitics.length) return [whole];
+    // A word that isn't in the dictionary may be a word with a clitic written onto it: puellaque = puella + que.
+    const low = word.toLowerCase();
+    for (const { w, sp } of clitics) {
+      if (w.clitic === 'before' && low.endsWith(sp) && low.length > sp.length) {
+        const host = readWord(word.slice(0, word.length - sp.length).replace(/-$/, ''), '');
+        const cl = readWord(word.slice(word.length - sp.length), trail);
+        if (host.readings.length && cl.readings.length) return [host, { ...cl, readings: cl.readings.filter((e) => e.wordId === w.id), clitic: 'before' }];
+      }
+      if (w.clitic === 'after' && low.startsWith(sp) && low.length > sp.length) {
+        const cl = readWord(word.slice(0, sp.length), '');
+        const host = readWord(word.slice(sp.length).replace(/^-/, ''), trail);
+        if (host.readings.length && cl.readings.length) return [{ ...cl, readings: cl.readings.filter((e) => e.wordId === w.id), clitic: 'after' }, host];
+      }
+    }
+    return [whole];
   });
 }
 
@@ -102,10 +124,12 @@ export function glossLines(lang: LanguageDoc, tok: GlossToken, reading: FormEntr
   const morphs = reading.morphemes.filter((m) => m.segs.length || m.kind === 'stem');
   const raw = word ? primaryGloss(word) : '';
   const dotted = (meaningGloss?.trim() || raw).replace(/\s+/g, '.');
+  // A clitic is marked with "=" on the side it attaches to (Leipzig): =que / =and.
+  const mark = (x: string) => (tok.clitic === 'before' ? '=' + x : tok.clitic === 'after' ? x + '=' : x);
   return {
     word: tok.text,
-    morphs: morphs.map((m) => spell(m.segs.join(''), lang.orthography)).join('-'),
-    gloss: morphs.map((m) => (m.kind === 'stem' && raw ? m.gloss.replace(raw, dotted) : m.gloss)).join('-'),
+    morphs: mark(morphs.map((m) => spell(m.segs.join(''), lang.orthography)).join('-')),
+    gloss: mark(morphs.map((m) => (m.kind === 'stem' && raw ? m.gloss.replace(raw, dotted) : m.gloss)).join('-')),
     ipa: reading.ipa,
   };
 }

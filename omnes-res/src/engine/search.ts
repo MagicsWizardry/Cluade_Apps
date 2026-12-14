@@ -3,6 +3,7 @@ import { formIndex } from './gloss';
 import { effectiveLemma, lemmaContext, PTCP } from './morphology';
 import { collationKey, compareKeys, fold, read, spell } from './orthography';
 import type { LanguageDoc, Word } from './types';
+import { englishBases } from './vocab';
 
 export interface DictEntry {
   word: Word;
@@ -66,6 +67,8 @@ export function searchDictionary(lang: LanguageDoc, o: SearchOptions): SearchHit
   if (!q) return filtered.map((entry) => ({ entry, score: 0 }));
   const qIpa = read(q, lang.orthography).ipa;
   const hits: SearchHit[] = [];
+  const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const bases: [string, RegExp][] = !q.includes(' ') ? englishBases(ql).filter((b) => b !== ql).map((b) => [b, new RegExp(`(^|[^\\p{L}])${esc(b)}($|[^\\p{L}])`, 'u')]) : [];
   const wordRe = new RegExp(`(^|[^\\p{L}])${ql.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}])`, 'u');
   for (const entry of filtered) {
     let score = 0;
@@ -81,6 +84,13 @@ export function searchDictionary(lang: LanguageDoc, o: SearchOptions): SearchHit
       else if (entry.word.meanings.some((m) => m.gloss.toLowerCase() === ql)) score = Math.max(score, 85);
       else if (wordRe.test(entry.glosses)) score = Math.max(score, 60);
       else if (entry.glosses.includes(ql)) score = Math.max(score, 30);
+      // Inflected English finds its base word: people → person, grounds → ground, ran → run.
+      for (const [b, re] of bases) {
+        const glosses = entry.word.meanings.map((m) => m.gloss.toLowerCase().replace(/^to\s+/, ''));
+        if (glosses[0] === b) score = Math.max(score, 88);
+        else if (glosses.includes(b)) score = Math.max(score, 78);
+        else if (re.test(entry.glosses)) score = Math.max(score, 50);
+      }
     }
     if (score > 0) hits.push({ entry, score });
   }

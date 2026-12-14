@@ -50,7 +50,7 @@ describe('prepositions with case', () => {
     expect(r.issues.some((i) => /Two subjects/.test(i.message))).toBe(false);
   });
   it('warns when it has no noun, and works as a postposition', () => {
-    expect(checkSentence(L, `${n('w_hen', 'nom')} ${v('prs')} pa.`).issues.some((i) => /has no noun after it/.test(i.message))).toBe(true);
+    expect(checkSentence(L, `${n('w_hen', 'nom')} ${v('prs')} pa.`).issues.some((i) => /has no noun.* after it/.test(i.message))).toBe(true);
     const P = structuredClone(L);
     P.grammar.syntax!.adposition = 'post';
     const r = checkSentence(P, `${n('w_hen', 'nom')} ${n('w_talo', 'acc')} pa ${v('prs')}.`);
