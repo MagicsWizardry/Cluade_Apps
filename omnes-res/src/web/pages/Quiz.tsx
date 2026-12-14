@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Dices, RotateCcw, Check, X } from 'lucide-react';
 import {
-  bundleLabel, dictionaryEntries, fold, lemmaContext, paradigm, spell, type DictEntry, type LanguageDoc,
+  bundleLabel, dictionaryEntries, fold, lemmaContext, paradigm, PTCP, spell, type DictEntry, type LanguageDoc,
 } from '../../engine';
 import { api, QuizItem } from '../api';
 import { useLang } from '../store';
@@ -64,6 +64,25 @@ function buildCards(lang: LanguageDoc, entries: DictEntry[], mode: Mode, dir: Di
           display: sp,
           ipa: c.form.ipa,
         });
+      }
+      // a verb's participles: "praise → present active participle, accusative singular feminine"
+      for (const d of pos?.participles ?? []) {
+        const pw = ctx.byId.get(`${e.word.id}${PTCP}${d.id}`);
+        if (!pw) continue;
+        for (const c of paradigm(lang, pw, ctx)) {
+          if (c.form.missing) continue;
+          const sp = spell(c.form.ipa, lang.orthography);
+          cards.push({
+            item: `f:${e.word.id}:${PTCP}${d.id}:${c.key}`,
+            prompt: e.spelling,
+            promptIsLang: true,
+            sub: `${glosses[0]} → ${d.name}, ${bundleLabel(lang, c.bundle, 'name')}`,
+            answers: [sp],
+            answerIsLang: true,
+            display: sp,
+            ipa: c.form.ipa,
+          });
+        }
       }
     }
   }

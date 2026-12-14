@@ -129,6 +129,19 @@ export function SyntaxCard() {
         <Field label="Possessors go">
           <Seg value={syn.genitive} options={[{ value: 'before', label: 'before the noun' }, { value: 'after', label: 'after' }]} onChange={(v) => edit((s) => void (s.genitive = v))} />
         </Field>
+        {lang.grammar.partsOfSpeech.some((p) => p.participles?.length) && (
+          <Field label="Participles go">
+            <Seg
+              value={syn.participle ?? 'same'}
+              options={[
+                { value: 'same', label: 'like adjectives' },
+                { value: 'before', label: 'before the noun' },
+                { value: 'after', label: 'after' },
+              ]}
+              onChange={(v) => edit((s) => void (v === 'same' ? delete s.participle : (s.participle = v)))}
+            />
+          </Field>
+        )}
       </div>
       <div className="fields">
         <Field label="Prepositions go" hint="Prepositions take the noun after them; postpositions the one before.">

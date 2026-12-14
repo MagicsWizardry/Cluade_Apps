@@ -1,6 +1,6 @@
 /** Reverse form index and interlinear glossing. */
 import { inventory, segment } from './core';
-import { lemmaContext, Morpheme, paradigm, effectiveLemma, primaryGloss, bundleLabel } from './morphology';
+import { lemmaContext, Morpheme, paradigm, effectiveLemma, primaryGloss, bundleLabel, formKeyLabel, PTCP } from './morphology';
 import { read, spell } from './orthography';
 import type { Bundle, LanguageDoc, Word } from './types';
 
@@ -111,6 +111,9 @@ export function glossLines(lang: LanguageDoc, tok: GlossToken, reading: FormEntr
 }
 
 export function readingLabel(lang: LanguageDoc, e: FormEntry): string {
+  const [verbId, pid] = e.wordId.split(PTCP);
+  const verb = pid ? lang.words.find((w) => w.id === verbId) : undefined;
+  if (verb) return formKeyLabel(lang, verb, `${PTCP}${pid}:${e.key}`);
   return e.bundle ? bundleLabel(lang, e.bundle) || 'base form' : 'dictionary form';
 }
 

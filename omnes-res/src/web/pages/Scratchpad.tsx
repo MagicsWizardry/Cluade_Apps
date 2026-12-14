@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Copy, Plus, ScrollText, Trash2, Search } from 'lucide-react';
-import { checkSentence, glossLines, glossText, readingLabel, searchDictionary, uid, type GlossToken, type LanguageDoc } from '../../engine';
+import { checkSentence, PTCP, glossLines, glossText, readingLabel, searchDictionary, uid, type GlossToken, type LanguageDoc } from '../../engine';
 import { toast, update, useLang, useStore } from '../store';
 import { confirmDialog, Empty, TextInput, useDebounced } from '../components/ui';
 import { insertText, ScriptText } from '../components/lang';
@@ -191,7 +191,7 @@ export default function Scratchpad() {
                       return (
                         <div key={index} className={cls}>
                           {reading ? (
-                            <Link className="w" to={`/l/${lang.id}/dictionary/${reading.wordId}`} style={{ color: 'inherit', textDecoration: 'none' }} title={readingLabel(lang, reading)}>
+                            <Link className="w" to={`/l/${lang.id}/dictionary/${reading.wordId.split(PTCP)[0]}`} style={{ color: 'inherit', textDecoration: 'none' }} title={readingLabel(lang, reading)}>
                               {tok.text}
                               <span className="faint" style={{ fontWeight: 400 }}>
                                 {tok.trail.trim()}

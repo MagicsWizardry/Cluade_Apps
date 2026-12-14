@@ -3,10 +3,10 @@ import { Link, useNavigate } from 'react-router-dom';
 import { AlertTriangle, ArrowLeft, GitBranch, Plus, Trash2, X } from 'lucide-react';
 import { Draft } from 'immer';
 import {
-  bundleLabel, effectiveLemma, inventory, lemmaContext, pronounce, primaryGloss, redundantOverrides, spell, uid, validate,
+  bundleLabel, effectiveLemma, formKeyLabel, inventory, lemmaContext, PTCP, pronounce, primaryGloss, redundantOverrides, spell, uid, validate,
   type Bundle, type FormResult, type Word,
 } from '../../engine';
-import { toast, update, useLang } from '../store';
+import { toast, update, useLang, useStore } from '../store';
 import { confirmDialog, Field, Modal, TextInput } from '../components/ui';
 import { PlayButton, Recordings, ScriptText, SoundInput, WordPicker } from '../components/lang';
 import { ParadigmTable } from '../components/Paradigm';
@@ -133,6 +133,41 @@ function WordHistory({ word }: { word: W }) {
   );
 }
 
+/** A verb's participles: each declined like its adjective class (case × number, a table per gender). */
+function ParticipleForms({ word, hideBlank, onCellClick }: { word: Word; hideBlank: boolean; onCellClick: (key: string, bundle: Bundle, form: FormResult) => void }) {
+  const lang = useLang();
+  const ctx = useMemo(() => lemmaContext(lang), [lang]);
+  const defs = lang.grammar.partsOfSpeech.find((p) => p.id === word.posId)?.participles ?? [];
+  if (!defs.length) return null;
+  return (
+    <div className="stack">
+      <h3>Participles</h3>
+      {defs.map((d) => {
+        const pw = ctx.byId.get(`${word.id}${PTCP}${d.id}`);
+        return (
+          <div key={d.id} className="stack tight">
+            <div className="row" style={{ gap: 8 }}>
+              <b className="small">{d.name[0].toUpperCase() + d.name.slice(1)}</b>
+              {pw && (
+                <span className="small muted">
+                  <span className="lang">{spell(pw.lemma, lang.orthography)}-</span> · “{pw.meanings[0].gloss}” · {d.abbr}
+                </span>
+              )}
+            </div>
+            {pw ? (
+              <ParadigmTable lang={lang} word={pw} hideBlank={hideBlank} onCellClick={(key, bundle, form) => onCellClick(`${PTCP}${d.id}:${key}`, bundle, form)} />
+            ) : (
+              <p className="hint">
+                Pick the adjective class it’s declined like under <Link to={`/l/${lang.id}/grammar?tab=pos`}>Grammar → Parts of speech</Link>.
+              </p>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 const TAG_COLORS = ['#5b5bd6', '#2f8f5b', '#b4690e', '#c2362f', '#0e7c86', '#8a3ffc', '#d6409f', '#6e6a5f'];
 
 function OverrideModal({ word, cell, onClose }: { word: Word; cell: { key: string; bundle: Bundle; form: FormResult }; onClose: () => void }) {
@@ -149,7 +184,7 @@ function OverrideModal({ word, cell, onClose }: { word: Word; cell: { key: strin
   };
   return (
     <Modal
-      title={bundleLabel(lang, cell.bundle, 'name')}
+      title={cell.key.startsWith(PTCP) ? formKeyLabel(lang, word, cell.key) : bundleLabel(lang, cell.bundle, 'name')}
       onClose={onClose}
       footer={
         <>
@@ -234,6 +269,8 @@ export function WordEditor({ word, onBack }: { word: Word; onBack?: () => void }
   const lang = useLang();
   const nav = useNavigate();
   const [cell, setCell] = useState<{ key: string; bundle: Bundle; form: FormResult } | null>(null);
+  const hideBlank = useStore((s) => s.prefs.hideBlank);
+  const setPrefs = useStore((s) => s.setPrefs);
   const ctx = useMemo(() => lemmaContext(lang), [lang]);
   const inv = inventory(lang);
   const lemma = effectiveLemma(word, ctx);
@@ -503,7 +540,12 @@ export function WordEditor({ word, onBack }: { word: Word; onBack?: () => void }
               </button>
             )}
           </div>
-          <ParadigmTable lang={lang} word={word} onCellClick={(key, bundle, form) => setCell({ key, bundle, form })} />
+          <label className="row small muted" style={{ gap: 6 }}>
+            <input type="checkbox" checked={hideBlank} onChange={(e) => setPrefs({ hideBlank: e.target.checked })} />
+            Hide blank cells (forms that don’t exist)
+          </label>
+          <ParadigmTable lang={lang} word={word} hideBlank={hideBlank} onCellClick={(key, bundle, form) => setCell({ key, bundle, form })} />
+          <ParticipleForms word={word} hideBlank={hideBlank} onCellClick={(key, bundle, form) => setCell({ key, bundle, form })} />
           {cls.stems.length > 0 && (
             <div className="fields">
               {cls.stems.map((s) => (

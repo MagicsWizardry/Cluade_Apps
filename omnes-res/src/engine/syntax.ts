@@ -624,7 +624,7 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
       issues.push({
         severity: 'error',
         token: a.tok,
-        message: `The adjective should agree with its noun in ${mm.map((c) => c.name.toLowerCase()).join(' and ')}.`,
+        message: `The ${a.word.participleOf ? 'participle' : 'adjective'} should agree with its noun in ${mm.map((c) => c.name.toLowerCase()).join(' and ')}.`,
         suggestion: spell(fixed.ipa, lang.orthography),
       });
     }

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { produce, Draft } from 'immer';
 import { ArrowDown, ArrowUp, Eye, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import {
-  bundleLabel, diffSnapshots, wordClass, allBundles, posBundles, gapFor, read, fixedInfo, GENDERED_VOWEL, BASE_VOWEL, parseBundleKey, posCategories, snapshotForms, spell, uid, dictionaryEntries,
+  bundleLabel, diffSnapshots, wordClass, allBundles, posBundles, gapFor, read, fixedInfo, GENDERED_VOWEL, BASE_VOWEL, parseBundleKey, posCategories, snapshotForms, spell, uid, dictionaryEntries, resolveSyntax,
   type FormChange, type Grammar as GrammarT, type InflectionClass, type InflectionRule, type LanguageDoc, type Word,
 } from '../../engine';
 import { useBlocker } from 'react-router-dom';
@@ -13,6 +13,7 @@ import { confirmDialog, Field, Modal, Seg, TextInput, useDebounced } from '../co
 import { RuleListEditor } from '../components/RuleEditor';
 import { ParadigmTable } from '../components/Paradigm';
 import { OpEditor } from '../components/OpEditor';
+import { FormsLayout, Participles } from '../components/PosForms';
 import { SoundInput } from '../components/lang';
 
 type Tab = 'categories' | 'pos' | 'classes' | 'sandhi' | 'syntax';
@@ -112,9 +113,10 @@ function Categories({ g, edit }: { g: GrammarT; edit: Edit }) {
 // ------------------------------------------------------------ parts of speech
 
 function PartsOfSpeech({ g, edit, lang }: { g: GrammarT; edit: Edit; lang: LanguageDoc }) {
+  const verbPos = resolveSyntax(lang).posMap.verb;
   return (
     <div className="stack">
-      <p className="hint">Pick which categories each part of speech inflects for. The order sets the layout of inflection tables (first = rows, second = columns).</p>
+      <p className="hint">Pick which categories each part of speech inflects for. How its Forms are laid out is under “Forms layout”.</p>
       {g.partsOfSpeech.map((p, pi) => {
         const n = lang.words.filter((w) => w.posId === p.id).length;
         return (
@@ -170,6 +172,8 @@ function PartsOfSpeech({ g, edit, lang }: { g: GrammarT; edit: Edit; lang: Langu
             <SwitchOffs p={p} pi={pi} g={g} edit={edit} />
             <FormGaps p={p} pi={pi} g={g} edit={edit} />
             <AutoClass p={p} pi={pi} g={g} edit={edit} />
+            <FormsLayout p={p} pi={pi} g={g} edit={edit} />
+            <Participles p={p} pi={pi} g={g} edit={edit} isVerb={p.id === verbPos} />
           </div>
         );
       })}
@@ -611,9 +615,9 @@ function GenderedVowels({ cls, g, editCls, lang }: { cls: InflectionClass; g: Gr
   return (
     <div className="card stack">
       <div>
-        <h3>Gendered vowel {GENDERED_VOWEL}</h3>
+        <h3>Class vowel {GENDERED_VOWEL}</h3>
         <p className="hint">
-          An affix can contain {GENDERED_VOWEL} (this vowel, picked by the word’s {cat?.name.toLowerCase() ?? 'category value'}) and {BASE_VOWEL} (the base vowel: the last vowel of the dictionary form). Both are worked out from the dictionary form before any affix is added.
+          An affix can contain {GENDERED_VOWEL} (this class’s vowel{gv ? `, picked by the word’s ${cat?.name.toLowerCase() ?? 'category value'}` : ''}) and {BASE_VOWEL} (the base vowel: the last vowel of the dictionary form). Both are worked out from the dictionary form before any affix is added.
         </p>
       </div>
       <Field label="Picked by">
@@ -633,6 +637,14 @@ function GenderedVowels({ cls, g, editCls, lang }: { cls: InflectionClass; g: Gr
           ))}
         </select>
       </Field>
+      {!gv && (
+        <Field label={`Or one vowel for the whole class: ${GENDERED_VOWEL} = `} hint="e.g. a conjugation’s vowel (1st a, 2nd e, 3rd i), so one rule or participle marker with {X} covers every conjugation.">
+          <SoundInput size="sm" hideHint value={cls.vowel ?? ''} ariaLabel="Class vowel" onChange={(x) => editCls((c) => {
+            if (x) c.vowel = x;
+            else delete c.vowel;
+          })} />
+        </Field>
+      )}
       {gv && cat && (
         <div className="fields">
           {cat.values.map((v) => (

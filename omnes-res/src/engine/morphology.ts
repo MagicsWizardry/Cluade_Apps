@@ -686,7 +686,9 @@ export function diffSnapshots(before: Map<string, FormSnapshot>, after: Map<stri
 /** Find overrides equal to their regular form. */
 export function redundantOverrides(lang: LanguageDoc, w: Word): string[] {
   const ctx = lemmaContext(lang);
-  return paradigm(lang, w, ctx)
-    .filter((c) => c.form.overridden && c.form.ipa === c.form.regular)
-    .map((c) => c.key);
+  const same = (cs: ParadigmCell[]) => cs.filter((c) => c.form.overridden && c.form.ipa === c.form.regular);
+  const own = same(paradigm(lang, w, ctx)).map((c) => c.key);
+  // and its participles' irregular forms, stored on the verb as "~participle:key"
+  const ptcp = ctx.participles.filter((p) => p.participleOf?.verbId === w.id).flatMap((p) => same(paradigm(lang, p, ctx)).map((c) => `${PTCP}${p.participleOf!.participleId}:${c.key}`));
+  return [...own, ...ptcp];
 }
