@@ -19,8 +19,8 @@ const OPS: { value: OpType; label: string }[] = [
 function Placeholders({ value, onAdd }: { value: string; onAdd: (v: string) => void }) {
   return (
     <div className="row" style={{ gap: 4 }}>
-      <button type="button" className="btn ghost sm" title="The class’s gendered vowel, picked by the word’s gender" onClick={() => onAdd(value + GENDERED_VOWEL)}>
-        + {GENDERED_VOWEL} gendered vowel
+      <button type="button" className="btn ghost sm" title="The class’s vowel: picked by the word’s gender, or one vowel per class (a conjugation’s vowel)" onClick={() => onAdd(value + GENDERED_VOWEL)}>
+        + {GENDERED_VOWEL} class vowel
       </button>
       <button type="button" className="btn ghost sm" title="The dictionary form’s last vowel" onClick={() => onAdd(value + BASE_VOWEL)}>
         + {BASE_VOWEL} base vowel
