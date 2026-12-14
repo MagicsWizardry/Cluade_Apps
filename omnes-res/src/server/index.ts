@@ -13,15 +13,18 @@ import { installAuth } from './auth';
 import { registerOAuth } from './oauth';
 import { registerCheck } from './check';
 import { exportProject, registerBackups } from './backups';
+import { deleteWithTrash, deviceValid, initSyncTables, registerSync } from './sync';
 
 const PORT = Number(process.env.PORT ?? 8080);
 const DATA_DIR = resolve(process.env.DATA_DIR ?? './data');
 const PASSWORD = process.env.OMNES_PASSWORD ?? '';
 const here = dirname(fileURLToPath(import.meta.url));
-const WEB_DIR = [join(here, '../web'), resolve('dist/web')].find((d) => existsSync(join(d, 'index.html')));
+const WEB_DIR = [process.env.WEB_DIR, join(here, '../web'), resolve('dist/web')].find((d): d is string => !!d && existsSync(join(d, 'index.html')));
+const HOST = process.env.HOST ?? '0.0.0.0';
 
 const db = openDb(DATA_DIR);
 initAiTables(db);
+initSyncTables(db);
 
 function meta(key: string, init: () => string): string {
   const row = db.prepare('SELECT value FROM meta WHERE key = ?').get(key) as { value: string } | undefined;
@@ -37,7 +40,12 @@ await app.register(fastifyCookie);
 app.addContentTypeParser(/^audio\/.*/, { parseAs: 'buffer' }, (_req, body, done) => done(null, body));
 app.addContentTypeParser('application/octet-stream', { parseAs: 'buffer' }, (_req, body, done) => done(null, body));
 
-const { authed, renew, setLoginCookie } = installAuth(app, db, { password: PASSWORD, secret: SECRET });
+const { authed, renew, setLoginCookie } = installAuth(app, db, {
+  password: PASSWORD,
+  secret: SECRET,
+  // The Windows app's device token opens the sync routes only.
+  allow: (req, pattern) => pattern === '/api/sync-connect' || (!!pattern?.startsWith('/api/sync/') && deviceValid(db, req)),
+});
 const oauth = registerOAuth(app, db, { password: PASSWORD, secret: SECRET, cookieAuthed: authed, setLoginCookie, publicUrl: process.env.OMNES_PUBLIC_URL });
 
 // ---------------------------------------------------------------- session
@@ -50,6 +58,7 @@ app.get('/api/session', async (req, reply) => {
 
 registerAi(app, db, { cookieAuthed: authed, resourceMetadataUrl: oauth.resourceMetadataUrl });
 registerCheck(app, db);
+registerSync(app, db, { password: PASSWORD });
 
 // --------------------------------------------------------------- projects
 
@@ -82,7 +91,7 @@ app.patch('/api/projects/:id', async (req) => {
 
 app.delete('/api/projects/:id', async (req) => {
   const { id } = req.params as { id: string };
-  db.prepare('DELETE FROM projects WHERE id = ?').run(id);
+  deleteWithTrash(db, 'project', id);
   return { ok: true };
 });
 
@@ -139,13 +148,13 @@ app.put('/api/languages/:id', async (req, reply) => {
 
 app.delete('/api/languages/:id', async (req) => {
   const { id } = req.params as { id: string };
-  db.prepare('DELETE FROM languages WHERE id = ?').run(id);
+  deleteWithTrash(db, 'language', id);
   return { ok: true };
 });
 
 app.get('/api/languages/:id/snapshots', async (req) => {
   const { id } = req.params as { id: string };
-  return db.prepare('SELECT id, version, word_count AS wordCount, created FROM snapshots WHERE language_id = ? ORDER BY created DESC').all(id);
+  return db.prepare('SELECT id, version, word_count AS wordCount, created, label FROM snapshots WHERE language_id = ? ORDER BY created DESC').all(id);
 });
 
 app.get('/api/snapshots/:sid', async (req, reply) => {
@@ -190,6 +199,7 @@ app.get('/api/audio/:id', async (req, reply) => {
 app.delete('/api/audio/:id', async (req) => {
   const { id } = req.params as { id: string };
   db.prepare('DELETE FROM audio WHERE id = ?').run(id);
+  db.prepare("INSERT OR REPLACE INTO deleted_items (kind, id, deleted_at) VALUES ('audio', ?, ?)").run(id, Date.now());
   return { ok: true };
 });
 
@@ -206,12 +216,14 @@ app.put('/api/languages/:id/quiz', async (req) => {
   const st = db.prepare(`INSERT INTO quiz (language_id, item, box, due, correct, wrong) VALUES (?, ?, ?, ?, ?, ?)
     ON CONFLICT(language_id, item) DO UPDATE SET box = excluded.box, due = excluded.due, correct = excluded.correct, wrong = excluded.wrong`);
   for (const it of items) st.run(id, it.item, it.box, it.due, it.correct, it.wrong);
+  db.prepare("DELETE FROM deleted_items WHERE kind = 'quiz' AND id = ?").run(id);
   return { ok: true };
 });
 
 app.delete('/api/languages/:id/quiz', async (req) => {
   const { id } = req.params as { id: string };
   db.prepare('DELETE FROM quiz WHERE language_id = ?').run(id);
+  db.prepare("INSERT OR REPLACE INTO deleted_items (kind, id, deleted_at) VALUES ('quiz', ?, ?)").run(id, Date.now());
   return { ok: true };
 });
 
@@ -294,5 +306,5 @@ app.setNotFoundHandler((req: FastifyRequest, reply: FastifyReply) => {
   return reply.header('Cache-Control', 'no-cache').sendFile('index.html');
 });
 
-await app.listen({ port: PORT, host: '0.0.0.0' });
+await app.listen({ port: PORT, host: HOST });
 app.log.info(`Omnes Res on :${PORT}, data in ${DATA_DIR}${PASSWORD ? ', password login on' : ', no login'}`);

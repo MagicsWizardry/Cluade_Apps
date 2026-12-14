@@ -19,7 +19,7 @@ export function tokenRoute(pattern: string | undefined): boolean {
   return !!pattern && TOKEN_ROUTES.some((p) => pattern === p || pattern.startsWith(p.endsWith('/') ? p : p + '/'));
 }
 
-export function installAuth(app: FastifyInstance, db: DatabaseSync, opts: { password: string; secret: string }) {
+export function installAuth(app: FastifyInstance, db: DatabaseSync, opts: { password: string; secret: string; allow?: (req: FastifyRequest, pattern: string | undefined) => boolean }) {
   const sessionToken = () => createHmac('sha256', opts.secret).update('session:' + opts.password).digest('hex');
 
   function authed(req: FastifyRequest): boolean {
@@ -45,6 +45,7 @@ export function installAuth(app: FastifyInstance, db: DatabaseSync, opts: { pass
     const pattern = req.routeOptions?.url;
     if (pattern && OPEN.includes(pattern)) return;
     if (tokenRoute(pattern) && tokenValid(db, req)) return;
+    if (opts.allow?.(req, pattern)) return;
     if (!authed(req)) return reply.code(401).send({ error: 'Login required' });
   });
 
