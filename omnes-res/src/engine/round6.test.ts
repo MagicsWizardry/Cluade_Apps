@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { fixture as base } from './participles.fixture';
-import { checkSentence, inflect, searchDictionary, spell } from './index';
+import { checkSentence, generatePairs, inflect, searchDictionary, spell } from './index';
 import type { LanguageDoc, Meaning, Word } from './types';
 
 /**
@@ -204,5 +204,23 @@ describe('English search', () => {
     expect(searchDictionary(L, { query: 'people', direction: 'english' })[0].entry.word.id).toBe('pipl');
     expect(searchDictionary(L, { query: 'mothers', direction: 'english' })[0].entry.word.id).toBe('mater');
     expect(searchDictionary(L, { query: 'praised', direction: 'english' })[0].entry.word.id).toBe('lar');
+  });
+});
+
+describe('generated sentences', () => {
+  it('write the clitic "and" onto the first word of the joined clause, and read back cleanly', () => {
+    const pairs = generatePairs(L, { count: 60, seed: 5, compoundChance: 1, connectorWordIds: ['ke'] });
+    const joined = pairs.filter((p) => /\S+ke\b/.test(p.conlang) && / and /.test(p.english));
+    expect(joined.length).toBeGreaterThan(0);
+    for (const p of joined) {
+      expect(p.gloss).toMatch(/=and/);
+      expect(errors(checkSentence(L, p.conlang))).toEqual([]);
+    }
+  });
+  it('keep the sequence of tenses after "ut"', () => {
+    const pairs = generatePairs(L, { count: 80, seed: 2, compoundChance: 1, connectorWordIds: ['ut'] });
+    const sub = pairs.filter((p) => / ut /.test(p.conlang));
+    expect(sub.length).toBeGreaterThan(0);
+    for (const p of sub) expect(errors(checkSentence(L, p.conlang)).filter((e) => /main verb/.test(e.message))).toEqual([]);
   });
 });

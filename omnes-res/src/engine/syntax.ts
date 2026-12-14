@@ -174,6 +174,20 @@ export interface BuiltWord {
   gloss: string;
 }
 
+/** Words as text, with clitics written onto their neighbour (puellaque; in glosses girl=and). */
+export function joinBuilt(lang: LanguageDoc, words: Pick<BuiltWord, 'wordId' | 'spelling' | 'ipa' | 'morphs' | 'gloss'>[], key: 'spelling' | 'ipa' | 'morphs' | 'gloss'): string {
+  const mark = key === 'morphs' || key === 'gloss' ? '=' : '';
+  let out = '';
+  let glue = false;
+  for (const w of words) {
+    const c = lang.words.find((x) => x.id === w.wordId)?.clitic;
+    if (c === 'before' && out) out += mark + w[key];
+    else out += (out && !glue ? ' ' : '') + w[key] + (c === 'after' ? mark : '');
+    glue = c === 'after';
+  }
+  return out;
+}
+
 export interface BuiltClause {
   words: BuiltWord[];
   text: string;
@@ -285,17 +299,18 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
     const q = get(syn.question.particleWordId);
     if (q) {
       const qw = buildWord(lang, ctx, q, {}, 'particle', errors);
-      words = syn.question.position === 'start' ? [qw, ...words] : [...words, qw];
+      // A question clitic (-ne) goes on the first word.
+      words = q.clitic === 'before' ? [...words.slice(0, 1), qw, ...words.slice(1)] : syn.question.position === 'start' ? [qw, ...words] : [...words, qw];
     }
   }
 
-  const text = words.map((w) => w.spelling).join(' ');
+  const text = joinBuilt(lang, words, 'spelling');
   return {
     words,
     text: text ? text[0].toUpperCase() + text.slice(1) + (mood === 'question' ? '?' : mood === 'command' ? '!' : '.') : '',
-    ipa: words.map((w) => w.ipa).join(' '),
-    morphs: words.map((w) => w.morphs).join(' '),
-    gloss: words.map((w) => w.gloss).join(' '),
+    ipa: joinBuilt(lang, words, 'ipa'),
+    morphs: joinBuilt(lang, words, 'morphs'),
+    gloss: joinBuilt(lang, words, 'gloss'),
     errors,
   };
 }
@@ -1252,6 +1267,21 @@ export function grammarSummary(lang: LanguageDoc, opts: { maxWords?: number } = 
         : `- Comparison: ${caseName(lang, cmp.degree)}, and what it is compared with is in the ${cmp.case ? caseName(lang, cmp.case) : '…'}.`,
     );
   }
+  const tenses = (t: { tense: ID; pairs: { main: ID[]; sub: ID[] }[] }) =>
+    t.pairs.map((p) => `after ${p.main.map((v) => caseName(lang, { [t.tense]: v })).join('/')} → ${p.sub.map((v) => caseName(lang, { [t.tense]: v })).join('/')}`).join('; ');
+  for (const w of lang.words.filter((x) => syn.connectorWordIds.includes(x.id)))
+    for (const m of w.meanings) if (m.tensePairs?.pairs.length) lines.push(`- “${sp(w)}” (${m.gloss}) clauses: ${tenses(m.tensePairs)}.`);
+  if (syn.sequence?.pairs.length) {
+    const when = Object.entries(syn.sequence.when ?? {}).filter(([, vs]) => vs?.length);
+    lines.push(`- Sequence of tenses for dependent clauses${when.length ? ` in the ${when.flatMap(([c, vs]) => vs.map((v) => caseName(lang, { [c]: v }))).join(' or ')}` : ''}: ${tenses(syn.sequence)}.`);
+  }
+  const cl = lang.words.filter((w) => w.clitic);
+  if (cl.length) lines.push(`- Clitics, written joined to their neighbour: ${cl.map((w) => `-${sp(w)} (${primaryGloss(w)}, on the word ${w.clitic})`).join(', ')}.`);
+  const rels = lang.words.filter((w) => w.special === 'relative');
+  if (rels.length) lines.push(`- Relative pronouns (${rels.map(sp).join(', ')}) start a clause after their noun; they agree with that noun in gender and number but take their case from their role in their own clause.`);
+  const clauseVerbs = lang.words.filter((w) => w.complement);
+  const fname = { accInf: 'a clause with its subject in the accusative and its verb in the infinitive', question: 'an indirect question', infinitive: 'an infinitive' } as const;
+  if (clauseVerbs.length) lines.push(`- Verbs that take a clause: ${clauseVerbs.map((w) => `${sp(w)} (${primaryGloss(w)}): ${fname[w.complement!.type]}`).join('; ')}.`);
   if (syn.question?.particleWordId) lines.push(`- Questions use the particle “${spell(ctx.byId.get(syn.question.particleWordId)?.lemma ?? '', lang.orthography)}” at the ${syn.question.position ?? 'end'}.`);
   if (syn.negation?.particleWordId) lines.push(`- Negation uses “${spell(ctx.byId.get(syn.negation.particleWordId)?.lemma ?? '', lang.orthography)}” ${syn.negation.position === 'after-verb' ? 'after' : 'before'} the verb.`);
   if (lang.ai?.styleNotes) lines.push('', '## Style', lang.ai.styleNotes);

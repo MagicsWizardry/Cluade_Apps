@@ -8,7 +8,7 @@ import { englishClause, englishNP, meaningOf, pronoun, sentenceCase, valueMeanin
 import { lemmaContext, participleDef, posCategories, primaryGloss } from './morphology';
 import { glossText } from './gloss';
 import { seededRng } from './phonotactics';
-import { buildClause, checkSentence, orderRule, resolveSyntax, type ClauseSpec, type PhraseSpec } from './syntax';
+import { buildClause, checkSentence, coordinates, orderRule, resolveSyntax, type ClauseSpec, type PhraseSpec } from './syntax';
 import type { Bundle, Category, CorpusLine, GeneratorSettings, ID, LanguageDoc, SentenceType, Text, Word } from './types';
 
 export interface SentencePair {
@@ -60,7 +60,8 @@ interface Pools {
 
 function pools(lang: LanguageDoc, topicTagIds: ID[]): Pools {
   const syn = resolveSyntax(lang);
-  const usable = (w: Word) => w.meanings.some((m) => m.gloss.trim());
+  // Relative pronouns, question words and clitics only appear where their grammar puts them.
+  const usable = (w: Word) => w.meanings.some((m) => m.gloss.trim()) && !w.special && !w.clitic;
   const by = (pos?: ID | ID[]) => lang.words.filter((w) => usable(w) && (Array.isArray(pos) ? pos.includes(w.posId) : w.posId === pos));
   const verbs = by(syn.posMap.verb);
   const topics = new Set(topicTagIds);
@@ -290,17 +291,32 @@ export function generatePairs(lang: LanguageDoc, settings: Partial<GeneratorSett
         const mi = conn.meanings.length > 1 ? Math.floor(rng() * conn.meanings.length) : 0;
         const needs = Object.entries(conn.meanings[mi]?.clauseNeeds ?? {}).filter(([, vs]) => vs?.length);
         if (needs.length) c2.spec.verb = { ...c2.spec.verb, bundle: { ...(c2.spec.verb.bundle ?? {}), ...Object.fromEntries(needs.map(([c, vs]) => [c, vs[Math.floor(rng() * vs.length)]])) } };
+        // Tense pairs ("if" clauses) or the sequence of tenses pick the joined clause's tense.
+        const own = conn.meanings[mi]?.tensePairs;
+        const vb2 = c2.spec.verb.bundle ?? {};
+        const seqRule = !coordinates(conn) && syn.sequence && Object.entries(syn.sequence.when ?? {}).every(([c, vs]) => !vs?.length || vs.includes(vb2[c])) ? syn.sequence : undefined;
+        const rule = own?.pairs.length ? own : seqRule;
+        const mt = rule && c1.spec.verb.bundle?.[rule.tense];
+        const allowed = rule && mt ? [...new Set(rule.pairs.filter((r) => r.main.includes(mt)).flatMap((r) => r.sub))] : [];
+        // (its English is already in its own tense, so a clause in the wrong tense isn't joined)
+        const tenseOk = !rule || !allowed.length || allowed.includes(vb2[rule.tense]);
         const b2 = buildClause(lang, c2.spec);
         const built = buildClause(lang, { verb: { wordId: conn.id } }).words[0];
         const connGloss = conn.meanings[mi]?.gloss || primaryGloss(conn);
         const cs = built && { ...built, gloss: built.gloss.replace(primaryGloss(conn).replace(/\s+/g, '.'), connGloss.replace(/\s+/g, '.')) };
-        if (!b2.errors.length && cs) {
+        if (!b2.errors.length && cs && tenseOk) {
           const low = `${b2.text[0].toLowerCase()}${b2.text.slice(1)}`;
           if (syn.joinerPosition === 'end') {
             // "[clause it introduces] joiner, [main clause]"
             conlang = `${b2.text.slice(0, -1)} ${cs.spelling}, ${b1.text[0].toLowerCase()}${b1.text.slice(1)}`;
             ipa = `${b2.ipa} ${cs.ipa} ${b1.ipa}`;
             gloss = `${b2.gloss} ${cs.gloss} ${b1.gloss}`;
+          } else if (conn.clitic === 'before') {
+            // "and" written onto the first word of the joined clause: … puellaque …
+            const attach = (x: string, add: string) => x.replace(/^[^\s,.!?;:]+/, (m) => m + add);
+            conlang = `${b1.text.slice(0, -1)} ${attach(low, cs.spelling)}`;
+            ipa = `${b1.ipa} ${attach(b2.ipa, cs.ipa)}`;
+            gloss = `${b1.gloss} ${attach(b2.gloss, '=' + cs.gloss)}`;
           } else {
             conlang = `${b1.text.slice(0, -1)} ${cs.spelling} ${low}`;
             ipa = `${b1.ipa} ${cs.ipa} ${b2.ipa}`;
