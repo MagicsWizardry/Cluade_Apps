@@ -157,6 +157,13 @@ function pluralOf(noun: string, w?: Word): string {
   return [...words, p].join(' ');
 }
 
+/** The English forms a word gets without overrides: what the word editor shows as placeholders. */
+export function automaticEnglish(gloss: string): { past: string; pastParticiple: string; plural: string } {
+  const h = head(gloss);
+  const tail = h.rest ? ' ' + h.rest : '';
+  return { past: pastOf(h.head) + tail, pastParticiple: ppOf(h.head) + tail, plural: pluralOf(gloss.trim()) };
+}
+
 /** English verb words for one verb: helpers first, main verb last; the subject goes after `subjAt` words (0 = before all). */
 export function englishVerb(gloss: string, f: VerbFeatures & { negative?: boolean; question?: boolean; subordinate?: boolean }, w?: Word): { words: string[]; subjAt: number } {
   const { head: v, rest } = head(gloss);

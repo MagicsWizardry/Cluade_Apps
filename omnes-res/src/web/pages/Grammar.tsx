@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { produce, Draft } from 'immer';
 import { ArrowDown, ArrowUp, Eye, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import {
-  bundleLabel, diffSnapshots, wordClass, allBundles, posBundles, gapFor, read, fixedInfo, GENDERED_VOWEL, BASE_VOWEL, parseBundleKey, posCategories, snapshotForms, spell, uid, dictionaryEntries, resolveSyntax,
+  bundleLabel, diffSnapshots, wordClass, allBundles, posBundles, gapFor, read, fixedInfo, GENDERED_VOWEL, BASE_VOWEL, parseBundleKey, posCategories, snapshotForms, spell, uid, dictionaryEntries, resolveSyntax, guessCasePrep, guessMeans,
+  type EnglishMeans,
   type FormChange, type Grammar as GrammarT, type InflectionClass, type InflectionRule, type LanguageDoc, type Word,
 } from '../../engine';
 import { useBlocker } from 'react-router-dom';
@@ -25,7 +26,37 @@ function computeChanges(lang: LanguageDoc, draft: GrammarT): FormChange[] {
 
 // --------------------------------------------------------------- categories
 
+const MEANS: { value: EnglishMeans; label: string }[] = [
+  { value: 'none', label: 'nothing in English' },
+  { value: 'present', label: 'present (walks)' },
+  { value: 'past', label: 'past (walked)' },
+  { value: 'future', label: 'future (will walk)' },
+  { value: 'imperfect', label: 'imperfect (was walking)' },
+  { value: 'progressive', label: 'ongoing (is walking)' },
+  { value: 'perfect', label: 'perfect (has walked)' },
+  { value: 'pluperfect', label: 'pluperfect (had walked)' },
+  { value: 'futurePerfect', label: 'future perfect (will have walked)' },
+  { value: 'indicative', label: 'statement' },
+  { value: 'subjunctive', label: 'subjunctive (may walk / that … walk)' },
+  { value: 'conditional', label: 'conditional (would walk)' },
+  { value: 'imperative', label: 'command (walk!)' },
+  { value: 'infinitive', label: 'infinitive (to walk)' },
+  { value: 'active', label: 'active' },
+  { value: 'passive', label: 'passive (is walked)' },
+];
+
+/** Which kind of English meaning a category's values take: a preposition (cases), a verb meaning, or none. */
+function englishKind(g: GrammarT, c: GrammarT['categories'][number], caseCats: Set<string>): 'prep' | 'means' | null {
+  if (c.values.some((v) => /^([123]|SG|PL|DU|[123](SG|PL)|M|F|N|MASC|FEM|NEUT)$/i.test(v.abbr))) return null;
+  if (caseCats.has(c.id) || /case/i.test(c.name)) return 'prep';
+  const verbish = g.partsOfSpeech.some((p) => /^(verb|v)$/i.test(p.name) && p.categoryIds.includes(c.id));
+  return verbish ? 'means' : null;
+}
+
 function Categories({ g, edit }: { g: GrammarT; edit: Edit }) {
+  const lang = useLang();
+  const caseCats = useMemo(() => new Set(Object.values(resolveSyntax({ ...lang, grammar: g }).roleMarking).flatMap((m) => Object.keys(m ?? {}))), [lang, g]);
+  const [english, setEnglish] = useState<Record<string, boolean>>({});
   return (
     <div className="stack">
       <p className="hint">Categories are the things words inflect for. Each value gets a short gloss abbreviation used in interlinear glosses (Leipzig style: ACC, PL, 1…).</p>
@@ -51,7 +82,8 @@ function Categories({ g, edit }: { g: GrammarT; edit: Edit }) {
               </button>
             </div>
             {c.values.map((v, vi) => (
-              <div key={v.id} className="row nowrap">
+              <div key={v.id} className="stack tight">
+              <div className="row nowrap">
                 <div className="grow">
                   <TextInput className="sm" value={v.name} onChange={(x) => edit((d) => void (d.categories[ci].values[vi].name = x))} ariaLabel="Value name" />
                 </div>
@@ -68,7 +100,61 @@ function Categories({ g, edit }: { g: GrammarT; edit: Edit }) {
                   <Trash2 />
                 </button>
               </div>
+              {english[c.id] && englishKind(g, c, caseCats) === 'prep' && (
+                <div className="row nowrap small" style={{ paddingLeft: 12 }}>
+                  <span className="faint" style={{ width: 70 }}>In English</span>
+                  <div className="grow">
+                    <TextInput
+                      className="sm"
+                      value={v.english?.prep ?? ''}
+                      placeholder={guessCasePrep(v.abbr, v.name) ? `${guessCasePrep(v.abbr, v.name)} (guessed)` : 'no preposition'}
+                      onChange={(x) =>
+                        edit((d) => {
+                          const val = d.categories[ci].values[vi];
+                          const e = { ...(val.english ?? {}) };
+                          if (x.trim()) e.prep = x.trim();
+                          else delete e.prep;
+                          val.english = Object.keys(e).length ? e : undefined;
+                        })
+                      }
+                      ariaLabel={`${v.name} in English`}
+                    />
+                  </div>
+                </div>
+              )}
+              {english[c.id] && englishKind(g, c, caseCats) === 'means' && (
+                <div className="row nowrap small" style={{ paddingLeft: 12 }}>
+                  <span className="faint" style={{ width: 70 }}>In English</span>
+                  <select
+                    className="input sm grow"
+                    value={v.english?.means ?? ''}
+                    aria-label={`${v.name} in English`}
+                    onChange={(e) =>
+                      edit((d) => {
+                        const val = d.categories[ci].values[vi];
+                        const en = { ...(val.english ?? {}) };
+                        if (e.target.value) en.means = e.target.value as EnglishMeans;
+                        else delete en.means;
+                        val.english = Object.keys(en).length ? en : undefined;
+                      })
+                    }
+                  >
+                    <option value="">{guessMeans(v.abbr, v.name) ? `${MEANS.find((m) => m.value === guessMeans(v.abbr, v.name))?.label} (guessed)` : 'not set'}</option>
+                    {MEANS.map((m) => (
+                      <option key={m.value} value={m.value}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              </div>
             ))}
+            {englishKind(g, c, caseCats) && (
+              <button className="btn sm ghost" style={{ alignSelf: 'flex-start' }} onClick={() => setEnglish((x) => ({ ...x, [c.id]: !x[c.id] }))} aria-expanded={!!english[c.id]}>
+                {english[c.id] ? 'Hide' : 'In English…'}
+              </button>
+            )}
             <button
               className="btn sm ghost"
               style={{ alignSelf: 'flex-start' }}

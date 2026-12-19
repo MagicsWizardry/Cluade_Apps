@@ -11,7 +11,7 @@ import { confirmDialog, Field, Modal, TextInput } from '../components/ui';
 import { PlayButton, Recordings, ScriptText, SoundInput, WordPicker } from '../components/lang';
 import { ParadigmTable } from '../components/Paradigm';
 import { newDerivedWord } from './WordBuilding';
-import { ancestry, autoClassId, defaultClassId, fixedInfo, infinitiveBundle, reflexes, resolveSyntax, syllableCount, wordClass, type Word as W } from '../../engine';
+import { ancestry, automaticEnglish, autoClassId, defaultClassId, fixedInfo, infinitiveBundle, reflexes, resolveSyntax, syllableCount, wordClass, type Word as W } from '../../engine';
 import { useFamilyDocs, useProjectLanguages } from '../family';
 import { MeaningFields } from '../components/Meanings';
 
@@ -572,6 +572,7 @@ export function WordEditor({ word, onBack }: { word: Word; onBack?: () => void }
             </Field>
           )}
         </div>
+        <EnglishForms word={word} isVerb={word.posId === resolveSyntax(lang).posMap.verb} isNoun={resolveSyntax(lang).posMap.noun.includes(word.posId)} edit={edit} />
         <MeaningFields lang={lang} word={word} edit={(fn) => edit((w) => fn(w as Word))} />
         {word.posId === resolveSyntax(lang).posMap.verb && <CaseFrame word={word} edit={(fn) => edit((w) => fn(w as Word))} />}
       </div>
@@ -788,6 +789,42 @@ export function WordEditor({ word, onBack }: { word: Word; onBack?: () => void }
         )}
       </div>
       {cell && <OverrideModal word={word} cell={cell} onClose={() => setCell(null)} />}
+    </div>
+  );
+}
+
+/** English forms the translation uses, for words whose English is irregular ("sing → sang, sung"). */
+function EnglishForms({ word, isVerb, isNoun, edit }: { word: W; isVerb: boolean; isNoun: boolean; edit: (fn: (w: W) => void) => void }) {
+  if (!isVerb && !isNoun) return null;
+  const auto = automaticEnglish(word.meanings[0]?.gloss ?? '');
+  const set = (k: 'past' | 'pastParticiple' | 'plural', v: string) =>
+    edit((w) => {
+      const e = { ...(w.english ?? {}) };
+      if (v.trim()) e[k] = v.trim();
+      else delete e[k];
+      w.english = Object.keys(e).length ? e : undefined;
+    });
+  return (
+    <div className="stack tight">
+      <span className="label">English forms</span>
+      <span className="hint">Used when the checker translates. Leave blank to use the usual form (irregular verbs like sing → sang, sung are known).</span>
+      <div className="grid">
+        {isVerb && (
+          <>
+            <Field label="Past">
+              <TextInput value={word.english?.past ?? ''} placeholder={auto.past} onChange={(v) => set('past', v)} ariaLabel="English past" />
+            </Field>
+            <Field label="Past participle">
+              <TextInput value={word.english?.pastParticiple ?? ''} placeholder={auto.pastParticiple} onChange={(v) => set('pastParticiple', v)} ariaLabel="English past participle" />
+            </Field>
+          </>
+        )}
+        {isNoun && (
+          <Field label="Plural">
+            <TextInput value={word.english?.plural ?? ''} placeholder={auto.plural} onChange={(v) => set('plural', v)} ariaLabel="English plural" />
+          </Field>
+        )}
+      </div>
     </div>
   );
 }

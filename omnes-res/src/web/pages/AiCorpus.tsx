@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Bot, Copy, Download, KeyRound, Plus, Trash2 } from 'lucide-react';
+import { Bot, Copy, Download, KeyRound, Plus, Shuffle, Trash2 } from 'lucide-react';
 import { Draft } from 'immer';
 import {
-  approvedPairs, checkSentence, coverage, defaultGeneratorSettings, exportPairs, generatePairs, guessSyntax, orderRule, posCategories, primaryGloss, resolveSyntax, spell,
+  approvedPairs, checkSentence, coverage, defaultGeneratorSettings, exportPairs, generatePairs, guessSyntax, orderRule, posCategories, primaryGloss, resolveSyntax, spell, toJsonl, trainingExport,
   type ClauseRole, type OrderStrength, type GeneratorSettings, type LanguageDoc, type SentencePair, type Syntax,
 } from '../../engine';
 import { api, ApiError } from '../api';
@@ -28,6 +28,7 @@ export default function AiCorpus() {
         <div className="stack loose">
           <SyntaxCard />
           <CorpusCard />
+          <TrainingCard />
         </div>
         <div className="stack loose">
           <ConnectCard />
@@ -502,6 +503,74 @@ function CorpusCard() {
           </Link>
         ))}
       </div>
+    </div>
+  );
+}
+
+/** Train and test files from every sentence with English that checks clean. */
+function TrainingCard() {
+  const lang = useLang();
+  const [built, setBuilt] = useState<ReturnType<typeof trainingExport> | null>(null);
+  const [showSkipped, setShowSkipped] = useState(false);
+  const seed = lang.ai?.trainingSeed ?? 1;
+  const build = () => setBuilt(trainingExport(lang, seed));
+  const file = (n: string) => `${lang.name.replace(/\W+/g, '-')}-${n}.jsonl`;
+  return (
+    <div className="card stack">
+      <h3>Training data from your texts</h3>
+      <p className="hint">
+        Every sentence on the Translation page that has English and checks clean, in both directions, with a literal English reading, the gloss and each word’s meaning, part of speech and form. Sentences with a
+        grammar error, or English that means something else (unless marked as intended), are left out. About one sentence in ten goes to a separate test file.
+      </p>
+      <div className="row">
+        <button className="btn primary sm" onClick={build}>
+          Check the sentences
+        </button>
+        <button
+          className="btn ghost sm"
+          title="Choose a different tenth of the sentences for the test file"
+          onClick={() => {
+            update((d) => {
+              d.ai ??= { styleNotes: '', exampleTextIds: [], templates: [] };
+              d.ai.trainingSeed = Math.floor(Math.random() * 1e9) + 2;
+            });
+            setBuilt(null);
+            toast('Test sentences reshuffled');
+          }}
+        >
+          <Shuffle /> Reshuffle the test split
+        </button>
+      </div>
+      {built && (
+        <div className="stack tight">
+          <p className="small">
+            {built.sentences} {built.sentences === 1 ? 'sentence' : 'sentences'} · {built.train.length} training lines · {built.test.length} test lines
+            {built.skipped.length > 0 && (
+              <>
+                {' '}
+                ·{' '}
+                <button className="btn ghost sm" style={{ padding: '0 6px', minHeight: 22 }} onClick={() => setShowSkipped((v) => !v)}>
+                  {built.skipped.length} left out {showSkipped ? '▴' : '▾'}
+                </button>
+              </>
+            )}
+          </p>
+          {showSkipped &&
+            built.skipped.slice(0, 50).map((x, i) => (
+              <div key={i} className="small">
+                <span className="lang muted">{x.conlang}</span> <span className="faint">({x.text})</span> — {x.reason}
+              </div>
+            ))}
+          <div className="row">
+            <button className="btn sm" disabled={!built.train.length} onClick={() => download(file('train'), toJsonl(built.train), 'application/jsonl')}>
+              <Download /> train.jsonl
+            </button>
+            <button className="btn sm" disabled={!built.test.length} onClick={() => download(file('test'), toJsonl(built.test), 'application/jsonl')}>
+              <Download /> test.jsonl
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

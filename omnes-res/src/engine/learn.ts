@@ -116,9 +116,10 @@ export function learnWords(lang: LanguageDoc, o: LearnOptions): LearnResult {
     if (syl < min || syl > max) continue;
     const existsAs = existing.get(ipa);
     // Copies of existing words are shown (marked), but only a few, so most of the list is new.
-    if (existsAs && res.words.filter((w) => w.existsAs).length >= Math.ceil(o.count / 4)) continue;
+    if (existsAs && res.words.filter((w) => w.existsAs).length >= Math.ceil(o.count / 6)) continue;
     seen.add(ipa);
     res.words.push({ ipa, syllables: syl, existsAs });
   }
+  res.words.sort((a, b) => Number(!!a.existsAs) - Number(!!b.existsAs));
   return res;
 }

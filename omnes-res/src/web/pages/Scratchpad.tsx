@@ -9,6 +9,7 @@ import { insertText, ScriptText } from '../components/lang';
 import { AskModel, CorpusControls, SentenceIssues, sentences } from '../components/AiPanels';
 import { StructureView, UnderlineBar } from '../components/Structure';
 import { QuickAdd } from '../components/QuickAdd';
+import { ConlangSuggestion, EnglishCheck, markedCount, TranslationField, useConlangSuggestion } from '../components/EnglishAssist';
 
 interface Row {
   tokens: { tok: GlossToken; index: number }[];
@@ -86,6 +87,9 @@ export default function Scratchpad() {
   const script = lang.scripts.find((s) => s.id === prefs.glossScriptId);
   const unknown = rows.flatMap((r) => r.tokens.filter((t) => t.tok.readings.length === 0));
   const structures = useMemo(() => (text ? sentences(body).slice(0, 40).map((s) => ({ s, r: checkSentence(lang, s, text.parseChoices?.[s]) })) : []), [lang, body, text?.parseChoices]);
+  const suggestion = useConlangSuggestion(text ?? { id: '', title: '', body: 'x', translation: '', updated: 0 });
+  const [onlyMarked, setOnlyMarked] = useState(false);
+  const shownTexts = onlyMarked ? lang.texts.filter((t) => markedCount(t) > 0 || t.id === text?.id) : lang.texts;
   const lookupHits = useMemo(() => (lookup.trim() ? searchDictionary(lang, { query: lookup, direction: 'english' }).slice(0, 8) : []), [lang, lookup]);
 
   const editText = (fn: (t: NonNullable<typeof text>) => void, key?: string) =>
@@ -112,12 +116,16 @@ export default function Scratchpad() {
         </div>
         <div className="row">
           <select className="input sm" style={{ width: 'auto' }} value={text?.id ?? ''} onChange={(e) => nav(`/l/${lang.id}/scratchpad/${e.target.value}`)} aria-label="Text">
-            {lang.texts.map((t) => (
+            {shownTexts.map((t) => (
               <option key={t.id} value={t.id}>
                 {t.title || 'Untitled'}
+                {markedCount(t) ? ` · ${markedCount(t)} marked as intended` : ''}
               </option>
             ))}
           </select>
+          <label className="check small" title="List only texts with English differences marked as intended">
+            <input type="checkbox" checked={onlyMarked} onChange={(e) => setOnlyMarked(e.target.checked)} /> Marked as intended
+          </label>
           <button className="btn primary sm" onClick={newText}>
             <Plus /> New text
           </button>
@@ -159,15 +167,14 @@ export default function Scratchpad() {
                   style={{ minHeight: 120, fontSize: '1.1rem' }}
                   value={text.body}
                   spellCheck={false}
-                  placeholder="Type a sentence…"
+                  placeholder={suggestion?.text || 'Type a sentence…'}
                   onChange={(e) => editText((t) => void (t.body = e.target.value), 'body' + text.id)}
                 />
+                <ConlangSuggestion text={text} edit={editText} />
               </div>
-              <div className="field">
-                <label>Free translation</label>
-                <textarea className="input" value={text.translation} onChange={(e) => editText((t) => void (t.translation = e.target.value), 'tr' + text.id)} placeholder="What it means" />
-              </div>
+              <TranslationField text={text} edit={editText} />
               <SentenceIssues text={text} edit={editText} />
+              <EnglishCheck text={text} edit={editText} />
               <CorpusControls text={text} edit={editText} />
             </div>
           <div className="gloss-col"><div className="card stack sticky-col">

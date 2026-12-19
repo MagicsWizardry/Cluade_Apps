@@ -1,12 +1,12 @@
 import { useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, Lock, LockOpen, Plus, RefreshCw, Trash2, Sparkles } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Lock, LockOpen, Plus, RefreshCw, Trash2, Sparkles, X } from 'lucide-react';
 import {
-  generateWords, inventory, parsePattern, seededRng, spell, uid, dictionaryEntries,
+  generateWords, learnWords, inventory, parsePattern, seededRng, spell, uid, dictionaryEntries,
   type LanguageDoc, type SyllablePosition, type GeneratorProfile,
 } from '../../engine';
 import { update, useLang } from '../store';
-import { Field, NumberInput, TextInput } from '../components/ui';
-import { PlayButton } from '../components/lang';
+import { Field, NumberInput, Seg, TextInput } from '../components/ui';
+import { PlayButton, WordPicker } from '../components/lang';
 import { QuickAdd, type QuickAddItem } from '../components/QuickAdd';
 
 // ------------------------------------------------- visual pattern builder
@@ -213,6 +213,20 @@ export default function Generator() {
     [lang.phonology, lang.phonotactics, seed, count, profile, existing, locked, posIndex],
   );
 
+  const [mode, setMode] = useState<'patterns' | 'learn'>('patterns');
+  const [like, setLike] = useState<string[]>([]);
+  const [minSyl, setMinSyl] = useState(0);
+  const [maxSyl, setMaxSyl] = useState(0);
+  const learned = useMemo(
+    () =>
+      mode === 'learn'
+        ? learnWords(lang, { count, posId: posId || undefined, likeWordIds: like, minSyllables: minSyl || undefined, maxSyllables: maxSyl || undefined, rng: seededRng(seed * 7919 + posIndex) })
+        : null,
+    [mode, lang.words, lang.phonotactics, lang.phonology, count, posId, like, minSyl, maxSyl, seed, posIndex],
+  );
+  const lockedSet = new Set(locked);
+  const shown = learned ? learned.words.filter((w) => !lockedSet.has(w.ipa)) : words.map((ipa) => ({ ipa, existsAs: undefined as string | undefined }));
+
   const toggleLock = (w: string) =>
     update((d) => {
       d.generatorLocked = d.generatorLocked.includes(w) ? d.generatorLocked.filter((x) => x !== w) : [...d.generatorLocked, w];
@@ -225,11 +239,13 @@ export default function Generator() {
       fn(p.generator);
     }, 'profile' + posId);
 
-  const card = (w: string, isLocked: boolean) => (
+  const card = (w: string, isLocked: boolean, exists?: boolean) => (
     <div key={w} className={'gen-word' + (isLocked ? ' locked' : '')}>
       <div className="grow">
         <div className="w">{spell(w, lang.orthography)}</div>
-        <div className="i">/{w}/</div>
+        <div className="i">
+          /{w}/{exists && <span className="chip" style={{ marginLeft: 6, fontSize: '0.7rem', padding: '0 6px' }}>in dictionary</span>}
+        </div>
       </div>
       <PlayButton ipa={w} />
       <button className="btn ghost icon sm" onClick={() => toggleLock(w)} aria-label={isLocked ? 'Unlock' : 'Lock'} title={isLocked ? 'Unlock' : 'Lock (keep when regenerating)'}>
@@ -364,7 +380,59 @@ export default function Generator() {
                 </button>
               </div>
             </div>
-            {pos && (
+            <Seg
+              value={mode}
+              onChange={(v) => setMode(v as 'patterns' | 'learn')}
+              options={[
+                { value: 'patterns', label: 'From my patterns' },
+                { value: 'learn', label: 'Learn from my dictionary' },
+              ]}
+            />
+            {mode === 'learn' && (
+              <div className="rule-card stack tight">
+                <p className="hint">
+                  New words that sound like your {pos ? pos.name.toLowerCase() + 's' : 'words'}: which sounds follow which, how long words are and how they end. They still fit your syllable patterns and forbidden
+                  sequences.
+                </p>
+                <div className="row">
+                  <span className="label">Syllables</span>
+                  <select className="input sm" style={{ width: 'auto' }} value={minSyl} onChange={(e) => setMinSyl(Number(e.target.value))} aria-label="Fewest syllables">
+                    <option value={0}>any</option>
+                    {[1, 2, 3, 4, 5].map((n) => (
+                      <option key={n} value={n}>
+                        at least {n}
+                      </option>
+                    ))}
+                  </select>
+                  <select className="input sm" style={{ width: 'auto' }} value={maxSyl} onChange={(e) => setMaxSyl(Number(e.target.value))} aria-label="Most syllables">
+                    <option value={0}>any</option>
+                    {[1, 2, 3, 4, 5, 6].map((n) => (
+                      <option key={n} value={n}>
+                        at most {n}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <span className="label">More like these words</span>
+                <div className="row">
+                  {like.map((id) => {
+                    const w = lang.words.find((x) => x.id === id);
+                    return (
+                      <span key={id} className="chip">
+                        <span className="lang">{w ? spell(w.lemma, lang.orthography) : id}</span>
+                        <button className="btn ghost icon sm" style={{ minHeight: 18, width: 18 }} aria-label="Remove" onClick={() => setLike(like.filter((x) => x !== id))}>
+                          <X />
+                        </button>
+                      </span>
+                    );
+                  })}
+                </div>
+                <WordPicker onPick={(w) => setLike((l) => (l.includes(w.id) ? l : [...l, w.id]))} exclude={like} placeholder="Add a word to sound like…" />
+                {learned?.tooFew && <div className="banner">{learned.tooFew}</div>}
+                {learned && !learned.tooFew && <span className="hint">Learned from {learned.learnedFrom} words.</span>}
+              </div>
+            )}
+            {pos && mode === 'patterns' && (
               <div className="rule-card stack tight">
                 <div className="label">{pos.name} shape</div>
                 <label className="check">
@@ -398,13 +466,15 @@ export default function Generator() {
                 <div className="divider" />
               </>
             )}
-            {words.length === 0 ? (
+            {shown.length === 0 ? (
               <div className="banner">No words could be made — check your patterns, groups and forbidden sequences.</div>
             ) : (
-              <div className="gen-words">{words.map((w) => card(w, false))}</div>
+              <div className="gen-words">{shown.map((w) => card(w.ipa, false, !!w.existsAs))}</div>
             )}
             <div className="row">
-              <span className="hint">Showing {words.length}. Words already in the dictionary are skipped.</span>
+              <span className="hint">
+                Showing {shown.length}. {mode === 'learn' ? 'Words already in your dictionary are marked.' : 'Words already in the dictionary are skipped.'}
+              </span>
               <NumberInput value={seed} onChange={setSeed} min={1} />
               <span className="hint">seed</span>
             </div>
