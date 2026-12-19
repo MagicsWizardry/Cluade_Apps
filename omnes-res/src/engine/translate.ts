@@ -1,0 +1,836 @@
+/**
+ * Translation from what the checker knows, in both directions, and the English intention check.
+ *
+ * Conlang → English: each word's meaning, its role from case (with each case's English preposition),
+ * and the verb's tense, aspect, mood, voice, person and number from its endings.
+ * English → conlang: a small reader for plain clauses (subject, verb with its helpers, object,
+ * phrases like "in the building"), then the sentence builder.
+ * The check compares the two readings and names only differences in meaning.
+ */
+import { englishBases } from './vocab';
+import { PAST, PAST_PARTICIPLE, PLURALS } from './english';
+import { lemmaContext, posBundles, primaryGloss } from './morphology';
+import { buildClause, coordinates, resolveSyntax, wordKind, type CheckResult, type ClauseSpec, type PhraseSpec, type ResolvedSyntax, type SentenceIssue } from './syntax';
+import { spell } from './orthography';
+import { casePrep, valueMeans } from './casemeaning';
+import type { Bundle, Category, EnglishMeans, ID, LanguageDoc, Word } from './types';
+
+// ------------------------------------------------------------ what forms mean
+
+
+export interface VerbFeatures {
+  tense: 'past' | 'present' | 'future';
+  aspect: 'simple' | 'progressive' | 'perfect';
+  mood: 'indicative' | 'subjunctive' | 'conditional' | 'imperative' | 'infinitive';
+  voice: 'active' | 'passive';
+  person?: 1 | 2 | 3;
+  plural?: boolean;
+}
+
+function numberPerson(c: Category, valueId: ID): { plural?: boolean; person?: 1 | 2 | 3 } {
+  const v = c.values.find((x) => x.id === valueId);
+  if (!v) return {};
+  const a = v.abbr.toUpperCase();
+  const n = v.name.toLowerCase();
+  const out: { plural?: boolean; person?: 1 | 2 | 3 } = {};
+  if (a === 'PL' || n.startsWith('plural')) out.plural = true;
+  if (a === 'SG' || n.startsWith('singular')) out.plural = false;
+  if (/^[123]$/.test(a) || /^(first|second|third|1st|2nd|3rd)/.test(n)) out.person = (a === '1' || /^(first|1st)/.test(n) ? 1 : a === '2' || /^(second|2nd)/.test(n) ? 2 : 3) as 1 | 2 | 3;
+  if (/^[123](SG|PL)$/.test(a)) {
+    out.person = Number(a[0]) as 1 | 2 | 3;
+    out.plural = a.endsWith('PL');
+  }
+  return out;
+}
+
+/** What a verb form means in English, from the meanings of its values. */
+export function verbFeatures(lang: LanguageDoc, b: Bundle): VerbFeatures {
+  const f: VerbFeatures = { tense: 'present', aspect: 'simple', mood: 'indicative', voice: 'active' };
+  for (const [cid, vid] of Object.entries(b)) {
+    const c = lang.grammar.categories.find((x) => x.id === cid);
+    if (!c) continue;
+    Object.assign(f, numberPerson(c, vid));
+    switch (valueMeans(c, vid)) {
+      case 'past':
+        f.tense = 'past';
+        break;
+      case 'present':
+        f.tense = 'present';
+        break;
+      case 'future':
+        f.tense = 'future';
+        break;
+      case 'imperfect':
+        f.tense = 'past';
+        f.aspect = 'progressive';
+        break;
+      case 'progressive':
+        f.aspect = 'progressive';
+        break;
+      case 'perfect':
+        f.aspect = 'perfect';
+        break;
+      case 'pluperfect':
+        f.tense = 'past';
+        f.aspect = 'perfect';
+        break;
+      case 'futurePerfect':
+        f.tense = 'future';
+        f.aspect = 'perfect';
+        break;
+      case 'subjunctive':
+      case 'conditional':
+      case 'imperative':
+      case 'infinitive':
+      case 'indicative':
+        f.mood = valueMeans(c, vid) as VerbFeatures['mood'];
+        break;
+      case 'passive':
+        f.voice = 'passive';
+        break;
+    }
+  }
+  return f;
+}
+
+function nounNumber(lang: LanguageDoc, b: Bundle | undefined): boolean {
+  for (const [cid, vid] of Object.entries(b ?? {})) {
+    const c = lang.grammar.categories.find((x) => x.id === cid);
+    if (c && numberPerson(c, vid).plural) return true;
+  }
+  return false;
+}
+
+/** The English preposition of a noun's case, from the cases in its form. */
+function prepOfBundle(lang: LanguageDoc, syn: ResolvedSyntax, b: Bundle | undefined): { prep?: string; caseName?: string } {
+  const caseCats = new Set(Object.values(syn.roleMarking).flatMap((m) => Object.keys(m ?? {})));
+  for (const [cid, vid] of Object.entries(b ?? {})) {
+    if (!caseCats.has(cid)) continue;
+    const c = lang.grammar.categories.find((x) => x.id === cid)!;
+    return { prep: casePrep(c, vid), caseName: c.values.find((v) => v.id === vid)?.name.toLowerCase() };
+  }
+  return {};
+}
+
+// ------------------------------------------------------------ English forms
+
+const head = (gloss: string) => {
+  const g = gloss.trim().replace(/^to\s+/i, '');
+  const [h, ...rest] = g.split(/\s+/);
+  return { head: h?.toLowerCase() ?? '', rest: rest.join(' ') };
+};
+const doubles = (v: string) => /^[^aeiou]*[aeiou][bdgmnprt]$/.test(v) && v.length <= 4;
+function pastOf(v: string, w?: Word): string {
+  if (w?.english?.past) return w.english.past;
+  if (PAST[v]) return PAST[v];
+  if (v.endsWith('e')) return v + 'd';
+  if (/[^aeiou]y$/.test(v)) return v.slice(0, -1) + 'ied';
+  if (doubles(v)) return v + v.slice(-1) + 'ed';
+  return v + 'ed';
+}
+const ppOf = (v: string, w?: Word) => w?.english?.pastParticiple ?? PAST_PARTICIPLE[v] ?? (w?.english?.past || pastOf(v));
+function ingOf(v: string): string {
+  if (v === 'be' || v === 'see' || v === 'flee' || v === 'agree') return v + 'ing';
+  if (v.endsWith('ie')) return v.slice(0, -2) + 'ying';
+  if (/[^aeiouy]e$/.test(v) || /[^e]ue$/.test(v)) return v.slice(0, -1) + 'ing';
+  if (doubles(v)) return v + v.slice(-1) + 'ing';
+  return v + 'ing';
+}
+function thirdOf(v: string): string {
+  if (v === 'be') return 'is';
+  if (v === 'have') return 'has';
+  if (v === 'do' || v === 'go') return v + 'es';
+  if (/(s|x|z|ch|sh|o)$/.test(v)) return v + 'es';
+  if (/[^aeiou]y$/.test(v)) return v.slice(0, -1) + 'ies';
+  return v + 's';
+}
+function pluralOf(noun: string, w?: Word): string {
+  if (w?.english?.plural) return w.english.plural;
+  const words = noun.split(' ');
+  const last = words.pop()!;
+  const lower = last.toLowerCase();
+  let p: string;
+  if (PLURALS[lower]) p = PLURALS[lower];
+  else if (/(s|x|z|ch|sh)$/.test(lower)) p = last + 'es';
+  else if (/[^aeiou]y$/.test(lower)) p = last.slice(0, -1) + 'ies';
+  else p = last + 's';
+  return [...words, p].join(' ');
+}
+
+/** English verb words for one verb: helpers first, main verb last; the subject goes after `subjAt` words (0 = before all). */
+export function englishVerb(gloss: string, f: VerbFeatures & { negative?: boolean; question?: boolean; subordinate?: boolean }, w?: Word): { words: string[]; subjAt: number } {
+  const { head: v, rest } = head(gloss);
+  const p = f.person ?? 3;
+  const pl = !!f.plural;
+  const finite = (verb: string, tense: 'past' | 'present') => {
+    if (verb === 'be') return tense === 'past' ? (p === 1 && !pl) || (p === 3 && !pl) ? 'was' : 'were' : p === 1 && !pl ? 'am' : p === 3 && !pl ? 'is' : 'are';
+    if (verb === 'have') return tense === 'past' ? 'had' : p === 3 && !pl ? 'has' : 'have';
+    if (tense === 'past') return verb === v ? pastOf(v, w) : PAST[verb] ?? verb + 'ed';
+    return p === 3 && !pl ? (verb === v && w?.english ? thirdOf(v) : thirdOf(verb)) : verb;
+  };
+  // the chain: [modal] [have] [be: progressive] [be: passive] main
+  const chain: { verb: string; kind: 'modal' | 'have' | 'prog' | 'pass' | 'main' }[] = [];
+  const mood = f.mood === 'subjunctive' && f.subordinate ? 'indicative' : f.mood;
+  if (mood === 'conditional') chain.push({ verb: 'would', kind: 'modal' });
+  else if (mood === 'subjunctive') chain.push({ verb: f.tense === 'past' ? 'might' : 'may', kind: 'modal' });
+  else if (f.tense === 'future' && mood !== 'imperative' && mood !== 'infinitive') chain.push({ verb: 'will', kind: 'modal' });
+  if (f.aspect === 'perfect') chain.push({ verb: 'have', kind: 'have' });
+  if (f.aspect === 'progressive') chain.push({ verb: 'be', kind: 'prog' });
+  if (f.voice === 'passive') chain.push({ verb: 'be', kind: 'pass' });
+  chain.push({ verb: v, kind: 'main' });
+  const words: string[] = [];
+  chain.forEach((c, i) => {
+    const prev = chain[i - 1];
+    let form: string;
+    if (c.kind === 'modal') form = c.verb;
+    else if (prev?.kind === 'modal') form = c.verb;
+    else if (prev?.kind === 'have') form = c.verb === v && c.kind === 'main' ? ppOf(v, w) : c.verb === 'be' ? 'been' : c.verb;
+    else if (prev?.kind === 'prog') form = c.kind === 'main' ? ingOf(v) : 'being';
+    else if (prev?.kind === 'pass') form = c.kind === 'main' ? ppOf(v, w) : c.verb;
+    else if (mood === 'imperative' || mood === 'infinitive') form = c.verb;
+    else form = finite(c.verb, f.tense === 'past' ? 'past' : 'present');
+    words.push(form);
+  });
+  if (mood === 'infinitive') words.unshift('to');
+  let subjAt = 0;
+  const firstIsAux = chain.length > 1 || v === 'be';
+  if (f.negative || (f.question && mood !== 'imperative')) {
+    if (firstIsAux) {
+      if (f.negative) words.splice(mood === 'infinitive' ? 0 : 1, 0, 'not');
+      if (f.question) subjAt = 1;
+    } else if (mood === 'imperative') {
+      if (f.negative) words.unshift('do', 'not');
+    } else if (mood !== 'infinitive') {
+      const doForm = f.tense === 'past' ? 'did' : p === 3 && !pl ? 'does' : 'do';
+      words.splice(0, words.length, doForm, ...(f.negative ? ['not'] : []), v);
+      if (f.question) subjAt = 1;
+    }
+  }
+  if (rest) words.push(rest);
+  return { words, subjAt };
+}
+
+// ------------------------------------------------------------ conlang → English
+
+const OBJ_PRONOUN: Record<string, string> = { i: 'me', we: 'us', he: 'him', she: 'her', they: 'them', who: 'whom' };
+const cleanGloss = (g?: string) => (g ?? '').replace(/^=|=$/g, '').replace(/\./g, ' ').trim();
+
+/**
+ * The English the checker reads in a sentence: "People were walking in the building."
+ * Empty when there's nothing to read. Words it doesn't know show as [word].
+ */
+export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
+  const syn = resolveSyntax(lang);
+  const ctx = lemmaContext(lang);
+  const toks = r.tokens;
+  const wordAt = (i: number) => (toks[i]?.wordId ? ctx.byId.get(toks[i].wordId!) : undefined);
+  const linksTo = (i: number, type?: string) => r.links.filter((l) => l.to === i && (!type || l.type === type));
+  const linkFrom = (i: number, type?: string) => r.links.find((l) => l.from === i && (!type || l.type === type) && !l.shared);
+  const isPronoun = (w?: Word) => !!w && /pronoun|^pron/i.test(lang.grammar.partsOfSpeech.find((p) => p.id === w.posId)?.name ?? '');
+  const used = new Set<number>();
+  const question = toks.some((t) => t.wordId && t.wordId === syn.question?.particleWordId) || /\?\s*$/.test(toks.map((t) => t.text).join(' '));
+  const negIdx = toks.findIndex((t) => t.wordId && t.wordId === syn.negation?.particleWordId);
+  if (negIdx >= 0) used.add(negIdx);
+
+  const np = (i: number, asObject = false): string => {
+    used.add(i);
+    const t = toks[i];
+    const w = wordAt(i);
+    if (!w) return `[${t.text}]`;
+    const base = primaryGloss(w);
+    if (w.special === 'relative') return asObject && /^who$/i.test(base) ? 'whom' : base;
+    if (isPronoun(w)) return asObject ? OBJ_PRONOUN[base.toLowerCase()] ?? base : base;
+    const plural = nounNumber(lang, t.bundle);
+    const mods = linksTo(i, 'modifier').map((l) => {
+      used.add(l.from);
+      const mw = wordAt(l.from);
+      return mw ? primaryGloss(mw) : `[${toks[l.from].text}]`;
+    });
+    const noun = plural ? pluralOf(base, w) : base;
+    const ands = linksTo(i, 'and').map((l) => np(l.from, asObject));
+    const owners = linksTo(i, 'possessor').map((l) => np(l.from));
+    const proper = /^[A-Z]/.test(base);
+    let s = [proper ? '' : 'the', ...mods, noun].filter(Boolean).join(' ');
+    if (owners.length) s += ' of ' + owners.join(' and ');
+    // A relative clause follows its noun: "the mother whom the father praises".
+    const rel = r.clauses.findIndex((c) => c.kind === 'relative' && c.head !== undefined && linkFrom(c.head, 'relative')?.to === i);
+    if (rel >= 0) s += ' ' + clause(rel, true);
+    for (const a of ands) s += ' and ' + a;
+    return s;
+  };
+
+  const pp = (i: number, prep?: string) => {
+    const s = np(i, true);
+    return prep ? `${prep} ${s}` : s;
+  };
+
+  const clause = (ci: number, embedded = false): string => {
+    const cl = r.clauses[ci];
+    const verbTok = cl.toks.find((i) => toks[i].role === 'verb');
+    const words: string[] = [];
+    if (verbTok === undefined) {
+      // no verb: just the phrases
+      for (const i of cl.toks) if (!used.has(i) && toks[i].kind === 'noun' && !linkFrom(i)) words.push(np(i));
+      return words.join(' ');
+    }
+    used.add(verbTok);
+    const v = wordAt(verbTok);
+    const vt = toks[verbTok];
+    const f = verbFeatures(lang, vt.bundle ?? {});
+    const subjLink = r.links.find((l) => l.to === verbTok && l.type === 'subject');
+    const objLinks = r.links.filter((l) => l.to === verbTok && l.type === 'object');
+    const intransitive = v?.valency === 'intransitive';
+    let subject = '';
+    if (subjLink) {
+      const sw = wordAt(subjLink.from);
+      if (subjLink.shared) subject = '';
+      else if (sw?.special === 'relative') subject = np(subjLink.from);
+      else {
+        subject = np(subjLink.from);
+        f.plural = f.plural ?? nounNumber(lang, toks[subjLink.from].bundle);
+        if (r.links.some((l) => l.to === subjLink.from && l.type === 'and')) f.plural = true;
+      }
+    } else if (f.mood !== 'imperative' && f.mood !== 'infinitive') {
+      const person = f.person ?? 3;
+      subject = person === 1 ? (f.plural ? 'we' : 'I') : person === 2 ? 'you' : f.plural ? 'they' : 'it';
+    }
+    const relHead = cl.kind === 'relative' && cl.head !== undefined ? cl.head : undefined;
+    const relIsSubject = relHead !== undefined && subjLink?.from === relHead;
+    const mainQuestion = question && !embedded && !cl.kind && !cl.joiner;
+    const vp = englishVerb(v ? primaryGloss(v) : `[${vt.text}]`, { ...f, negative: negIdx >= 0 && cl.toks.includes(negIdx), question: mainQuestion, subordinate: !!cl.kind || (!!cl.joiner && !coordinates(wordAt(cl.joiner)!)) }, v);
+    // complements: the object and the rest
+    const tail: string[] = [];
+    for (const l of objLinks) {
+      if (l.from === relHead) continue;
+      if (l.shared) {
+        const ow = wordAt(l.from);
+        tail.push(nounNumber(lang, toks[l.from].bundle) ? 'them' : ow?.kinds?.includes('person') ? 'them' : 'it');
+        continue;
+      }
+      // An intransitive verb's "object" is a place it goes to: "walking to the building".
+      if (intransitive) tail.push(pp(l.from, prepOfBundle(lang, syn, toks[l.from].bundle).prep));
+      else tail.push(np(l.from, true));
+    }
+    for (const l of r.links.filter((x) => x.to === verbTok && ['indirect', 'location', 'instrument', 'oblique'].includes(x.type))) {
+      if (l.from === relHead) continue;
+      tail.push(pp(l.from, prepOfBundle(lang, syn, toks[l.from].bundle).prep ?? (l.type === 'indirect' ? 'to' : l.type === 'location' ? 'in' : 'with')));
+    }
+    // infinitives and accusative + infinitive hang on the verb
+    for (const l of r.links.filter((x) => x.to === verbTok && x.type === 'complement')) {
+      const inf = l.from;
+      if (r.clauses.some((c, k) => k !== ci && c.toks.includes(inf))) continue;
+      used.add(inf);
+      const iw = wordAt(inf);
+      const isubj = r.links.find((x) => x.to === inf && x.type === 'subject');
+      const iobj = r.links.filter((x) => x.to === inf && x.type === 'object');
+      const g = iw ? primaryGloss(iw) : `[${toks[inf].text}]`;
+      if (isubj) {
+        // "says (that) the mother praises …"
+        const sf = { ...verbFeatures(lang, toks[inf].bundle ?? {}), mood: 'indicative' as const, tense: f.tense === 'past' ? ('past' as const) : ('present' as const), person: 3 as const, plural: nounNumber(lang, toks[isubj.from].bundle) };
+        tail.push(['that', np(isubj.from), ...englishVerb(g, sf, iw).words, ...iobj.map((o) => np(o.from, true))].join(' '));
+      } else tail.push(['to', head(g).head, head(g).rest, ...iobj.map((o) => np(o.from, true))].filter(Boolean).join(' '));
+    }
+    // prepositions / postpositions in this clause
+    for (const i of cl.toks) {
+      if (toks[i].role !== 'adposition') continue;
+      used.add(i);
+      const n = r.links.find((l) => l.to === i && l.type === 'adposition');
+      if (n && !used.has(n.from)) tail.push(pp(n.from, cleanGloss(toks[i].gloss)));
+    }
+    // indirect questions after "ask"
+    r.clauses.forEach((c, k) => {
+      if (c.kind === 'question' && c.parent === ci) tail.push(clause(k, true));
+    });
+    // nouns left over in a case with a meaning ("in the building")
+    for (const i of cl.toks) if (!used.has(i) && toks[i].kind === 'noun' && !linkFrom(i)) tail.push(pp(i, prepOfBundle(lang, syn, toks[i].bundle).prep));
+    // adverbs and other words, by their meaning
+    for (const i of cl.toks) if (!used.has(i) && toks[i].wordId && (toks[i].kind === 'adverb' || toks[i].kind === 'other') && toks[i].role !== 'joiner') tail.push(cleanGloss(primaryGloss(wordAt(i)!)));
+    const qWord = cl.kind === 'question' && cl.head !== undefined ? cleanGloss(primaryGloss(wordAt(cl.head)!)) : '';
+    if (cl.kind === 'question' && cl.head !== undefined) used.add(cl.head);
+    let core: string[];
+    if (relHead !== undefined) {
+      const rel = np(relHead, !relIsSubject);
+      core = relIsSubject ? [rel, ...vp.words, ...tail] : [rel, subject, ...vp.words, ...tail];
+    } else {
+      const vw = vp.words;
+      core = [...vw.slice(0, vp.subjAt), subject, ...vw.slice(vp.subjAt), ...tail];
+    }
+    if (qWord) core = [qWord, ...core.filter((x) => x !== qWord)];
+    const j = cl.joiner !== undefined ? cleanGloss(toks[cl.joiner].gloss) : '';
+    return [j, ...core].filter(Boolean).join(' ');
+  };
+
+  const parts: string[] = [];
+  r.clauses.forEach((c, k) => {
+    if (c.kind) return; // relative and question clauses go inside the clause they belong to
+    parts.push(clause(k));
+  });
+  // "and" between clauses written as a coordinating word already sits at the start of the clause
+  let s = parts.filter(Boolean).join(', ').replace(/, (and|or|but) /g, ' $1 ');
+  s = s.replace(/\s+/g, ' ').trim();
+  if (!s) return '';
+  return s[0].toUpperCase() + s.slice(1) + (question ? '?' : '.');
+}
+
+// ------------------------------------------------------------ English reader
+
+interface Lex {
+  words: string[];
+  kind: 'noun' | 'verb' | 'adj' | 'prep' | 'joiner' | 'other';
+  wordId?: ID;
+  /** verbs: which form this is */
+  form?: 'base' | 'past' | 'pp' | 'ing' | 'third';
+  plural?: boolean;
+  meaning?: number;
+}
+
+const DET = new Set(['the', 'a', 'an', 'this', 'that', 'these', 'those', 'some', 'my', 'your', 'his', 'her', 'its', 'our', 'their', 'every', 'each', 'all']);
+const PRON: Record<string, { person: 1 | 2 | 3; plural: boolean; object?: boolean }> = {
+  i: { person: 1, plural: false }, me: { person: 1, plural: false, object: true }, we: { person: 1, plural: true }, us: { person: 1, plural: true, object: true },
+  you: { person: 2, plural: false }, he: { person: 3, plural: false }, him: { person: 3, plural: false, object: true }, she: { person: 3, plural: false },
+  her: { person: 3, plural: false, object: true }, it: { person: 3, plural: false }, they: { person: 3, plural: true }, them: { person: 3, plural: true, object: true },
+};
+const PREPS = ['in', 'into', 'to', 'toward', 'towards', 'from', 'with', 'of', 'at', 'on', 'onto', 'by', 'for', 'through', 'under', 'over', 'out of', 'by means of', 'about', 'without', 'near', 'behind', 'before', 'after', 'across', 'along', 'around', 'against', 'between', 'among', 'as', 'than', 'upon', 'within', 'inside', 'beside'];
+const JOIN = ['and', 'but', 'or', 'because', 'so that', 'if', 'when', 'while', 'although', 'so', 'then', 'that'];
+const AUX = new Set(['will', 'would', 'may', 'might', 'shall', 'should', 'can', 'could', 'have', 'has', 'had', 'be', 'been', 'being', 'am', 'is', 'are', 'was', 'were', 'do', 'does', 'did', 'not', "n't", 'to']);
+
+/** Every way the dictionary's words can appear in English, for reading English back. */
+function lexicon(lang: LanguageDoc, syn: ResolvedSyntax): Lex[] {
+  const out: Lex[] = [];
+  const add = (phrase: string, l: Omit<Lex, 'words'>) => {
+    const words = phrase.toLowerCase().trim().split(/\s+/).filter(Boolean);
+    if (words.length) out.push({ ...l, words });
+  };
+  for (const w of lang.words) {
+    const k = wordKind(syn, w);
+    w.meanings.forEach((m, mi) => {
+      const g = m.gloss.trim();
+      if (!g) return;
+      if (k === 'noun') {
+        add(g, { kind: 'noun', wordId: w.id, plural: false, meaning: mi });
+        add(mi === 0 ? pluralOf(g, w) : pluralOf(g), { kind: 'noun', wordId: w.id, plural: true, meaning: mi });
+      } else if (k === 'verb') {
+        const { head: v, rest } = head(g);
+        const tail = rest ? ' ' + rest : '';
+        add(v + tail, { kind: 'verb', wordId: w.id, form: 'base', meaning: mi });
+        add(pastOf(v, mi === 0 ? w : undefined) + tail, { kind: 'verb', wordId: w.id, form: 'past', meaning: mi });
+        add(ppOf(v, mi === 0 ? w : undefined) + tail, { kind: 'verb', wordId: w.id, form: 'pp', meaning: mi });
+        add(ingOf(v) + tail, { kind: 'verb', wordId: w.id, form: 'ing', meaning: mi });
+        add(thirdOf(v) + tail, { kind: 'verb', wordId: w.id, form: 'third', meaning: mi });
+      } else if (k === 'adjective') add(g, { kind: 'adj', wordId: w.id, meaning: mi });
+      else if (k === 'adposition') add(g, { kind: 'prep', wordId: w.id, meaning: mi });
+      else if (syn.connectorWordIds.includes(w.id)) add(g, { kind: 'joiner', wordId: w.id, meaning: mi });
+      else add(g, { kind: 'other', wordId: w.id, meaning: mi });
+    });
+  }
+  return out;
+}
+
+export interface EnglishNoun {
+  wordIds: ID[];
+  text: string;
+  plural: boolean;
+  /** subject, object, or the preposition before it */
+  rel: string;
+  pronoun?: { person: 1 | 2 | 3; plural: boolean };
+}
+export interface EnglishClauseReading {
+  joiner?: string;
+  verb?: { wordIds: ID[]; text: string; features: Partial<VerbFeatures>; negative: boolean };
+  nouns: EnglishNoun[];
+  /** words that are in the dictionary as something else, or not at all */
+  unknown: string[];
+}
+
+/** Read plain English: clauses, each with its verb (and tense from its helpers), subject, object and phrases. */
+export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseReading[] {
+  const syn = resolveSyntax(lang);
+  const lex = lexicon(lang, syn);
+  const raw = english
+    .toLowerCase()
+    .replace(/n't\b/g, ' not')
+    .replace(/[“”"()]/g, ' ')
+    .split(/\s+|(?=[,;:.!?])/)
+    .map((x) => x.replace(/^'+|'+$/g, ''))
+    .filter(Boolean);
+  // longest dictionary phrase at each position, words split off by punctuation
+  type Tok = { text: string; lex: Lex[]; punct?: boolean };
+  const toks: Tok[] = [];
+  for (let i = 0; i < raw.length; ) {
+    if (/^[,;:.!?]+$/.test(raw[i])) {
+      toks.push({ text: raw[i], lex: [], punct: true });
+      i++;
+      continue;
+    }
+    let best: Lex[] = [];
+    let len = 1;
+    for (let n = Math.min(4, raw.length - i); n >= 1; n--) {
+      const seq = raw.slice(i, i + n);
+      const hits = lex.filter((l) => l.words.length === n && l.words.every((w, k) => w === seq[k]));
+      if (hits.length) {
+        best = hits;
+        len = n;
+        break;
+      }
+    }
+    if (!best.length) {
+      // inflected English the dictionary has as a base form: "buildings" → building
+      const bases = englishBases(raw[i]);
+      best = lex.filter((l) => l.words.length === 1 && bases.includes(l.words[0]) && l.words[0] !== raw[i]).map((l) => ({ ...l, plural: l.kind === 'noun' ? true : l.plural }));
+    }
+    toks.push({ text: raw.slice(i, i + len).join(' '), lex: best });
+    i += len;
+  }
+  // multi-word prepositions and joiners
+  const clauses: EnglishClauseReading[] = [];
+  let cur: EnglishClauseReading = { nouns: [], unknown: [] };
+  let verbSeen = false;
+  let aux: string[] = [];
+  let prep: string | undefined;
+  let lastNoun: EnglishNoun | undefined;
+  let det = '';
+  const flush = () => {
+    if (cur.verb || cur.nouns.length) clauses.push(cur);
+    cur = { nouns: [], unknown: [] };
+    verbSeen = false;
+    aux = [];
+    prep = undefined;
+    lastNoun = undefined;
+  };
+  const isPrep = (i: number): [string, number] | null => {
+    for (const n of [3, 2, 1]) {
+      const s = toks.slice(i, i + n).map((t) => t.text).join(' ');
+      if (PREPS.includes(s) || toks[i].lex.some((l) => l.kind === 'prep' && l.words.join(' ') === s)) return [s, n];
+    }
+    return null;
+  };
+  const isJoin = (i: number): [string, number] | null => {
+    for (const n of [2, 1]) {
+      const s = toks.slice(i, i + n).map((t) => t.text).join(' ');
+      if (JOIN.includes(s) || toks[i].lex.some((l) => l.kind === 'joiner' && l.words.join(' ') === s)) return [s, n];
+    }
+    return null;
+  };
+  for (let i = 0; i < toks.length; i++) {
+    const t = toks[i];
+    if (t.punct) {
+      if (/[,;:]/.test(t.text) && verbSeen) flush();
+      continue;
+    }
+    const w = t.text;
+    // "that"/"who"/"which" after a noun: a relative clause
+    if (['who', 'whom', 'which'].includes(w) || (w === 'that' && lastNoun && verbSeen)) {
+      flush();
+      cur.joiner = w;
+      continue;
+    }
+    const j = !t.lex.some((l) => l.kind === 'noun' || l.kind === 'verb') ? isJoin(i) : null;
+    if (j && (verbSeen || cur.nouns.length || j[0] !== 'that')) {
+      // "the father and the mother": "and" between two nouns keeps one clause
+      const next = toks[i + j[1]];
+      const nounNext = next && (DET.has(next.text) || PRON[next.text] || next.lex.some((l) => l.kind === 'noun' || l.kind === 'adj'));
+      if (j[0] === 'and' && lastNoun && !verbSeen && nounNext) {
+        i += j[1] - 1;
+        continue;
+      }
+      if (j[0] === 'and' && verbSeen && nounNext && !toks.slice(i + j[1]).some((x) => x.lex.some((l) => l.kind === 'verb'))) {
+        i += j[1] - 1;
+        continue;
+      }
+      flush();
+      cur.joiner = j[0];
+      i += j[1] - 1;
+      continue;
+    }
+    if (DET.has(w) && !(w === 'that' && !toks[i + 1])) {
+      det = w;
+      continue;
+    }
+    const pr = isPrep(i);
+    if (pr && !t.lex.some((l) => l.kind === 'noun' || l.kind === 'verb')) {
+      prep = pr[0];
+      i += pr[1] - 1;
+      continue;
+    }
+    if (PRON[w] && !(w === 'her' && toks[i + 1]?.lex.some((l) => l.kind === 'noun'))) {
+      const p = PRON[w];
+      const n: EnglishNoun = { wordIds: [], text: w, plural: p.plural, rel: prep ?? (verbSeen ? 'object' : 'subject'), pronoun: { person: p.person, plural: p.plural } };
+      cur.nouns.push(n);
+      lastNoun = n;
+      prep = undefined;
+      continue;
+    }
+    if (AUX.has(w) && !verbSeen) {
+      // "to" before a verb is an infinitive marker; otherwise a preposition
+      if (w === 'to' && !toks[i + 1]?.lex.some((l) => l.kind === 'verb')) {
+        prep = 'to';
+        continue;
+      }
+      aux.push(w);
+      continue;
+    }
+    if (w === 'not') {
+      if (cur.verb) cur.verb.negative = true;
+      else aux.push('not');
+      continue;
+    }
+    const verbs = t.lex.filter((l) => l.kind === 'verb');
+    const nouns = t.lex.filter((l) => l.kind === 'noun');
+    const adjs = t.lex.filter((l) => l.kind === 'adj');
+    const prevDet = i > 0 && (DET.has(toks[i - 1].text) || toks[i - 1].lex.some((l) => l.kind === 'adj'));
+    if (verbs.length && !verbSeen && !(nouns.length && (prevDet || prep))) {
+      verbSeen = true;
+      const f = featuresFromEnglish(aux, verbs[0].form!);
+      cur.verb = { wordIds: [...new Set(verbs.map((v) => v.wordId!))], text: [...aux.filter((a) => a !== 'not'), t.text].join(' '), features: f, negative: aux.includes('not') };
+      continue;
+    }
+    if (nouns.length) {
+      const n: EnglishNoun = { wordIds: [...new Set(nouns.map((x) => x.wordId!))], text: [prep, det, t.text].filter(Boolean).join(' '), plural: nouns.every((x) => x.plural), rel: prep ?? (verbSeen ? 'object' : 'subject') };
+      det = '';
+      // "the house of the man": a possessor, not a phrase of its own
+      if (prep === 'of' && lastNoun) n.rel = 'of';
+      cur.nouns.push(n);
+      lastNoun = n;
+      prep = undefined;
+      continue;
+    }
+    if (adjs.length) {
+      det = [det, t.text].filter(Boolean).join(' ');
+      continue;
+    }
+    if (!t.lex.length && !AUX.has(w)) cur.unknown.push(w);
+  }
+  flush();
+  return clauses;
+}
+
+function featuresFromEnglish(aux: string[], form: Lex['form']): Partial<VerbFeatures> {
+  const a = aux.filter((x) => x !== 'not');
+  const f: Partial<VerbFeatures> = { voice: 'active', aspect: 'simple', mood: 'indicative' };
+  const has = (...xs: string[]) => a.some((x) => xs.includes(x));
+  if (a.includes('to') && form === 'base' && a.length === 1) f.mood = 'infinitive';
+  if (has('will', 'shall')) f.tense = 'future';
+  else if (has('would')) f.mood = 'conditional';
+  else if (has('may', 'might')) f.mood = 'subjunctive';
+  if (has('have', 'has', 'had') && (form === 'pp' || form === 'past')) f.aspect = 'perfect';
+  if (form === 'ing' && has('am', 'is', 'are', 'was', 'were', 'be', 'been')) f.aspect = 'progressive';
+  if ((form === 'pp' || form === 'past') && has('am', 'is', 'are', 'was', 'were', 'be', 'been', 'being') && !(has('have', 'has', 'had') && !has('been'))) f.voice = 'passive';
+  if (!f.tense) {
+    const first = a.find((x) => x !== 'to');
+    if (first && ['was', 'were', 'had', 'did', 'might'].includes(first)) f.tense = 'past';
+    else if (first && ['am', 'is', 'are', 'has', 'have', 'do', 'does', 'may'].includes(first)) f.tense = 'present';
+    else if (!first) f.tense = form === 'past' ? 'past' : form === 'third' || form === 'base' ? 'present' : undefined;
+  }
+  if (!a.length && form === 'third') {
+    f.person = 3;
+    f.plural = false;
+  }
+  return f;
+}
+
+// ------------------------------------------------------------ intention check
+
+export interface EnglishIssue extends SentenceIssue {
+  /** stable key for "Mark as intended" */
+  code: string;
+}
+
+type RNoun = { tok: number; wordId: ID; rel: string; plural: boolean; caseName?: string };
+type RClause = { verbTok?: number; verbId?: ID; features?: VerbFeatures; nouns: RNoun[]; kind?: string };
+
+function readingOf(lang: LanguageDoc, r: CheckResult): RClause[] {
+  const syn = resolveSyntax(lang);
+  const ctx = lemmaContext(lang);
+  return r.clauses.map((c) => {
+    const verbTok = c.toks.find((i) => r.tokens[i].role === 'verb');
+    const vw = verbTok !== undefined ? ctx.byId.get(r.tokens[verbTok].wordId ?? '') : undefined;
+    const nouns: RNoun[] = [];
+    for (const i of c.toks) {
+      const t = r.tokens[i];
+      if (t.kind !== 'noun' || !t.wordId) continue;
+      const l = r.links.find((x) => x.from === i && !x.shared);
+      const pc = prepOfBundle(lang, syn, t.bundle);
+      let rel: string;
+      if (!l) rel = pc.prep ?? 'other';
+      else if (l.type === 'adposition') rel = cleanGloss(r.tokens[l.to].gloss);
+      else if (l.type === 'subject') rel = l.to === verbTok ? 'subject' : 'other';
+      else if (l.type === 'object') rel = l.to === verbTok ? (vw?.valency === 'intransitive' ? pc.prep ?? 'object' : 'object') : 'other';
+      else if (l.type === 'indirect') rel = pc.prep ?? 'to';
+      else if (l.type === 'oblique') rel = pc.prep ?? 'other';
+      else if (l.type === 'location' || l.type === 'instrument') rel = pc.prep ?? (l.type === 'location' ? 'in' : 'with');
+      else if (l.type === 'possessor') rel = 'of';
+      else rel = 'other';
+      nouns.push({ tok: i, wordId: t.wordId, rel, plural: nounNumber(lang, t.bundle), caseName: pc.caseName });
+    }
+    return { verbTok, verbId: vw?.id, features: verbTok !== undefined ? verbFeatures(lang, r.tokens[verbTok].bundle ?? {}) : undefined, nouns, kind: c.kind };
+  });
+}
+
+const relText = (rel: string) => (rel === 'subject' ? 'the subject' : rel === 'object' ? 'the object' : `“${rel} …”`);
+const tenseText = (f: Partial<VerbFeatures>) =>
+  [f.tense === 'future' ? 'future' : f.tense === 'past' ? 'past' : 'present', f.aspect === 'perfect' ? 'perfect' : '', f.voice === 'passive' ? 'passive' : ''].filter(Boolean).join(' ');
+
+/**
+ * Compare the author's English with what the sentence says. Only differences in meaning are
+ * named: another word, role, place relation, tense, voice, mood, number or person. English the
+ * reader can't follow is left alone.
+ */
+export function checkEnglish(lang: LanguageDoc, r: CheckResult, english: string): EnglishIssue[] {
+  if (!english.trim()) return [];
+  const ctx = lemmaContext(lang);
+  const R = readingOf(lang, r);
+  const E = readEnglish(lang, english);
+  const out: EnglishIssue[] = [];
+  const sp = (tok: number) => r.tokens[tok].text;
+  const gl = (id: ID) => primaryGloss(ctx.byId.get(id)!);
+  const usedE = new Set<EnglishClauseReading>();
+  for (const rc of R) {
+    if (!rc.verbId) continue;
+    // the English clause with the same verb, else the one in the same place
+    let ec = E.find((e) => !usedE.has(e) && e.verb?.wordIds.includes(rc.verbId!));
+    if (!ec) {
+      const k = R.filter((x) => x.verbId).indexOf(rc);
+      const cand = E.filter((e) => e.verb)[k];
+      if (cand && !usedE.has(cand) && cand.verb!.wordIds.length) {
+        usedE.add(cand);
+        out.push({
+          severity: 'warning',
+          kind: 'english',
+          token: rc.verbTok!,
+          code: `verb:${rc.verbId}:${cand.verb!.wordIds[0]}`,
+          message: `Your English has “${cand.verb!.text}” (${gl(cand.verb!.wordIds[0])}), but “${sp(rc.verbTok!)}” means “${gl(rc.verbId)}”.`,
+        });
+      }
+      continue;
+    }
+    usedE.add(ec);
+    const ef = ec.verb!.features;
+    const rf = rc.features!;
+    const sub = !!rc.kind || ec !== E[0];
+    if (ef.tense && rf.mood !== 'infinitive' && ef.mood !== 'conditional' && ef.mood !== 'subjunctive' && ef.tense !== rf.tense)
+      out.push({ severity: 'warning', kind: 'english', token: rc.verbTok!, code: `tense:${rc.verbTok}:${ef.tense}`, message: `Your English is in the ${ef.tense} (“${ec.verb!.text}”), but “${sp(rc.verbTok!)}” is ${tenseText(rf)}.` });
+    if (ef.voice && ef.voice !== rf.voice)
+      out.push({ severity: 'warning', kind: 'english', token: rc.verbTok!, code: `voice:${rc.verbTok}`, message: `Your English is ${ef.voice} (“${ec.verb!.text}”), but “${sp(rc.verbTok!)}” is ${rf.voice}.` });
+    if ((ef.aspect === 'perfect') !== (rf.aspect === 'perfect') && ef.aspect && rf.mood !== 'infinitive')
+      out.push({ severity: 'warning', kind: 'english', token: rc.verbTok!, code: `perfect:${rc.verbTok}`, message: `Your English ${ef.aspect === 'perfect' ? 'is' : 'isn’t'} perfect (“${ec.verb!.text}”), but “${sp(rc.verbTok!)}” ${rf.aspect === 'perfect' ? 'is' : 'isn’t'}.` });
+    if (!sub && ef.mood === 'conditional' && rf.mood !== 'conditional')
+      out.push({ severity: 'warning', kind: 'english', token: rc.verbTok!, code: `mood:${rc.verbTok}`, message: `Your English says “would”, but “${sp(rc.verbTok!)}” isn’t conditional.` });
+    // the subject's person and number, when the English has a pronoun or the sentence has none
+    const eSubj = ec.nouns.find((n) => n.rel === 'subject');
+    if (eSubj?.pronoun && rf.person && (eSubj.pronoun.person !== rf.person || (rf.plural !== undefined && eSubj.pronoun.plural !== rf.plural)) && !rc.nouns.some((n) => n.rel === 'subject'))
+      out.push({ severity: 'warning', kind: 'english', token: rc.verbTok!, code: `person:${rc.verbTok}:${eSubj.text}`, message: `Your English says “${eSubj.text}”, but “${sp(rc.verbTok!)}” is ${rf.person === 1 ? 'first' : rf.person === 2 ? 'second' : 'third'} person ${rf.plural ? 'plural' : 'singular'}.` });
+    // nouns: the same word in another role or relation, another number, or another word in the same role
+    for (const rn of rc.nouns) {
+      const en = ec.nouns.find((n) => n.wordIds.includes(rn.wordId));
+      if (en) {
+        if (en.rel !== rn.rel && !(rn.rel === 'other' || en.rel === 'of' || rn.rel === 'of')) {
+          const what = rn.rel === 'subject' || rn.rel === 'object' ? `the ${rn.rel}${rn.caseName ? ` (${rn.caseName})` : ''}` : `${rn.caseName ?? ''} (“${rn.rel}”)`.trim();
+          out.push({
+            severity: 'warning',
+            kind: 'english',
+            token: rn.tok,
+            code: `rel:${rn.tok}:${en.rel}`,
+            message: `Your English says ${en.rel === 'subject' || en.rel === 'object' ? `“${gl(rn.wordId)}” is ${relText(en.rel)}` : `“${en.text}”`}, but “${sp(rn.tok)}” is ${what}.`,
+          });
+        }
+        if (en.plural !== rn.plural)
+          out.push({ severity: 'warning', kind: 'english', token: rn.tok, code: `num:${rn.tok}`, message: `Your English has “${en.rel !== 'subject' && en.rel !== 'object' ? en.text.slice(en.rel.length + 1) : en.text}” (${en.plural ? 'plural' : 'singular'}), but “${sp(rn.tok)}” is ${rn.plural ? 'plural' : 'singular'}.` });
+        continue;
+      }
+      const other = ec.nouns.find((n) => n.rel === rn.rel && n.wordIds.length && !rc.nouns.some((x) => n.wordIds.includes(x.wordId)));
+      if (other)
+        out.push({ severity: 'warning', kind: 'english', token: rn.tok, code: `word:${rn.tok}:${other.wordIds[0]}`, message: `Your English has “${other.text}” (${gl(other.wordIds[0])}), but “${sp(rn.tok)}” means “${gl(rn.wordId)}”.` });
+    }
+  }
+  return out;
+}
+
+/** The key that keeps a warning dismissed until the sentence or its English changes. */
+export const intentionKey = (sentence: string, english: string, code: string) => `${sentence.trim()}\u0001${english.trim()}\u0001${code}`;
+
+// ------------------------------------------------------------ English → conlang
+
+/** A sentence in the language for plain English, built by the sentence builder; empty when the English can't be read. */
+export function englishToConlang(lang: LanguageDoc, english: string): { text: string; gloss: string; missing: string[] } {
+  const syn = resolveSyntax(lang);
+  const ctx = lemmaContext(lang);
+  const E = readEnglish(lang, english);
+  const verbPos = lang.grammar.partsOfSpeech.find((p) => p.id === syn.posMap.verb);
+  const caseCats = new Set(Object.values(syn.roleMarking).flatMap((m) => Object.keys(m ?? {})));
+  const numberFor = (w: Word, plural: boolean): Bundle => {
+    const pos = lang.grammar.partsOfSpeech.find((p) => p.id === w.posId);
+    for (const cid of pos?.categoryIds ?? []) {
+      const c = lang.grammar.categories.find((x) => x.id === cid);
+      const v = c?.values.find((x) => numberPerson(c, x.id).plural === plural);
+      if (c && v && c.values.some((x) => numberPerson(c, x.id).plural !== undefined)) return { [c.id]: v.id };
+    }
+    return {};
+  };
+  const caseFor = (prep: string): Bundle | undefined => {
+    for (const cid of caseCats) {
+      const c = lang.grammar.categories.find((x) => x.id === cid)!;
+      const v = c.values.find((x) => casePrep(c, x.id) === prep);
+      if (v) return { [cid]: v.id };
+    }
+    return undefined;
+  };
+  const missing: string[] = [];
+  const texts: string[] = [];
+  const glosses: string[] = [];
+  for (const ec of E) {
+    if (!ec.verb?.wordIds.length) {
+      if (ec.verb) missing.push(ec.verb.text);
+      continue;
+    }
+    missing.push(...ec.unknown);
+    const vId = ec.verb.wordIds[0];
+    const subjE = ec.nouns.find((n) => n.rel === 'subject');
+    const person = subjE?.pronoun?.person ?? 3;
+    const plural = subjE ? (subjE.pronoun?.plural ?? subjE.plural) : false;
+    const want: VerbFeatures = { tense: ec.verb.features.tense ?? 'present', aspect: ec.verb.features.aspect ?? 'simple', mood: ec.verb.features.mood ?? 'indicative', voice: ec.verb.features.voice ?? 'active', person, plural };
+    // the verb form whose English meaning is closest
+    let best: Bundle = {};
+    let bestScore = -1;
+    for (const b of posBundles(lang, verbPos)) {
+      const f = verbFeatures(lang, b);
+      const score =
+        (f.tense === want.tense ? 4 : 0) + (f.aspect === want.aspect ? 3 : 0) + (f.mood === want.mood ? 3 : 0) + (f.voice === want.voice ? 2 : 0) + (f.person === undefined || f.person === want.person ? 1 : 0) + (f.plural === undefined || f.plural === want.plural ? 1 : 0);
+      if (score > bestScore) {
+        bestScore = score;
+        best = b;
+      }
+    }
+    const spec: ClauseSpec = { verb: { wordId: vId, bundle: best }, adpositional: [], obliques: [] };
+    const phrase = (n: EnglishNoun): PhraseSpec | undefined => {
+      const w = n.wordIds[0] && ctx.byId.get(n.wordIds[0]);
+      return w ? { wordId: w.id, bundle: numberFor(w, n.plural) } : undefined;
+    };
+    for (const n of ec.nouns) {
+      if (n.pronoun) continue;
+      if (!n.wordIds.length) {
+        missing.push(n.text);
+        continue;
+      }
+      const p = phrase(n)!;
+      if (n.rel === 'subject') spec.subject = p;
+      else if (n.rel === 'object') spec.object = p;
+      else {
+        // a preposition word with this meaning, else a case that means it
+        const adp = lang.words.find((w) => wordKind(syn, w) === 'adposition' && w.meanings.some((m) => m.gloss.trim().toLowerCase() === n.rel));
+        const cs = caseFor(n.rel);
+        if (adp) spec.adpositional!.push({ wordId: adp.id, meaning: adp.meanings.findIndex((m) => m.gloss.trim().toLowerCase() === n.rel), noun: p });
+        else if (cs) spec.obliques!.push({ case: cs, noun: p });
+        else missing.push(n.text);
+      }
+    }
+    const b = buildClause(lang, spec);
+    if (b.errors.length) continue;
+    const joiner = ec.joiner && lang.words.find((w) => syn.connectorWordIds.includes(w.id) && w.meanings.some((m) => m.gloss.trim().toLowerCase() === ec.joiner));
+    const body = b.text.slice(0, -1);
+    texts.push(joiner ? `${spell(joiner.lemma, lang.orthography)} ${body[0].toLowerCase()}${body.slice(1)}` : body);
+    glosses.push(b.gloss);
+  }
+  if (!texts.length) return { text: '', gloss: '', missing };
+  const t = texts.join(', ');
+  return { text: t[0].toUpperCase() + t.slice(1) + (/\?\s*$/.test(english) ? '?' : '.'), gloss: glosses.join(' '), missing: [...new Set(missing)] };
+}

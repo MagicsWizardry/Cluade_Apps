@@ -70,7 +70,28 @@ export interface CategoryValue {
   name: string;
   /** Leipzig-style gloss abbreviation, e.g. ACC, PL. */
   abbr: string;
+  /** What it means in English: a case's preposition ("in", "to"), or a verb form's meaning. Missing: guessed from the name. */
+  english?: { prep?: string; means?: EnglishMeans };
 }
+
+/** What a verb form means in English. */
+export type EnglishMeans =
+  | 'none'
+  | 'present'
+  | 'past'
+  | 'future'
+  | 'imperfect'
+  | 'progressive'
+  | 'perfect'
+  | 'pluperfect'
+  | 'futurePerfect'
+  | 'subjunctive'
+  | 'conditional'
+  | 'imperative'
+  | 'infinitive'
+  | 'passive'
+  | 'active'
+  | 'indicative';
 
 export interface Category {
   id: ID;
@@ -399,6 +420,8 @@ export interface Word {
   caseFrame?: Partial<Record<'subject' | 'object' | 'indirect', Record<ID, ID>>>;
   /** Verbs: a clause it takes as its object: accusative + infinitive ("say", "think"), an indirect question ("ask"), or an infinitive ("want to run"). */
   complement?: VerbComplement;
+  /** English forms the built-in irregular table doesn't know ("sing": past "sang", past participle "sung"; "person": plural "people"). */
+  english?: { past?: string; pastParticiple?: string; plural?: string };
   /** Written joined to the word before it (an enclitic like -que "and") or after it (a proclitic). */
   clitic?: 'before' | 'after';
   /** A relative pronoun ("who", "which"): starts a clause, agrees with its noun, takes its case from its own clause. Or a question word ("what?") that can start an indirect question. */
@@ -482,6 +505,8 @@ export interface Text {
   tagIds?: ID[];
   /** Who wrote it: the author, an AI they then approved, or the sentence generator. */
   source?: 'author' | 'ai' | 'generated';
+  /** English check warnings marked as intended: sentence + its English + which difference. */
+  intended?: string[];
   /** Frozen at approval so training data doesn't shift when the grammar changes later. */
   approved?: { at: number; lines: CorpusLine[]; grammarHash: string };
 }

@@ -17,3 +17,5 @@ export * from './vocab';
 export * from './meanings';
 export * from './checktext';
 export * from './layout';
+export * from './translate';
+export * from './casemeaning';

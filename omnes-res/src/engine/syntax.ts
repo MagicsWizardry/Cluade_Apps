@@ -9,6 +9,7 @@ import { describeNoun, describeRequirement, fits, markKey, requirement, type Mea
 import { bundleLabel, reduceBundle, effectiveLemma, fixedCategoryIds, fixedValues, inflect, lemmaContext, participleDef, posCategories, primaryGloss, type LemmaContext } from './morphology';
 import { glossLines, glossText, type FormEntry } from './gloss';
 import { spell } from './orthography';
+import { casePrep } from './casemeaning';
 import { searchDictionary } from './search';
 import type { Bundle, Category, ClauseRole, ID, LanguageDoc, OrderStrength, PartOfSpeech, SentenceType, Syntax, Word } from './types';
 
@@ -155,6 +156,8 @@ export interface ClauseSpec {
   adverbs?: PhraseSpec[];
   /** Prepositional phrases: the preposition, which of its meanings, and its noun. */
   adpositional?: { wordId: ID; meaning?: number; noun: PhraseSpec }[];
+  /** Nouns in a case with a meaning of its own ("in the building" as a locative). */
+  obliques?: { case: Record<ID, ID>; noun: PhraseSpec }[];
   negative?: boolean;
   mood?: 'statement' | 'question' | 'command';
   /** Use this order instead of the language's usual one (the generator varies it in freer languages). */
@@ -261,6 +264,10 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
     if (!np) return [a];
     return syn.adposition === 'post' ? [...np.words, a] : [a, ...np.words];
   });
+  const obls = (spec.obliques ?? []).flatMap((o) => {
+    const np = phrase(o.noun, 'complement', o.case);
+    return np ? np.words : [];
+  });
 
   const vw = get(spec.verb.wordId);
   let verbWords: BuiltWord[] = [];
@@ -289,8 +296,8 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
   const vFinal = order.endsWith('V');
   // Obliques and adverbs sit next to the verb: before it in verb-final languages, after it otherwise.
   const verbGroup = vFinal
-    ? [...(loc?.words ?? []), ...(ins?.words ?? []), ...pps, ...advs, ...verbWords]
-    : [...verbWords, ...advs, ...(loc?.words ?? []), ...(ins?.words ?? []), ...pps];
+    ? [...(loc?.words ?? []), ...(ins?.words ?? []), ...pps, ...obls, ...advs, ...verbWords]
+    : [...verbWords, ...advs, ...(loc?.words ?? []), ...(ins?.words ?? []), ...pps, ...obls];
   const objGroup = [...(ind?.words ?? []), ...(obj?.words ?? [])];
   const parts: Record<string, BuiltWord[]> = { S: subj?.words ?? [], O: objGroup, V: verbGroup };
   let words = order.split('').flatMap((k) => parts[k]);
@@ -332,7 +339,7 @@ export interface SentenceIssue {
 }
 
 export type TokenRole = ClauseRole | 'verb' | 'modifier' | 'adposition' | 'complement' | 'joiner' | 'standard';
-export type IssueKind = 'unknown-word' | 'order' | 'grammar' | 'meaning';
+export type IssueKind = 'unknown-word' | 'order' | 'grammar' | 'meaning' | 'english';
 
 export interface CheckedToken {
   text: string;
@@ -353,7 +360,7 @@ export interface CheckedToken {
 export interface ParseLink {
   from: number;
   to: number;
-  type: ClauseRole | 'modifier' | 'adposition' | 'clause' | 'comparison' | 'complement' | 'relative' | 'and';
+  type: ClauseRole | 'modifier' | 'adposition' | 'clause' | 'comparison' | 'complement' | 'relative' | 'and' | 'oblique';
   /** an argument shared with the clause before ("wrote the paper and submitted [it]") */
   shared?: boolean;
 }
@@ -372,6 +379,18 @@ export interface CheckResult {
   gloss: string;
   links: ParseLink[];
   ambiguities: Ambiguity[];
+  /** How the sentence splits into clauses: their tokens, the joining word, relative or question clauses and the clause they hang on. */
+  clauses: CheckedClause[];
+}
+
+export interface CheckedClause {
+  toks: number[];
+  joiner?: number;
+  kind?: 'relative' | 'question';
+  /** the relative pronoun or question word */
+  head?: number;
+  /** index (in `clauses`) of the clause it belongs to */
+  parent?: number;
 }
 
 type Choice = { tok: number; entry: FormEntry; word: Word; kind: WordKind; bundle: Bundle };
@@ -646,6 +665,21 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   }
   if (verbs.length > 1) issues.push({ severity: 'warning', token: verbs[1].tok, message: `Two verbs in one clause. Split the sentence or join the clauses with a connecting word.` });
 
+  // A noun in a case with its own meaning ("in", "from") tells where or how: it hangs on the verb.
+  const roleCats = new Set(Object.values(syn.roleMarking).flatMap((m) => Object.keys(m ?? {})));
+  const meaningful = (n: Choice) =>
+    Object.entries(n.bundle).some(([cid, vid]) => {
+      if (!roleCats.has(cid)) return false;
+      if (Object.values(syn.roleMarking).some((m) => m?.[cid] === vid)) return false;
+      const c = lang.grammar.categories.find((x) => x.id === cid);
+      return !!c && !!casePrep(c, vid);
+    });
+  for (const n of [...unplaced]) {
+    if (!v || !meaningful(n)) continue;
+    unplaced.splice(unplaced.indexOf(n), 1);
+    roles.set(n.tok, 'location');
+    links.push({ from: n.tok, to: v.tok, type: 'oblique' });
+  }
   // Nouns in a case the verb doesn't take.
   for (const n of unplaced) {
     penalty += 0.5;
@@ -662,7 +696,9 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
       });
     } else issues.push({ severity: 'warning', token: n.tok, message: `“${words(n)}” isn't linked to anything: “${vg}” doesn't take a noun in this form.` });
   }
-  if (v && obj.length && v.word.valency === 'intransitive') issues.push({ severity: 'note', token: obj[0].tok, message: `“${words(v)}” is marked as taking no object.` });
+  // An intransitive verb with its object case means going somewhere when that case has an English meaning ("to").
+  const goal = (o: Choice) => Object.entries(syn.roleMarking.object ?? {}).some(([cid, vid]) => o.bundle[cid] === vid && !!casePrep(lang.grammar.categories.find((c) => c.id === cid)!, vid));
+  if (v && obj.length && v.word.valency === 'intransitive' && !goal(obj[0])) issues.push({ severity: 'note', token: obj[0].tok, message: `“${words(v)}” is marked as taking no object.` });
   if (v && !obj.length && !infV && v.word.valency === 'transitive' && caseLanguage && !unplaced.length) issues.push({ severity: 'note', token: v.tok, message: `“${words(v)}” usually takes an object.` });
 
   // 3. Clause order: a soft or hard preference.
@@ -1183,7 +1219,13 @@ export function checkSentence(lang: LanguageDoc, text: string, choices: Record<n
     Object.assign(tokens[i], { wordId: c?.word?.id, kind: c?.word ? wordKind(syn, c.word) : undefined, morphs: gl.morphs, gloss: gl.gloss, bundle });
     glossParts.push(gl.gloss);
   });
-  return { ok: !issues.some((x) => x.severity === 'error'), tokens, issues, gloss: glossParts.join(' '), links, ambiguities };
+  const clausesOut: CheckedClause[] = clauseList.map((c) => ({
+    toks: c.toks,
+    ...(c.joiner ? { joiner: c.joiner.tok } : {}),
+    ...(c.kind ? { kind: c.kind, head: c.head } : {}),
+    ...(c.parent !== undefined && clauseList.includes(all[c.parent]) ? { parent: clauseList.indexOf(all[c.parent]) } : {}),
+  }));
+  return { ok: !issues.some((x) => x.severity === 'error'), tokens, issues, gloss: glossParts.join(' '), links, ambiguities, clauses: clausesOut };
 }
 
 // --------------------------------------------------------------- summaries
