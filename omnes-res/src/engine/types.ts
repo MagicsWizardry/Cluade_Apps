@@ -575,6 +575,8 @@ export interface AiSettings {
   exampleTextIds: ID[];
   templates: SentenceTemplate[];
   generator?: GeneratorSettings;
+  /** Decides which sentences go to the held-out test file of the training export. */
+  trainingSeed?: number;
 }
 
 // --------------------------------------------- phase 2: diachronics (model)

@@ -19,3 +19,5 @@ export * from './checktext';
 export * from './layout';
 export * from './translate';
 export * from './casemeaning';
+export * from './training';
+export * from './learn';
