@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { produce, Draft } from 'immer';
 import { ArrowDown, ArrowUp, Eye, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import {
-  bundleLabel, diffSnapshots, wordClass, allBundles, posBundles, gapFor, read, fixedInfo, GENDERED_VOWEL, BASE_VOWEL, parseBundleKey, posCategories, snapshotForms, spell, uid, dictionaryEntries, resolveSyntax, guessCasePrep, guessMeans,
+  bundleLabel, diffSnapshots, wordClass, allBundles, posBundles, gapFor, read, fixedInfo, GENDERED_VOWEL, BASE_VOWEL, parseBundleKey, posCategories, snapshotForms, spell, uid, dictionaryEntries, resolveSyntax, guessCasePrep, guessMeans, infixPositionsUsed,
   type EnglishMeans,
   type FormChange, type Grammar as GrammarT, type InflectionClass, type InflectionRule, type LanguageDoc, type Word,
 } from '../../engine';
@@ -16,6 +16,7 @@ import { ParadigmTable } from '../components/Paradigm';
 import { OpEditor } from '../components/OpEditor';
 import { FormsLayout, Participles } from '../components/PosForms';
 import { SoundInput } from '../components/lang';
+import { ConvertInfixes } from '../components/ConvertInfixes';
 
 type Tab = 'categories' | 'pos' | 'classes' | 'sandhi' | 'syntax';
 type Edit = (fn: (g: Draft<GrammarT>) => void) => void;
@@ -1068,6 +1069,7 @@ export default function Grammar() {
   const base = useRef(lang.grammar);
   const dirty = draft !== base.current;
   const [review, setReview] = useState<FormChange[] | null>(null);
+  const [converting, setConverting] = useState(false);
 
   // follow outside changes (undo, other pages) when there is no draft
   useEffect(() => {
@@ -1114,6 +1116,12 @@ export default function Grammar() {
           <h1>Grammar</h1>
           <p className="muted">Changes here are a draft until you review and apply them — then every word updates.</p>
         </div>
+        <div className="row">
+          {Object.keys(infixPositionsUsed(lang)).length > 0 && (
+            <button className="btn sm" onClick={() => setConverting(true)} title="The same endings at the end of the word instead of inside it">
+              Convert infixes…
+            </button>
+          )}
         <Seg<Tab>
           value={tab}
           onChange={setTab}
@@ -1125,7 +1133,9 @@ export default function Grammar() {
             { value: 'syntax', label: 'Syntax' },
           ]}
         />
+        </div>
       </div>
+      {converting && <ConvertInfixes lang={dirty ? { ...lang, grammar: { ...draft, syntax: lang.grammar.syntax } } : lang} onClose={() => setConverting(false)} onDraft={(g) => setDraft({ ...g, syntax: draft.syntax })} />}
       {dirty && (
         <div className="banner info" style={{ marginBottom: 16, position: 'sticky', top: 'calc(var(--header) + 8px)', zIndex: 10, boxShadow: 'var(--shadow)' }}>
           <b>Unapplied changes.</b>
