@@ -73,8 +73,14 @@ export default function Overview() {
           </div>
         </div>
         <div className="stack">
+          {!lang.hideGettingStarted && !steps.every((s) => s.done) && (
           <div className="card stack tight">
-            <h3>Getting started</h3>
+            <div className="row between">
+              <h3>Getting started</h3>
+              <label className="check small" title="Hide this card for this language">
+                <input type="checkbox" aria-label="Hide getting started" onChange={(e) => e.target.checked && update((d) => void (d.hideGettingStarted = true))} /> Hide
+              </label>
+            </div>
             {steps.map((s) => (
               <Link key={s.to} to={`${base}/${s.to}`} className="row nowrap" style={{ textDecoration: 'none', color: s.done ? 'var(--text-3)' : 'var(--text)', padding: '4px 0' }}>
                 <span className={'chip ' + (s.done ? 'ok' : '')} style={{ width: 26, justifyContent: 'center', padding: 0 }}>
@@ -87,6 +93,7 @@ export default function Overview() {
               </Link>
             ))}
           </div>
+          )}
           {stats.issues.length > 0 && (
             <div className="card stack tight">
               <div className="row">
@@ -114,6 +121,11 @@ export default function Overview() {
                 ))}
               </div>
             </div>
+          )}
+          {lang.hideGettingStarted && !steps.every((s) => s.done) && (
+            <button className="btn ghost sm" style={{ alignSelf: 'flex-start' }} onClick={() => update((d) => void delete d.hideGettingStarted)}>
+              Show getting started
+            </button>
           )}
         </div>
       </div>

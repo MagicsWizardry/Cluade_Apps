@@ -91,14 +91,14 @@ export function TranslationField({ text, edit }: { text: Text; edit: Edit }) {
 const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, '').replace(/\s+/g, ' ').trim();
 
 /** A conlang sentence built from the English, shown when the English is filled and the conlang isn't. */
-export function useConlangSuggestion(text: Text): { text: string; missing: string[] } | null {
+export function useConlangSuggestion(text: Text): { text: string; missing: string[]; notes: string[] } | null {
   const lang = useLang();
   const tr = useDebounced(text.translation, 300);
   return useMemo(() => {
     if (text.body.trim() || !tr.trim()) return null;
     const built = sentenceSpans(tr).map((s) => englishToConlang(lang, s.text));
     const out = built.map((b) => b.text).filter(Boolean).join(' ');
-    return out ? { text: out, missing: [...new Set(built.flatMap((b) => b.missing))] } : null;
+    return out ? { text: out, missing: [...new Set(built.flatMap((b) => b.missing))], notes: [...new Set(built.flatMap((b) => b.notes ?? []))] } : null;
   }, [lang, tr, text.body]);
 }
 
@@ -111,6 +111,11 @@ export function ConlangSuggestion({ text, edit }: { text: Text; edit: Edit }) {
       <button className="ghost-line lang" onClick={() => edit((t) => void (t.body = s.text))} title="Use this as the text">
         <Languages /> <span>{s.text}</span> <span className="use">Use</span>
       </button>
+      {s.notes.map((n) => (
+        <span key={n} className="hint">
+          {n}
+        </span>
+      ))}
       {s.missing.length > 0 && (
         <span className="hint">
           No {lang.name} word yet for: {s.missing.map((m) => `“${m}”`).join(', ')}.

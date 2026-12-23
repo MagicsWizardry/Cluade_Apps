@@ -23,3 +23,4 @@ export * from './training';
 export * from './learn';
 export * from './autokind';
 export * from './convert';
+export * from './tags';

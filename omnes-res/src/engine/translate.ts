@@ -10,9 +10,10 @@
 import { englishBases } from './vocab';
 import { PAST, PAST_PARTICIPLE, PLURALS } from './english';
 import { lemmaContext, participleDef, posBundles, primaryGloss } from './morphology';
-import { absoluteCase, deponentIn, buildClause, coordinates, resolveSyntax, wordKind, type CheckResult, type ClauseSpec, type PhraseSpec, type ResolvedSyntax, type SentenceIssue } from './syntax';
+import { absoluteCase, deponentIn, isCopula, buildClause, coordinates, resolveSyntax, wordKind, type CheckResult, type ClauseSpec, type PhraseSpec, type ResolvedSyntax, type SentenceIssue } from './syntax';
 import { spell } from './orthography';
 import { casePrep, valueMeans } from './casemeaning';
+import { notForTranslation, usableFirst } from './tags';
 import type { Bundle, Category, EnglishMeans, ID, LanguageDoc, Word } from './types';
 
 // ------------------------------------------------------------ what forms mean
@@ -248,6 +249,16 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
     if (p) absPtcp.add(p.from);
   }
   const absMode = resolveSyntax(lang).absolute?.english ?? 'tense';
+  // with "to be", the subject's adjectives are what's said of it: "the house is good", not "the good house is"
+  const asPredicate = new Set<number>();
+  for (const l of r.links.filter((x) => x.type === 'subject')) {
+    const vw = wordAt(l.to);
+    if (!vw || !isCopula(vw) || r.links.some((x) => x.to === l.to && x.type === 'object')) continue;
+    for (const m of r.links.filter((x) => x.to === l.from && x.type === 'modifier')) {
+      const mw = wordAt(m.from);
+      if (mw && !mw.participleOf) asPredicate.add(m.from);
+    }
+  }
 
   const np = (i: number, asObject = false): string => {
     used.add(i);
@@ -272,7 +283,7 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
       const h = head(vw ? primaryGloss(vw) : primaryGloss(gw));
       return [ingOf(h.head), h.rest, 'the', plural ? pluralOf(base, w) : base].filter(Boolean).join(' ');
     }
-    const mods = linksTo(i, 'modifier').filter((l) => !absPtcp.has(l.from)).map((l) => {
+    const mods = linksTo(i, 'modifier').filter((l) => !absPtcp.has(l.from) && !asPredicate.has(l.from)).map((l) => {
       used.add(l.from);
       const mw = wordAt(l.from);
       return mw ? primaryGloss(mw) : `[${toks[l.from].text}]`;
@@ -372,9 +383,20 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
       }
       tail.push(pp(l.from, prepOfBundle(lang, syn, toks[l.from].bundle).prep ?? (l.type === 'indirect' ? 'to' : l.type === 'location' ? 'in' : 'with')));
     }
+    // "is good", "is a king": what's said of the subject
+    if (subjLink)
+      for (const m of r.links.filter((x) => x.to === subjLink.from && x.type === 'modifier' && asPredicate.has(x.from))) {
+        used.add(m.from);
+        tail.push(cleanGloss(primaryGloss(wordAt(m.from)!)));
+      }
     // infinitives and accusative + infinitive hang on the verb
     for (const l of r.links.filter((x) => x.to === verbTok && x.type === 'complement')) {
       const inf = l.from;
+      if (toks[inf].kind === 'noun' && !wordAt(inf)?.participleOf) {
+        const pw = wordAt(inf);
+        tail.push(nounNumber(lang, toks[inf].bundle) || !pw || /^[A-Z]/.test(primaryGloss(pw)) ? np(inf) : np(inf).replace(/^the /, /^[aeiou]/i.test(primaryGloss(pw)) ? 'an ' : 'a '));
+        continue;
+      }
       if (r.clauses.some((c, k) => k !== ci && c.toks.includes(inf))) continue;
       used.add(inf);
       const iw0 = wordAt(inf);
@@ -482,7 +504,8 @@ function lexicon(lang: LanguageDoc, syn: ResolvedSyntax): Lex[] {
     const words = phrase.toLowerCase().trim().split(/\s+/).filter(Boolean);
     if (words.length) out.push({ ...l, words });
   };
-  for (const w of lang.words) {
+  // a word tagged "Don't use when translating" comes last, so it's only picked when it's the only one
+  for (const w of usableFirst(lang, lang.words)) {
     const k = wordKind(syn, w);
     w.meanings.forEach((m, mi) => {
       const g = m.gloss.trim();
@@ -517,6 +540,8 @@ export interface EnglishNoun {
 }
 export interface EnglishClauseReading {
   joiner?: string;
+  /** after "is": "the house is good" (an adjective), "the man is a king" (a noun) */
+  predicate?: { wordIds: ID[]; text: string; kind: 'adj' | 'noun'; plural?: boolean };
   verb?: { wordIds: ID[]; text: string; features: Partial<VerbFeatures>; negative: boolean };
   nouns: EnglishNoun[];
   /** words that are in the dictionary as something else, or not at all */
@@ -570,7 +595,26 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
   let prep: string | undefined;
   let lastNoun: EnglishNoun | undefined;
   let det = '';
+  let detAdjs: ID[] = [];
+  const BE = ['am', 'is', 'are', 'was', 'were', 'be', 'been', "'s", "'re", "'m"];
+  // the dictionary's "to be", the ones usable for translation first
+  const beIds = usableFirst(
+    lang,
+    lang.words.filter((w) => wordKind(syn, w) === 'verb' && w.meanings.some((m) => /^(to )?be$/i.test(m.gloss.trim()))),
+  ).map((w) => w.id);
   const flush = () => {
+    // "the house is good", "the god is": no other verb, so "is" is the verb
+    if (!cur.verb && aux.some((a) => BE.includes(a))) {
+      cur.verb = { wordIds: beIds, text: aux.filter((a) => a !== 'not').join(' '), features: featuresFromEnglish(aux, 'base'), negative: aux.includes('not') };
+      if (detAdjs.length && det) cur.predicate = { wordIds: detAdjs, text: det, kind: 'adj' };
+      // a second noun before any verb: "the man is a king"
+      const subjects = cur.nouns.filter((n) => n.rel === 'subject');
+      if (!cur.predicate && subjects.length > 1) {
+        const pn = subjects[subjects.length - 1];
+        cur.nouns = cur.nouns.filter((n) => n !== pn);
+        cur.predicate = { wordIds: pn.wordIds, text: pn.text, kind: 'noun', plural: pn.plural };
+      }
+    }
     // "after the city had been taken", "with the city taken": the noun is the subject of its own little clause
     const first = cur.nouns[0];
     if (cur.verb && first && ABS_JOIN.includes(first.rel) && !cur.nouns.some((n) => n.rel === 'subject')) {
@@ -585,6 +629,8 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
     aux = [];
     prep = undefined;
     lastNoun = undefined;
+    det = '';
+    detAdjs = [];
   };
   const isPrep = (i: number): [string, number] | null => {
     for (const n of [3, 2, 1]) {
@@ -691,6 +737,7 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
     if (nouns.length) {
       const n: EnglishNoun = { wordIds: [...new Set(nouns.map((x) => x.wordId!))], text: [prep, det, t.text].filter(Boolean).join(' '), plural: nouns.every((x) => x.plural), rel: prep ?? (verbSeen ? 'object' : 'subject') };
       det = '';
+      detAdjs = [];
       // "the house of the man": a possessor, not a phrase of its own
       if (prep === 'of' && lastNoun) n.rel = 'of';
       cur.nouns.push(n);
@@ -700,6 +747,7 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
     }
     if (adjs.length) {
       det = [det, t.text].filter(Boolean).join(' ');
+      detAdjs = [...new Set([...detAdjs, ...adjs.map((a) => a.wordId!)])];
       continue;
     }
     if (!t.lex.length && !AUX.has(w)) cur.unknown.push(w);
@@ -916,7 +964,7 @@ export const intentionKey = (sentence: string, english: string, code: string) =>
 // ------------------------------------------------------------ English → conlang
 
 /** A sentence in the language for plain English, built by the sentence builder; empty when the English can't be read. */
-export function englishToConlang(lang: LanguageDoc, english: string): { text: string; gloss: string; missing: string[] } {
+export function englishToConlang(lang: LanguageDoc, english: string): { text: string; gloss: string; missing: string[]; notes?: string[] } {
   const syn = resolveSyntax(lang);
   const ctx = lemmaContext(lang);
   const E = readEnglish(lang, english);
@@ -942,6 +990,7 @@ export function englishToConlang(lang: LanguageDoc, english: string): { text: st
   const missing: string[] = [];
   const texts: string[] = [];
   const glosses: string[] = [];
+  const usedIds: ID[] = [];
   // "after the city had been taken" / "while the father was speaking" with no word of its own for the joiner: an absolute phrase
   const absCase = absoluteCase(lang, syn);
   let pending: NonNullable<ClauseSpec['absolutes']> = [];
@@ -959,7 +1008,8 @@ export function englishToConlang(lang: LanguageDoc, english: string): { text: st
       }
     }
     if (!ec.verb?.wordIds.length) {
-      if (ec.verb) missing.push(ec.verb.text);
+      // "is" with no word for "be" in the dictionary
+      if (ec.verb) missing.push(ec.verb.text.split(' ').some((x) => ['am', 'is', 'are', 'was', 'were', 'be', 'been'].includes(x)) ? 'be' : ec.verb.text);
       continue;
     }
     missing.push(...ec.unknown);
@@ -985,6 +1035,11 @@ export function englishToConlang(lang: LanguageDoc, english: string): { text: st
       }
     }
     const spec: ClauseSpec = { verb: { wordId: vId, bundle: best }, adpositional: [], obliques: [], absolutes: pending };
+    // "the house is good": the adjective (or noun) said of the subject
+    if (ec.predicate?.wordIds.length) {
+      const pw = ctx.byId.get(ec.predicate.wordIds[0]);
+      if (pw) spec.predicate = { wordId: pw.id, bundle: ec.predicate.kind === 'noun' ? numberFor(pw, !!ec.predicate.plural) : {} };
+    } else if (ec.predicate) missing.push(ec.predicate.text);
     pending = [];
     const phrase = (n: EnglishNoun): PhraseSpec | undefined => {
       const w = n.wordIds[0] && ctx.byId.get(n.wordIds[0]);
@@ -1010,6 +1065,7 @@ export function englishToConlang(lang: LanguageDoc, english: string): { text: st
     }
     const b = buildClause(lang, spec);
     if (b.errors.length) continue;
+    usedIds.push(...b.words.map((w) => w.wordId));
     const joiner = joinWord;
     const body = b.text.slice(0, -1);
     texts.push(joiner ? `${spell(joiner.lemma, lang.orthography)} ${body[0].toLowerCase()}${body.slice(1)}` : body);
@@ -1017,5 +1073,8 @@ export function englishToConlang(lang: LanguageDoc, english: string): { text: st
   }
   if (!texts.length) return { text: '', gloss: '', missing };
   const t = texts.join(', ');
-  return { text: t[0].toUpperCase() + t.slice(1) + (/\?\s*$/.test(english) ? '?' : '.'), gloss: glosses.join(' '), missing: [...new Set(missing)] };
+  // a word kept out of translation was the only one for its meaning
+  const kept = [...new Set(usedIds)].map((id) => ctx.byId.get(id)).filter((w): w is Word => !!w && notForTranslation(lang, w));
+  const notes = kept.map((w) => `Only “${spell(w.lemma, lang.orthography)}” means “${primaryGloss(w)}”, and it’s tagged ${w.tags.map((id) => lang.tags.find((x) => x.id === id && x.noTranslate)?.name).filter(Boolean).join(', ')}.`);
+  return { text: t[0].toUpperCase() + t.slice(1) + (/\?\s*$/.test(english) ? '?' : '.'), gloss: glosses.join(' '), missing: [...new Set(missing)], ...(notes.length ? { notes } : {}) };
 }

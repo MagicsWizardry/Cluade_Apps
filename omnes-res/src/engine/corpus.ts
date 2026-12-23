@@ -3,6 +3,7 @@
  * sentence pairs from the dictionary and grammar, turns approved texts into
  * aligned corpus lines, and exports both as JSONL or TSV for fine-tuning.
  */
+import { notForTranslation } from './tags';
 import { expandKinds, fits, requirement, type MeaningRole } from './meanings';
 import { englishClause, englishNP, meaningOf, pronoun, sentenceCase, valueMeanings, type EnglishNP, type ValueMeaning } from './english';
 import { lemmaContext, participleDef, posCategories, primaryGloss } from './morphology';
@@ -62,7 +63,12 @@ function pools(lang: LanguageDoc, topicTagIds: ID[]): Pools {
   const syn = resolveSyntax(lang);
   // Relative pronouns, question words and clitics only appear where their grammar puts them.
   const usable = (w: Word) => w.meanings.some((m) => m.gloss.trim()) && !w.special && !w.clitic;
-  const by = (pos?: ID | ID[]) => lang.words.filter((w) => usable(w) && (Array.isArray(pos) ? pos.includes(w.posId) : w.posId === pos));
+  // words tagged "Don't use when translating" are left out, unless nothing else is left
+  const by = (pos?: ID | ID[]) => {
+    const all = lang.words.filter((w) => usable(w) && (Array.isArray(pos) ? pos.includes(w.posId) : w.posId === pos));
+    const ok = all.filter((w) => !notForTranslation(lang, w));
+    return ok.length ? ok : all;
+  };
   const verbs = by(syn.posMap.verb);
   const topics = new Set(topicTagIds);
   return {
@@ -259,8 +265,10 @@ export function generatePairs(lang: LanguageDoc, settings: Partial<GeneratorSett
   const syn = resolveSyntax(lang);
   const participles = lemmaContext(lang).participles.filter((w) => {
     const v = lang.words.find((x) => x.id === w.participleOf?.verbId);
-    // English puts a one-word participle before the noun ("the singing bird"); multi-word glosses would read oddly
-    return v && /^(to\s+)?\S+$/i.test(primaryGloss(v));
+    // English puts a one-word participle before the noun ("the singing bird"); multi-word glosses would read oddly.
+    // Only real participles describe nouns (not gerunds, gerundives or supines), and none of a word kept out of translation.
+    const kind = participleDef(lang, w)?.kind ?? 'participle';
+    return v && kind === 'participle' && !notForTranslation(lang, v) && /^(to\s+)?\S+$/i.test(primaryGloss(v));
   });
   const g: GenCtx = { lang, rng, p: pools(lang, s.topicTagIds), vm: valueMeanings(lang), syn, participles };
   const connectors = (s.connectorWordIds.length ? s.connectorWordIds : syn.connectorWordIds).map((id) => lang.words.find((w) => w.id === id)).filter((w): w is Word => !!w);

@@ -1,4 +1,5 @@
 /** Reverse form index and interlinear glossing. */
+import { usableFirst } from './tags';
 import { inventory, segment } from './core';
 import { lemmaContext, Morpheme, paradigm, effectiveLemma, primaryGloss, bundleLabel, formKeyLabel, PTCP } from './morphology';
 import { read, spell } from './orthography';
@@ -40,7 +41,8 @@ export function formIndex(lang: LanguageDoc): FormIndex {
   // Forms that don't exist are still recognised (so the checker can say so), after every real reading.
   const gaps: FormEntry[] = [];
   // Participles ("verbId~participleId") are indexed with their own forms, as forms of their verb.
-  for (const w of [...lang.words, ...ctx.participles]) {
+  // words kept out of translation (an archaic double) come after the others, so their reading is offered second
+  for (const w of usableFirst(lang, [...lang.words, ...ctx.participles])) {
     const lemma = effectiveLemma(w, ctx);
     const cells = paradigm(lang, w, ctx);
     for (const c of cells) {

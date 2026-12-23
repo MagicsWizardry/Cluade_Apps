@@ -170,6 +170,8 @@ export interface ClauseSpec {
   adpositional?: { wordId: ID; meaning?: number; noun: PhraseSpec }[];
   /** Nouns in a case with a meaning of its own ("in the building" as a locative). */
   obliques?: { case: Record<ID, ID>; noun: PhraseSpec }[];
+  /** What is said of the subject with "to be": an adjective (agreeing with the subject) or a noun (in the subject's case). */
+  predicate?: PhraseSpec;
   /** Absolute phrases set off before the clause: a noun with a participle among its modifiers, in this case. */
   absolutes?: { case: Record<ID, ID>; noun: PhraseSpec }[];
   negative?: boolean;
@@ -313,12 +315,19 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
     return w ? [buildWord(lang, ctx, w, a.bundle ?? {}, 'adverb', errors)] : [];
   });
 
+  // "dulae pene rin" (house good is): the predicate agrees with the subject and stands next to the verb
+  let predWords: BuiltWord[] = [];
+  if (spec.predicate) {
+    const pw = get(spec.predicate.wordId);
+    if (pw && wordKind(syn, pw) === 'noun') predWords = phrase(spec.predicate, 'subject')?.words ?? [];
+    else if (pw) predWords = [buildWord(lang, ctx, pw, agreeWith(lang, pw, subj ? { ...fixedValues(lang, get(spec.subject!.wordId)!, ctx), ...subj.bundle } : {}, spec.predicate.bundle), 'modifier', errors)];
+  }
   const order = spec.order ?? (syn.wordOrder === 'free' ? 'SOV' : syn.wordOrder);
   const vFinal = order.endsWith('V');
   // Obliques and adverbs sit next to the verb: before it in verb-final languages, after it otherwise.
   const verbGroup = vFinal
-    ? [...(loc?.words ?? []), ...(ins?.words ?? []), ...pps, ...obls, ...advs, ...verbWords]
-    : [...verbWords, ...advs, ...(loc?.words ?? []), ...(ins?.words ?? []), ...pps, ...obls];
+    ? [...(loc?.words ?? []), ...(ins?.words ?? []), ...pps, ...obls, ...advs, ...predWords, ...verbWords]
+    : [...verbWords, ...predWords, ...advs, ...(loc?.words ?? []), ...(ins?.words ?? []), ...pps, ...obls];
   const objGroup = [...(ind?.words ?? []), ...(obj?.words ?? [])];
   const parts: Record<string, BuiltWord[]> = { S: subj?.words ?? [], O: objGroup, V: verbGroup };
   let words = order.split('').flatMap((k) => parts[k]);
@@ -421,6 +430,9 @@ export interface CheckedClause {
 }
 
 type Choice = { tok: number; entry: FormEntry; word: Word; kind: WordKind; bundle: Bundle };
+
+/** "to be": a verb whose meaning is "be". */
+export const isCopula = (w: Word) => w.meanings.some((m) => /^(to )?be$/i.test(m.gloss.trim()));
 
 /** Deponent: passive forms that mean active (in every tense, or only in the listed ones). */
 export function deponentIn(lang: LanguageDoc, w: Word, b: Bundle): boolean {
@@ -798,6 +810,14 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   const subj = subjAll.filter((n) => !joined(n));
   const obj = (byRole.get('object') ?? []).filter((n) => !joined(n));
   const coordSubject = subjAll.length > subj.length;
+  // "pater rex est" (the father is a king): with "to be", the second noun in the subject's case is what's said of the first
+  if (subj.length > 1 && v && isCopula(v.word)) {
+    for (const pn of subj.splice(1)) {
+      roles.set(pn.tok, 'complement');
+      const l = links.find((x) => x.from === pn.tok && x.type === 'subject');
+      if (l) l.type = 'complement';
+    }
+  }
   if (subj.length > 1 && infV && comp?.type === 'accInf') {
     const sc = comp.subjectCase && Object.keys(comp.subjectCase).length ? comp.subjectCase : syn.roleMarking.object!;
     const fixed = inflect(lang, subj[1].word, { ...subj[1].bundle, ...sc }, ctx);

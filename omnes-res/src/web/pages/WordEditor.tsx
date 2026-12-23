@@ -349,11 +349,41 @@ function Tags({ word }: { word: Word }) {
     <div className="stack tight">
       <div className="chips">
         {lang.tags.map((t) => (
-          <button key={t.id} className={'chip' + (word.tags.includes(t.id) ? ' on' : '')} onClick={() => toggle(t.id)}>
+          <button key={t.id} className={'chip' + (word.tags.includes(t.id) ? ' on' : '')} onClick={() => toggle(t.id)} title={t.noTranslate ? 'Not used when translating' : undefined}>
             <span className="tag-dot" style={{ background: t.color }} /> {t.name}
+            {t.noTranslate && <span className="tiny faint"> · not translated</span>}
           </button>
         ))}
       </div>
+      {lang.tags.length > 0 && (
+        <details>
+          <summary className="hint">Tag settings</summary>
+          <div className="stack tight" style={{ marginTop: 6 }}>
+            <span className="hint">
+              <b>Don’t use when translating</b>: words with the tag stay in the dictionary and are still read and glossed (in poetry, say), but are never picked for English → {lang.name}{' '}
+              suggestions, generated practice sentences or a model building sentences, unless no other word has that meaning.
+            </span>
+            {lang.tags.map((t) => (
+              <label key={t.id} className="check small">
+                <input
+                  type="checkbox"
+                  checked={!!t.noTranslate}
+                  aria-label={`Don’t use ${t.name} words when translating`}
+                  onChange={(e) =>
+                    update((d) => {
+                      const tag = d.tags.find((x) => x.id === t.id);
+                      if (!tag) return;
+                      if (e.target.checked) tag.noTranslate = true;
+                      else delete tag.noTranslate;
+                    })
+                  }
+                />
+                <span className="tag-dot" style={{ background: t.color }} /> {t.name}: don’t use when translating
+              </label>
+            ))}
+          </div>
+        </details>
+      )}
       <div className="row nowrap">
         <input className="input sm" value={name} placeholder="New tag (e.g. archaic, coastal dialect)" onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && create()} />
         <button className="btn sm" onClick={create} disabled={!name.trim()}>

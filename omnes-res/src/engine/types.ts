@@ -501,6 +501,8 @@ export interface Tag {
   color: string;
   /** Phase 2: worldbuilding kind, so generated sentences can be steered by topic. */
   kind?: 'general' | 'place' | 'history' | 'belief' | 'people' | 'culture' | 'nature';
+  /** words with this tag are never picked by meaning (English → conlang, generated sentences); still read and glossed */
+  noTranslate?: boolean;
   description?: string;
 }
 
@@ -671,6 +673,8 @@ export interface LanguageDoc {
   scripts: Script[];
   texts: Text[];
   soundChanges: SoundChangeSet[];
+  /** The Overview's "Getting started" card was hidden. */
+  hideGettingStarted?: boolean;
   /** Generator workbench: locked candidate words (IPA). */
   generatorLocked: string[];
   /** Phase 2: settings for AI-assisted writing and training-data generation. */

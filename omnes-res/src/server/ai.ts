@@ -14,7 +14,7 @@ import { makeWriteTools, WriteError, type WriteCtx } from './writetools';
 import {
   kindName,
   buildClause, checkSentence, effectiveLemma, fixedInfo, glossText, grammarSummary, inflect, lemmaContext, migrate, paradigm, posCategories, primaryGloss,
-  readingLabel, searchDictionary, spell, bundleLabel,
+  readingLabel, searchDictionary, spell, bundleLabel, usableFirst,
   type Bundle, type ClauseSpec, type LanguageDoc, type PhraseSpec, type Word,
 } from '../engine';
 
@@ -92,13 +92,17 @@ function findWord(lang: LanguageDoc, ref: string, posHint?: string): Word {
   const byId = lang.words.find((w) => w.id === ref);
   if (byId) return byId;
   const posOk = (w: Word) => !posHint || lang.grammar.partsOfSpeech.some((p) => p.id === w.posId && (norm(p.name) === norm(posHint) || norm(p.abbr) === norm(posHint)));
-  const cands = lang.words.filter((w) => {
-    const l = effectiveLemma(w, ctx);
-    return norm(spell(l, lang.orthography)) === r || l === ref.trim();
-  });
+  // words tagged "Don't use when translating" only when nothing else fits (an archaic double)
+  const cands = usableFirst(
+    lang,
+    lang.words.filter((w) => {
+      const l = effectiveLemma(w, ctx);
+      return norm(spell(l, lang.orthography)) === r || l === ref.trim();
+    }),
+  );
   const conlang = cands.filter(posOk)[0] ?? cands[0];
   if (conlang) return conlang;
-  const eng = lang.words.filter((w) => w.meanings.some((m) => norm(m.gloss) === r || norm(m.gloss) === 'to ' + r));
+  const eng = usableFirst(lang, lang.words.filter((w) => w.meanings.some((m) => norm(m.gloss) === r || norm(m.gloss) === 'to ' + r)));
   const e = eng.filter(posOk)[0] ?? eng[0];
   if (e) return e;
   throw new ToolError(`No word “${ref}” in ${lang.name}. Use lookup to find words, or ask the author to add it.`);
