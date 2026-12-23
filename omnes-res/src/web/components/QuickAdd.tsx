@@ -5,6 +5,7 @@ import { defaultClassId, dictionaryEntries, generateWords, seededRng, spell, uid
 import { toast, update, useLang } from '../store';
 import { Modal } from './ui';
 import { PlayButton, SoundInput } from './lang';
+import { autoCategorize } from '../autocat';
 
 /** A row of generated words for a part of speech; tap one to use it. */
 function Candidates({ lang, posId, onPick, current }: { lang: LanguageDoc; posId: string; onPick: (ipa: string) => void; current: string }) {
@@ -39,11 +40,28 @@ export interface QuickAddItem {
 }
 
 /** Add one or more words to the dictionary with a gloss and part of speech. */
-export function QuickAdd({ items, onClose, onAdded, openAfter, suggest }: { items: QuickAddItem[]; onClose: () => void; onAdded?: (ids: string[]) => void; openAfter?: boolean; suggest?: boolean }) {
+export function QuickAdd({
+  items,
+  onClose,
+  onAdded,
+  openAfter,
+  suggest,
+  quick,
+}: {
+  items: QuickAddItem[];
+  onClose: () => void;
+  onAdded?: (ids: string[]) => void;
+  openAfter?: boolean;
+  suggest?: boolean;
+  /** one word after another: Word → Tab → Meaning → Tab → Part of speech → Enter adds, and the box starts over */
+  quick?: boolean;
+}) {
   const lang = useLang();
   const nav = useNavigate();
   const firstPos = lang.grammar.partsOfSpeech[0]?.id ?? '';
   const [rows, setRows] = useState(items.map((i) => ({ ipa: i.ipa, gloss: i.gloss ?? '', posId: i.posId || firstPos })));
+  const [round, setRound] = useState(0);
+  const [added, setAdded] = useState<{ id: string; text: string }[]>([]);
   const add = () => {
     const now = Date.now();
     const ids: string[] = [];
@@ -67,50 +85,84 @@ export function QuickAdd({ items, onClose, onAdded, openAfter, suggest }: { item
         d.words.push(w);
       }
     });
-    toast(ids.length === 1 ? 'Word added' : `${ids.length} words added`);
+    autoCategorize(ids);
     onAdded?.(ids);
+    if (quick) {
+      // start over for the next word, keeping the part of speech
+      const r = rows[0];
+      const pos = lang.grammar.partsOfSpeech.find((p) => p.id === r.posId)?.name.toLowerCase() ?? '';
+      if (ids[0]) setAdded((a) => [{ id: ids[0], text: `${spell(r.ipa, lang.orthography)}${r.gloss.trim() ? ` “${r.gloss.trim()}”` : ''}${pos ? ` (${pos})` : ''}` }, ...a].slice(0, 5));
+      setRows([{ ipa: '', gloss: '', posId: r.posId }]);
+      setRound((n) => n + 1);
+      return;
+    }
+    toast(ids.length === 1 ? 'Word added' : `${ids.length} words added`);
     onClose();
     if (openAfter && ids.length === 1) nav(`/l/${lang.id}/dictionary/${ids[0]}`);
   };
   return (
     <Modal
-      title={rows.length === 1 ? 'Add word' : `Add ${rows.length} words`}
+      title={quick ? 'Add words' : rows.length === 1 ? 'Add word' : `Add ${rows.length} words`}
       onClose={onClose}
       footer={
         <>
           <button className="btn" onClick={onClose}>
-            Cancel
+            {quick && added.length ? 'Done' : 'Cancel'}
           </button>
           <button className="btn primary" onClick={add} disabled={!rows.some((r) => r.ipa)}>
-            Add to dictionary
+            {quick ? 'Add (Enter)' : 'Add to dictionary'}
           </button>
         </>
       }
     >
       <div className="stack">
+        {quick && (
+          <p className="hint">
+            Type the word, <kbd>Tab</kbd> to the meaning, <kbd>Tab</kbd> to the part of speech (arrow keys to choose), then <kbd>Enter</kbd> to add it and start the next.
+          </p>
+        )}
         {rows.map((r, i) => {
           const issues = validate(r.ipa, lang);
           return (
-            <div key={i} className="stack tight" style={{ paddingBottom: 10, borderBottom: i < rows.length - 1 ? '1px solid var(--line)' : undefined }}>
+            <div key={`${i}-${round}`} className="stack tight" style={{ paddingBottom: 10, borderBottom: i < rows.length - 1 ? '1px solid var(--line)' : undefined }}>
               <div className="fields">
                 <div className="field">
                   <label>Word</label>
-                  <SoundInput value={r.ipa} onChange={(v) => setRows(rows.map((x, j) => (j === i ? { ...x, ipa: v } : x)))} />
+                  <SoundInput
+                    value={r.ipa}
+                    autoFocus={quick && i === 0}
+                    tabThrough={quick}
+                    ariaLabel="Word"
+                    onEnter={quick ? () => r.ipa && add() : undefined}
+                    onChange={(v) => setRows(rows.map((x, j) => (j === i ? { ...x, ipa: v } : x)))}
+                  />
                 </div>
                 <div className="field">
                   <label>Meaning</label>
                   <input
                     className="input"
-                    autoFocus={i === 0}
+                    autoFocus={!quick && i === 0}
+                    aria-label="Meaning"
                     value={r.gloss}
                     placeholder="e.g. river"
                     onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, gloss: e.target.value } : x)))}
-                    onKeyDown={(e) => e.key === 'Enter' && rows.length === 1 && add()}
+                    onKeyDown={(e) => e.key === 'Enter' && rows.length === 1 && r.ipa && add()}
                   />
                 </div>
                 <div className="field">
                   <label>Part of speech</label>
-                  <select className="input" value={r.posId} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, posId: e.target.value } : x)))}>
+                  <select
+                    className="input"
+                    aria-label="Part of speech"
+                    value={r.posId}
+                    onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, posId: e.target.value } : x)))}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && rows.length === 1 && r.ipa) {
+                        e.preventDefault();
+                        add();
+                      }
+                    }}
+                  >
                     {lang.grammar.partsOfSpeech.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.name}
@@ -133,6 +185,31 @@ export function QuickAdd({ items, onClose, onAdded, openAfter, suggest }: { item
             </div>
           );
         })}
+        {quick && added.length > 0 && (
+          <div className="stack tight" aria-label="Just added">
+            {added.map((a, k) => (
+              <div key={a.id} className={'small row' + (k ? ' faint' : '')} style={{ gap: 8 }}>
+                <span>
+                  Added: <span className="lang">{a.text}</span>
+                </span>
+                <button className="btn ghost sm" style={{ padding: '0 6px', minHeight: 22 }} tabIndex={-1} onClick={() => nav(`/l/${lang.id}/dictionary/${a.id}`)}>
+                  Open
+                </button>
+                <button
+                  className="btn ghost sm"
+                  style={{ padding: '0 6px', minHeight: 22 }}
+                  tabIndex={-1}
+                  onClick={() => {
+                    update((d) => void (d.words = d.words.filter((w) => w.id !== a.id)));
+                    setAdded((x) => x.filter((y) => y.id !== a.id));
+                  }}
+                >
+                  Undo
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </Modal>
   );

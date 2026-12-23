@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { AlertTriangle, BookOpen, Plus, Search, Tags } from 'lucide-react';
 import { dictionaryEntries, formKeyLabel, inventory, searchDictionary, validate, type Word } from '../../engine';
@@ -21,6 +21,19 @@ export default function Dictionary() {
   const [issuesOnly, setIssuesOnly] = useState(false);
   const [limit, setLimit] = useState(200);
   const [adding, setAdding] = useState(false);
+  // N: add words, when not typing somewhere
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== 'n' || e.ctrlKey || e.metaKey || e.altKey) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+      if (document.querySelector('.overlay')) return;
+      e.preventDefault();
+      setAdding(true);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   const posId = params.get('pos') ?? '';
   const tagIds = params.getAll('tag');
   const inv = inventory(lang);
@@ -54,7 +67,7 @@ export default function Dictionary() {
         <div className="row nowrap">
           <Search style={{ width: 17, color: 'var(--text-3)', flex: 'none' }} />
           <input className="input" type="search" value={q} placeholder="Search either language…" onChange={(e) => setQ(e.target.value)} aria-label="Search" autoComplete="off" autoCapitalize="off" />
-          <button className="btn primary icon" onClick={() => setAdding(true)} aria-label="Add word" title="Add word">
+          <button className="btn primary icon" onClick={() => setAdding(true)} aria-label="Add words" title="Add words (N)">
             <Plus />
           </button>
         </div>
@@ -87,8 +100,8 @@ export default function Dictionary() {
               {t.name}
             </button>
           ))}
-          <button className="chip" onClick={() => setParam('mark', '1')} title="Go through nouns and verbs and mark what kind of thing they are">
-            <Tags /> Mark meanings
+          <button className="chip" onClick={() => setParam('mark', '1')} title="What kind of thing each noun is, and who or what each verb is done by and to: filled in from the meanings, for you to review">
+            <Tags /> Fill in categories
           </button>
           {issueSet.size > 0 && (
             <button className={'chip warn' + (issuesOnly ? ' on' : '')} onClick={() => setIssuesOnly(!issuesOnly)}>
@@ -172,7 +185,7 @@ export default function Dictionary() {
           )}
         </div>
       </div>
-      {adding && <QuickAdd items={[{ ipa: '' }]} onClose={() => setAdding(false)} openAfter />}
+      {adding && <QuickAdd items={[{ ipa: '' }]} onClose={() => setAdding(false)} quick />}
     </div>
   );
 }

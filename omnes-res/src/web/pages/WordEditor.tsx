@@ -11,9 +11,10 @@ import { confirmDialog, Field, Modal, TextInput } from '../components/ui';
 import { PlayButton, Recordings, ScriptText, SoundInput, WordPicker } from '../components/lang';
 import { ParadigmTable } from '../components/Paradigm';
 import { newDerivedWord } from './WordBuilding';
-import { ancestry, automaticEnglish, autoClassId, defaultClassId, fixedInfo, infinitiveBundle, reflexes, resolveSyntax, syllableCount, wordClass, type Word as W } from '../../engine';
+import { ancestry, automaticEnglish, markHandSet, autoClassId, defaultClassId, fixedInfo, infinitiveBundle, reflexes, resolveSyntax, syllableCount, wordClass, type Word as W } from '../../engine';
 import { useFamilyDocs, useProjectLanguages } from '../family';
 import { MeaningFields } from '../components/Meanings';
+import { autoCategorize } from '../autocat';
 
 /** Which case this verb wants for each argument, when it isn't the language's usual one. */
 function CaseFrame({ word, edit }: { word: W; edit: (fn: (w: W) => void) => void }) {
@@ -547,7 +548,17 @@ export function WordEditor({ word, onBack }: { word: Word; onBack?: () => void }
           })}
           {word.posId === resolveSyntax(lang).posMap.verb && (
             <Field label="Takes an object?" hint="Used when building and generating sentences">
-              <select className="input" value={word.valency ?? 'either'} onChange={(e) => edit((w) => void (w.valency = e.target.value === 'either' ? undefined : (e.target.value as W['valency'])))}>
+              <select
+                className="input"
+                aria-label="Takes an object?"
+                value={word.valency ?? 'either'}
+                onChange={(e) =>
+                  edit((w) => {
+                    w.valency = e.target.value === 'either' ? undefined : (e.target.value as W['valency']);
+                    markHandSet(w, 'valency');
+                  })
+                }
+              >
                 <option value="either">sometimes (either)</option>
                 <option value="transitive">yes (“see something”)</option>
                 <option value="intransitive">no (“sleep”)</option>
@@ -585,7 +596,14 @@ export function WordEditor({ word, onBack }: { word: Word; onBack?: () => void }
           <div key={i} className="rule-row">
             <div className="fields">
               <Field label={i === 0 ? 'Gloss (short, used in translations)' : 'Gloss'}>
-                <TextInput value={m.gloss} onChange={(v) => edit((w) => void (w.meanings[i].gloss = v))} placeholder="e.g. river" />
+                <TextInput
+                  value={m.gloss}
+                  onChange={(v) => {
+                    edit((w) => void (w.meanings[i].gloss = v));
+                    if (i === 0) autoCategorize([word.id]);
+                  }}
+                  placeholder="e.g. river"
+                />
               </Field>
               <Field label="Definition / notes">
                 <TextInput value={m.definition ?? ''} onChange={(v) => edit((w) => void (w.meanings[i].definition = v))} placeholder="optional" />

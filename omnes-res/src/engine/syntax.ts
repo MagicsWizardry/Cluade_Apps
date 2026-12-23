@@ -443,6 +443,8 @@ type ClauseContext = {
   shared?: { subject?: Choice; object?: Choice };
   /** nouns joined by "and" (second token → first): one role for both */
   coord?: Map<number, number>;
+  /** read a noun and participle in the absolute case as ordinary words (the other reading of an absolute) */
+  noAbsolute?: boolean;
 };
 
 /** The infinitive's marking: the syntax setting, or a category value named "infinitive". */
@@ -621,7 +623,7 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     links.push({ from: infV.tok, to: v.tok, type: 'complement' });
   }
   // Absolute phrases: a noun in the absolute case with a participle in that case hangs on the verb as a whole.
-  const absCase = absoluteCase(lang, syn);
+  const absCase = cc.noAbsolute ? undefined : absoluteCase(lang, syn);
   const absolutes: { n: Choice; p: Choice }[] = [];
   if (absCase) {
     const ptcps = ch.filter((c) => c.kind === 'adjective' && c.word.participleOf && matches(c.bundle, absCase));
@@ -939,6 +941,17 @@ function describeParse(lang: LanguageDoc, toks: { text: string }[], p: Parse): s
     const link = p.links.find((l) => l.from === c.tok);
     if (r === 'modifier' && link) parts.push(`${toks[c.tok].text} → ${toks[link.to].text}`);
     else if (r === 'possessor' && link) parts.push(`${toks[c.tok].text} owns ${toks[link.to].text}`);
+    else if (r === 'absolute') parts.push(`${toks[c.tok].text} = absolute phrase`);
+    else if (link?.type === 'oblique') {
+      // a case with its own meaning: say it in English ("with …", "in …")
+      const prep = Object.entries(c.bundle)
+        .map(([cid, vid]) => {
+          const cat = lang.grammar.categories.find((x) => x.id === cid);
+          return cat ? casePrep(cat, vid) : undefined;
+        })
+        .find(Boolean);
+      parts.push(`${toks[c.tok].text} = ${prep ? `“${prep} …”` : 'place'}`);
+    }
     else if (r && names[r]) parts.push(`${toks[c.tok].text} = ${names[r]}`);
   }
   const gl = p.ch.map((c) => glossLines(lang, toks[c.tok] as never, c.entry, c.word).gloss).join(' ');
@@ -1116,9 +1129,17 @@ export function checkSentence(lang: LanguageDoc, text: string, choices: Record<n
       if (tried > 800) return;
       if (k === options.length) {
         tried++;
+        const consider = (r: Parse) => {
+          if (!best.length || r.hard < best[0].hard - 1e-9) best = [r];
+          else if (Math.abs(r.hard - best[0].hard) < 1e-9 && !best.some((b) => signature(b) === signature(r))) best.push(r);
+        };
         const r = evaluate(lang, syn, ctx, acc, clause.joiner, cc);
-        if (!best.length || r.hard < best[0].hard - 1e-9) best = [r];
-        else if (Math.abs(r.hard - best[0].hard) < 1e-9 && !best.some((b) => signature(b) === signature(r))) best.push(r);
+        consider(r);
+        // an absolute phrase can also be read as ordinary words ("with the sharpened knife"): offered, but second
+        if ([...r.roles.values()].includes('absolute')) {
+          const alt = evaluate(lang, syn, ctx, acc, clause.joiner, { ...cc, noAbsolute: true });
+          consider({ ...alt, score: alt.score + 0.01 });
+        }
         return;
       }
       if (!options[k].length) return walk(k + 1, acc);

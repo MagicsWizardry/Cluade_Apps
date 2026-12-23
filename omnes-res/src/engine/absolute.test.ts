@@ -56,4 +56,22 @@ describe('absolute phrases', () => {
     expect(englishToConlang(L, 'After the house had been sung, the mother walked.').text).toBe('Domek kadanak, mater astat.');
     expect(englishToConlang(L, 'While the father was praising, the mother walks.').text).toBe('Paterek anlarok, mater astt.');
   });
+  it('can be read as ordinary words instead, and that choice sticks', () => {
+    const r = checkSentence(L, praising);
+    expect(r.ambiguities).toEqual([
+      expect.objectContaining({
+        clause: 0,
+        chosen: 0,
+        options: [
+          { summary: expect.stringMatching(/^paterek = absolute phrase/) },
+          { summary: expect.stringMatching(/^paterek = “with …”/) },
+        ],
+      }),
+    ]);
+    const plain = checkSentence(L, praising, { 0: 1 });
+    expect(plain.links.some((l) => l.type === 'absolute')).toBe(false);
+    expect(plain.links).toContainEqual({ from: 0, to: 3, type: 'oblique' });
+    expect(plain.issues.filter((i) => i.severity !== 'note')).toEqual([]);
+    expect(renderEnglish(L, plain)).toBe('The mother walks with the praising father.');
+  });
 });

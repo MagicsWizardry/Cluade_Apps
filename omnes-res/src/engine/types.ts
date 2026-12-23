@@ -442,6 +442,8 @@ export interface Word {
   special?: 'relative' | 'question';
   /** Nouns: what kind of thing it is (person, animal, place… or a custom kind id). */
   kinds?: string[];
+  /** Category fields filled in automatically (from the English meaning); a field changed by hand leaves this list. */
+  auto?: ('kinds' | 'subjectKinds' | 'objectKinds' | 'valency')[];
   /** Verbs: what can do it, and what it can be done to. Kind ids or groups (living, agent). Empty = anything. */
   subjectKinds?: string[];
   objectKinds?: string[];

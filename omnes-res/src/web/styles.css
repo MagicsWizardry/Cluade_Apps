@@ -998,6 +998,10 @@ table.tbl {
   background: var(--bad-soft);
   color: var(--bad);
 }
+.banner.ok {
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
+  color: var(--ok);
+}
 .empty {
   text-align: center;
   padding: 36px 16px;
@@ -1714,4 +1718,18 @@ ul.tree ul > li::before {
 .alpha-chip.on {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+
+.auto-chip {
+  margin-left: 6px;
+  padding: 0 6px;
+  min-height: 0;
+  height: 18px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  vertical-align: middle;
 }

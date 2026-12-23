@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { Bot, Plus, X } from 'lucide-react';
-import { allKinds, KIND_GROUPS, kindName, kindOf, needsMeaning, resolveSyntax, spell, uid, type LanguageDoc, type Word } from '../../engine';
+import { Plus, Wand2, X } from 'lucide-react';
+import { allKinds, applyGuess, autoFillable, guessFromList, KIND_GROUPS, kindName, kindOf, markHandSet, type AutoField, type CategoryGuess, needsMeaning, resolveSyntax, spell, uid, type LanguageDoc, type Word } from '../../engine';
 import { toast, update } from '../store';
-import { api } from '../api';
+import { askModel } from '../autocat';
 import { Seg } from './ui';
 
 /** Tap chips to choose kinds. With groups, "living things" and "things that can act" are offered first. */
@@ -59,23 +59,40 @@ export function KindPicker({ lang, value, onChange, groups, allowNew = true }: {
 /** The meaning fields for one word: kinds for nouns, requirements for verbs. */
 export function MeaningFields({ lang, word, edit, compact }: { lang: LanguageDoc; word: Word; edit: (fn: (w: Word) => void) => void; compact?: boolean }) {
   const syn = resolveSyntax(lang);
-  const set = (f: 'kinds' | 'subjectKinds' | 'objectKinds') => (v: string[]) => edit((w) => void (w[f] = v.length ? v : undefined));
+  // a field changed by hand is the author's: it is never filled in automatically again
+  const set = (f: 'kinds' | 'subjectKinds' | 'objectKinds') => (v: string[]) =>
+    edit((w) => {
+      w[f] = v.length ? v : undefined;
+      markHandSet(w, f);
+    });
   const k = kindOf(syn, word.posId);
+  const auto = (f: 'kinds' | 'subjectKinds' | 'objectKinds') =>
+    word.auto?.includes(f) ? (
+      <span className="chip auto-chip" title="Filled in automatically from the meaning. Change it and it’s yours.">
+        auto
+      </span>
+    ) : null;
   if (k === 'noun')
     return (
       <div className="stack tight">
-        {!compact && <span className="label">What kind of thing is it?</span>}
+        {!compact ? (
+          <span className="label">
+            What kind of thing is it? {auto('kinds')}
+          </span>
+        ) : (
+          auto('kinds')
+        )}
         <KindPicker lang={lang} value={word.kinds ?? []} onChange={set('kinds')} />
       </div>
     );
   if (k === 'verb')
     return (
       <div className="stack tight">
-        <span className={compact ? 'tiny muted' : 'label'}>Who or what can do it?</span>
+        <span className={compact ? 'tiny muted' : 'label'}>Who or what can do it? {auto('subjectKinds')}</span>
         <KindPicker lang={lang} groups value={word.subjectKinds ?? []} onChange={set('subjectKinds')} allowNew={!compact} />
         {word.valency !== 'intransitive' && (
           <>
-            <span className={compact ? 'tiny muted' : 'label'}>What is it done to?</span>
+            <span className={compact ? 'tiny muted' : 'label'}>What is it done to? {auto('objectKinds')}</span>
             <KindPicker lang={lang} groups value={word.objectKinds ?? []} onChange={set('objectKinds')} allowNew={!compact} />
           </>
         )}
@@ -85,7 +102,7 @@ export function MeaningFields({ lang, word, edit, compact }: { lang: LanguageDoc
   return null;
 }
 
-type Suggestion = { kinds?: string[]; subject?: string[]; object?: string[] };
+type Suggestion = { guess: CategoryGuess; source: 'word list' | 'model' };
 
 /** Quick marking: go through nouns and verbs and tap their kinds. */
 export function MeaningMarker({ lang, onClose }: { lang: LanguageDoc; onClose: () => void }) {
@@ -125,18 +142,37 @@ export function MeaningMarker({ lang, onClose }: { lang: LanguageDoc; onClose: (
       if (w) fn(w as Word);
     }, 'mean' + id);
 
-  const ask = async () => {
+  /** Words with a field that may still be filled in automatically (empty, or filled automatically before). */
+  const fillable = (w: Word) => {
+    const k = kindOf(syn, w.posId);
+    const fields: AutoField[] = k === 'noun' ? ['kinds'] : k === 'verb' ? ['subjectKinds', 'objectKinds', 'valency'] : [];
+    return fields.some((f) => autoFillable(w, f)) && !!w.meanings[0]?.gloss?.trim();
+  };
+  /** The word list for every word it knows, then the model (when set up) for the rest. */
+  const fill = async (useModel: boolean) => {
     setBusy(true);
     setErr('');
     try {
-      const words = rows
-        .filter((w) => needsMeaning(w, kindOf(syn, w.posId)))
-        .slice(0, 60)
-        .map((w) => ({ id: w.id, gloss: w.meanings.map((m) => m.gloss).filter(Boolean).join('; '), pos: kindOf(syn, w.posId) as 'noun' | 'verb', transitive: w.valency !== 'intransitive' }))
-        .filter((w) => w.gloss);
-      if (!words.length) throw new Error('No unmarked words with a meaning in this list.');
-      const r = await api.suggestKinds({ words, kinds: allKinds(lang).map(({ id, name }) => ({ id, name })), groups: KIND_GROUPS.map(({ id, name }) => ({ id, name })) });
-      setSugg(r.suggestions);
+      const pool = rows.filter(fillable);
+      if (!pool.length) throw new Error('Every word here already has its categories (or no meaning to go by).');
+      const out: Record<string, Suggestion> = {};
+      for (const w of pool) {
+        const k = kindOf(syn, w.posId) as 'noun' | 'verb';
+        const g = guessFromList(w, k);
+        if (g && Object.keys(g).length) out[w.id] = { guess: g, source: 'word list' };
+      }
+      if (useModel) {
+        const rest = pool.filter((w) => !out[w.id]).slice(0, 200);
+        if (rest.length) {
+          try {
+            const m = await askModel(lang, rest);
+            for (const [id, g] of Object.entries(m)) if (Object.keys(g).length) out[id] = { guess: g, source: 'model' };
+          } catch (e) {
+            setErr(`The model didn’t answer, so only the word list was used: ${e instanceof Error ? e.message : String(e)}`);
+          }
+        }
+      }
+      setSugg(out);
       setSkip(new Set());
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -150,17 +186,14 @@ export function MeaningMarker({ lang, onClose }: { lang: LanguageDoc; onClose: (
     update((d) => {
       for (const [id, s] of Object.entries(sugg)) {
         if (skip.has(id)) continue;
-        const w = d.words.find((x) => x.id === id);
-        if (!w) continue;
-        if (s.kinds?.length) w.kinds = s.kinds;
-        if (s.subject?.length) w.subjectKinds = s.subject;
-        if (s.object?.length) w.objectKinds = s.object;
-        n++;
+        const w = d.words.find((x) => x.id === id) as Word | undefined;
+        if (w && applyGuess(w, s.guess).length) n++;
       }
     });
-    toast(`${n} ${n === 1 ? 'word' : 'words'} marked`);
+    toast(`${n} ${n === 1 ? 'word' : 'words'} filled in`);
     setSugg(null);
   };
+  const editSugg = (id: string, g: CategoryGuess) => setSugg((x) => (x ? { ...x, [id]: { ...x[id], guess: g } } : x));
 
   const marks = Object.entries(lang.meaningMarks ?? {});
   const wordName = (id: string) => {
@@ -190,8 +223,11 @@ export function MeaningMarker({ lang, onClose }: { lang: LanguageDoc; onClose: (
           <label className="check small">
             <input type="checkbox" checked={unmarkedOnly} onChange={(e) => refilter(() => setUnmarkedOnly(e.target.checked))} /> Unmarked only
           </label>
-          <button className="btn sm" onClick={ask} disabled={busy} title="Ask the model set up under AI & corpus. You review before anything is saved.">
-            <Bot /> {busy ? 'Asking…' : 'Suggest kinds with a model'}
+          <button className="btn primary sm" onClick={() => fill(true)} disabled={busy} title="The built-in word list, then the model set up under AI & corpus for the rest. You review before anything is saved.">
+            <Wand2 /> {busy ? 'Working…' : 'Fill in categories'}
+          </button>
+          <button className="btn ghost sm" onClick={() => fill(false)} disabled={busy} title="Only the built-in word list: instant, works offline">
+            Word list only
           </button>
           {unmarkedOnly && (
             <button className="btn ghost sm" onClick={() => setFrozen(null)} title="Hide the words you just marked">
@@ -207,15 +243,37 @@ export function MeaningMarker({ lang, onClose }: { lang: LanguageDoc; onClose: (
           <h2>Suggestions to review</h2>
           <p className="hint">Untick any you disagree with, then apply. Nothing changes until you do.</p>
           {Object.keys(sugg).length === 0 && <p className="muted">The model had no suggestions.</p>}
-          {Object.entries(sugg).map(([id, s]) => (
-            <label key={id} className="check sugg-row">
-              <input type="checkbox" checked={!skip.has(id)} onChange={() => setSkip((x) => (x.has(id) ? new Set([...x].filter((y) => y !== id)) : new Set([...x, id])))} />
-              <b>{wordName(id)}</b>
-              <span className="small muted">
-                {s.kinds ? s.kinds.map((k) => kindName(lang, k)).join(', ') : `done by ${s.subject?.length ? s.subject.map((k) => kindName(lang, k)).join(', ') : 'anything'}${s.object ? `; done to ${s.object.length ? s.object.map((k) => kindName(lang, k)).join(', ') : 'anything'}` : ''}`}
-              </span>
-            </label>
-          ))}
+          {Object.entries(sugg).map(([id, sg]) => {
+            const w = lang.words.find((x) => x.id === id);
+            const g = sg.guess;
+            const verb = w && kindOf(syn, w.posId) === 'verb';
+            return (
+              <div key={id} className="sugg-row stack tight">
+                <label className="check">
+                  <input type="checkbox" checked={!skip.has(id)} onChange={() => setSkip((x) => (x.has(id) ? new Set([...x].filter((y) => y !== id)) : new Set([...x, id])))} aria-label={`Use the suggestion for ${wordName(id)}`} />
+                  <b>{wordName(id)}</b>
+                  <span className="tiny faint">from the {sg.source}</span>
+                </label>
+                {!verb ? (
+                  <KindPicker lang={lang} value={g.kinds ?? []} onChange={(v) => editSugg(id, { ...g, kinds: v })} allowNew={false} />
+                ) : (
+                  <div className="stack tight" style={{ paddingLeft: 24 }}>
+                    <span className="tiny muted">Done by</span>
+                    <KindPicker lang={lang} groups value={g.subjectKinds ?? []} onChange={(v) => editSugg(id, { ...g, subjectKinds: v })} allowNew={false} />
+                    <label className="check small">
+                      <input type="checkbox" checked={g.valency !== 'intransitive'} onChange={(e) => editSugg(id, { ...g, valency: e.target.checked ? 'transitive' : 'intransitive' })} /> Takes an object
+                    </label>
+                    {g.valency !== 'intransitive' && (
+                      <>
+                        <span className="tiny muted">Done to</span>
+                        <KindPicker lang={lang} groups value={g.objectKinds ?? []} onChange={(v) => editSugg(id, { ...g, objectKinds: v })} allowNew={false} />
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
           <div className="row">
             <button className="btn primary sm" onClick={apply} disabled={!Object.keys(sugg).length}>
               Apply {Object.keys(sugg).length - skip.size}

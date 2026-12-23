@@ -391,19 +391,52 @@ export function registerAi(app: FastifyInstance, db: DatabaseSync, opts: { cooki
   // ---- model settings and chat proxy
   const getModel = () => {
     const row = db.prepare("SELECT value FROM meta WHERE key = 'ai_model'").get() as { value: string } | undefined;
-    return row ? (JSON.parse(row.value) as { baseUrl: string; model: string; apiKey?: string }) : { baseUrl: '', model: '' };
+    return row ? (JSON.parse(row.value) as { baseUrl: string; model: string; apiKey?: string; categorize?: boolean }) : { baseUrl: '', model: '' };
   };
   app.get('/api/ai/model', async () => {
     const m = getModel();
-    return { baseUrl: m.baseUrl, model: m.model, hasKey: !!m.apiKey };
+    return { baseUrl: m.baseUrl, model: m.model, hasKey: !!m.apiKey, categorize: !!m.categorize };
+  });
+  // One tiny question, to say plainly whether the model works and what to do if not.
+  app.post('/api/ai/test', async () => {
+    const m = getModel();
+    if (!m.baseUrl) return { ok: false, error: 'Fill in the address first (for Ollama on this PC: http://localhost:11434/v1).' };
+    if (!m.model) return { ok: false, error: 'Choose a model first: press “Find models”, or type its name (e.g. llama3.2:3b).' };
+    const t0 = Date.now();
+    let res: Response;
+    try {
+      res = await fetch(`${m.baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(m.apiKey ? { Authorization: `Bearer ${m.apiKey}` } : {}) },
+        body: JSON.stringify({ model: m.model, messages: [{ role: 'user', content: 'Reply with the single word: ready' }], temperature: 0, max_tokens: 5 }),
+        signal: AbortSignal.timeout(120_000),
+      });
+    } catch (e) {
+      const msg = String((e as Error & { cause?: { code?: string } }).cause?.code ?? (e as Error).message);
+      if (/ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|fetch failed/i.test(msg))
+        return { ok: false, error: `Nothing answers at ${m.baseUrl}. Is Ollama running? (Start it from the Start menu; on another PC it must listen on the network: OLLAMA_HOST=0.0.0.0.)` };
+      if (/timeout|abort/i.test(msg)) return { ok: false, error: `${m.baseUrl} took over 2 minutes to answer. The model may still be loading; try again in a minute.` };
+      return { ok: false, error: `Couldn’t reach ${m.baseUrl}: ${msg}` };
+    }
+    const body = await res.text();
+    if (res.status === 404 && /model/i.test(body)) return { ok: false, error: `The model “${m.model}” isn’t downloaded. In a terminal, run: ollama pull ${m.model}` };
+    if (!res.ok) return { ok: false, error: `The model answered ${res.status}: ${body.slice(0, 300)}` };
+    let reply = '';
+    try {
+      reply = (JSON.parse(body) as any).choices?.[0]?.message?.content ?? '';
+    } catch {
+      return { ok: false, error: `${m.baseUrl} answered, but not like an OpenAI-compatible server. For Ollama the address ends in /v1.` };
+    }
+    return { ok: true, model: m.model, ms: Date.now() - t0, reply: reply.trim().slice(0, 40) };
   });
   app.put('/api/ai/model', async (req) => {
-    const b = (req.body ?? {}) as { baseUrl?: string; model?: string; apiKey?: string | null };
+    const b = (req.body ?? {}) as { baseUrl?: string; model?: string; apiKey?: string | null; categorize?: boolean };
     const cur = getModel();
     const next = {
       baseUrl: String(b.baseUrl ?? cur.baseUrl).trim().replace(/\/+$/, ''),
       model: String(b.model ?? cur.model).trim(),
       apiKey: b.apiKey === null ? undefined : b.apiKey ? String(b.apiKey) : cur.apiKey,
+      categorize: b.categorize ?? cur.categorize,
     };
     db.prepare("INSERT INTO meta (key, value) VALUES ('ai_model', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(next));
     return { ok: true };
@@ -494,8 +527,8 @@ export function registerAi(app: FastifyInstance, db: DatabaseSync, opts: { cooki
       'Classify dictionary words by meaning. Answer with JSON only, no prose.',
       `Noun kinds (use these ids): ${kinds.map((k) => `${k.id} = ${k.name}`).join('; ')}.`,
       `Groups for verbs (also allowed): ${(groups ?? []).map((g) => `${g.id} = ${g.name}`).join('; ')}.`,
-      'For each noun give "kinds": one or two kind ids. For each verb give "subject": who or what can do it, and, if it takes an object, "object": what it can be done to. Use [] for "anything".',
-      'Format: {"<word id>": {"kinds": [...]}, "<verb id>": {"subject": [...], "object": [...]}}',
+      'For each noun give "kinds": one or two kind ids. For each verb give "subject": who or what can do it, "takesObject": true or false, and, if it takes an object, "object": what it can be done to. Use [] for "anything".',
+      'Format: {"<word id>": {"kinds": [...]}, "<verb id>": {"subject": [...], "takesObject": true, "object": [...]}}',
       'Words:',
       ...list.map((w) => `${w.id}: ${w.pos} "${w.gloss}"${w.pos === 'verb' && w.transitive === false ? ' (no object)' : ''}`),
     ].join('\n');
@@ -513,18 +546,21 @@ export function registerAi(app: FastifyInstance, db: DatabaseSync, opts: { cooki
     if (!res.ok) return reply.code(502).send({ error: `The model answered ${res.status}: ${(await res.text()).slice(0, 400)}` });
     const content: string = ((await res.json()) as any).choices?.[0]?.message?.content ?? '';
     const json = content.slice(content.indexOf('{'), content.lastIndexOf('}') + 1);
-    let parsed: Record<string, { kinds?: unknown; subject?: unknown; object?: unknown }>;
+    let parsed: Record<string, { kinds?: unknown; subject?: unknown; object?: unknown; takesObject?: unknown }>;
     try {
       parsed = JSON.parse(json);
     } catch {
       return reply.code(502).send({ error: 'The model didn’t answer with readable JSON. Try again or use a larger model.', raw: content.slice(0, 600) });
     }
     const clean = (v: unknown, allowed: Set<string>) => (Array.isArray(v) ? [...new Set(v.map(String).filter((x) => allowed.has(x)))] : undefined);
-    const out: Record<string, { kinds?: string[]; subject?: string[]; object?: string[] }> = {};
+    const out: Record<string, { kinds?: string[]; subject?: string[]; object?: string[]; takesObject?: boolean }> = {};
     for (const w of list) {
       const p = parsed[w.id];
       if (!p || typeof p !== 'object') continue;
-      out[w.id] = w.pos === 'noun' ? { kinds: clean(p.kinds, kindIds) } : { subject: clean(p.subject, reqIds), object: clean(p.object, reqIds) };
+      out[w.id] =
+        w.pos === 'noun'
+          ? { kinds: clean(p.kinds, kindIds) }
+          : { subject: clean(p.subject, reqIds), object: p.takesObject === false ? [] : clean(p.object, reqIds), ...(typeof p.takesObject === 'boolean' ? { takesObject: p.takesObject } : {}) };
     }
     return { suggestions: out };
   });

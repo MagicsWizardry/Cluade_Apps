@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Bot, Copy, Download, KeyRound, Plus, Shuffle, Trash2 } from 'lucide-react';
+import { Bot, Copy, Cpu, Download, KeyRound, Plus, Shuffle, Trash2 } from 'lucide-react';
+import { desktop } from '../desktop';
+import { modelSettingChanged } from '../autocat';
 import { Draft } from 'immer';
 import {
   approvedPairs, checkSentence, coverage, defaultGeneratorSettings, exportPairs, generatePairs, guessSyntax, orderRule, posCategories, primaryGloss, resolveSyntax, spell, toJsonl, trainingExport,
@@ -31,6 +33,7 @@ export default function AiCorpus() {
           <TrainingCard />
         </div>
         <div className="stack loose">
+          <LocalAiCard />
           <ConnectCard />
           <PairsCard />
         </div>
@@ -352,26 +355,147 @@ function CopyBox({ text, label }: { text: string; label?: string }) {
   );
 }
 
+const OLLAMA = 'http://localhost:11434/v1';
+
+/**
+ * The author's own model (Ollama, LM Studio or any OpenAI-compatible server): it fills in word categories
+ * and answers on the Translation page. The engine calls it, so the address must be one the engine can reach.
+ */
+function LocalAiCard() {
+  const [model, setModel] = useState<{ baseUrl: string; model: string; hasKey: boolean; categorize: boolean } | null>(null);
+  const [models, setModels] = useState<string[]>([]);
+  const [key, setKey] = useState('');
+  const [test, setTest] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api.aiModel().then(setModel, () => setModel({ baseUrl: '', model: '', hasKey: false, categorize: false }));
+  }, []);
+  const saveModel = async (m: { baseUrl?: string; model?: string; apiKey?: string | null; categorize?: boolean }) => {
+    await api.setAiModel(m);
+    modelSettingChanged();
+    setModel(await api.aiModel());
+    setTest(null);
+  };
+  if (!model) return null;
+  const onDesktop = !!desktop();
+  return (
+    <div className="card stack" aria-label="Local AI">
+      <div className="row">
+        <Cpu style={{ width: 18 }} />
+        <h3>Local AI (Ollama)</h3>
+      </div>
+      <p className="hint">
+        Your own model fills in word categories (what kind of thing a noun is, who or what does a verb) and answers on the Translation page. Install{' '}
+        <a href="https://ollama.com/download" target="_blank" rel="noreferrer">
+          Ollama
+        </a>
+        , download a model (<span className="mono">ollama pull llama3.2:3b</span>), then fill in below.{' '}
+        {onDesktop
+          ? 'This app runs on your PC, so the address below works as it is.'
+          : 'This page runs on your server, so the address must be one the server can reach: your PC’s address, with Ollama listening on the network (OLLAMA_HOST=0.0.0.0). In the Windows app, localhost works.'}
+      </p>
+      <Field label="Address" hint="Ollama: http://localhost:11434/v1 · LM Studio: http://localhost:1234/v1">
+        <div className="row nowrap">
+          <input
+            className="input sm grow"
+            aria-label="Model address"
+            defaultValue={model.baseUrl}
+            key={model.baseUrl}
+            placeholder={OLLAMA}
+            onBlur={(e) => e.target.value !== model.baseUrl && saveModel({ baseUrl: e.target.value })}
+          />
+          {model.baseUrl !== OLLAMA && (
+            <button className="btn ghost sm" onClick={() => saveModel({ baseUrl: OLLAMA })} title="Ollama on this computer">
+              Use Ollama
+            </button>
+          )}
+        </div>
+      </Field>
+      <div className="row nowrap" style={{ alignItems: 'flex-end' }}>
+        <Field label="Model" className="grow">
+          {models.length ? (
+            <select className="input sm" aria-label="Model" value={model.model} onChange={(e) => saveModel({ model: e.target.value })}>
+              <option value="">choose…</option>
+              {models.map((m) => (
+                <option key={m}>{m}</option>
+              ))}
+            </select>
+          ) : (
+            <input className="input sm" aria-label="Model" defaultValue={model.model} key={model.model} placeholder="e.g. llama3.2:3b" onBlur={(e) => e.target.value !== model.model && saveModel({ model: e.target.value })} />
+          )}
+        </Field>
+        <button
+          className="btn sm"
+          disabled={!model.baseUrl}
+          onClick={async () => {
+            try {
+              const list = await api.aiModels();
+              setModels(list);
+              setTest(list.length ? null : { ok: false, text: 'Connected, but no models are downloaded. In a terminal: ollama pull llama3.2:3b' });
+            } catch (e) {
+              setTest({ ok: false, text: e instanceof ApiError ? e.message : String(e) });
+            }
+          }}
+        >
+          Find models
+        </button>
+      </div>
+      <label className="check">
+        <input type="checkbox" checked={model.categorize} onChange={(e) => saveModel({ categorize: e.target.checked })} /> Use it to fill in word categories
+      </label>
+      <div className="row">
+        <button
+          className="btn sm primary"
+          disabled={busy || !model.baseUrl}
+          onClick={async () => {
+            setBusy(true);
+            setTest(null);
+            try {
+              const r = await api.aiTest();
+              setTest(r.ok ? { ok: true, text: `Connected: ${r.model} answered in ${((r.ms ?? 0) / 1000).toFixed(1)} s.` } : { ok: false, text: r.error ?? 'No answer' });
+            } catch (e) {
+              setTest({ ok: false, text: e instanceof ApiError ? e.message : String(e) });
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          {busy ? 'Testing… (the first answer can take a minute)' : 'Test connection'}
+        </button>
+      </div>
+      {test && <div className={'banner ' + (test.ok ? 'ok' : 'bad')}>{test.text}</div>}
+      <details>
+        <summary className="small">API key (only for online services)</summary>
+        <Field label="API key" hint={model.hasKey ? 'A key is saved. Type a new one to replace it.' : 'Ollama and LM Studio don’t need one.'}>
+          <div className="row nowrap">
+            <input className="input sm grow" type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder={model.hasKey ? '••••••••' : ''} />
+            <button className="btn sm" disabled={!key} onClick={() => saveModel({ apiKey: key }).then(() => setKey(''))}>
+              Save
+            </button>
+            {model.hasKey && (
+              <button className="btn ghost sm" onClick={() => saveModel({ apiKey: null })}>
+                Remove
+              </button>
+            )}
+          </div>
+        </Field>
+      </details>
+    </div>
+  );
+}
+
 function ConnectCard() {
   const [tokens, setTokens] = useState<{ id: string; name: string; created: number; lastUsed: number | null }[]>([]);
   const [fresh, setFresh] = useState<string | null>(null);
   const [name, setName] = useState('');
-  const [model, setModel] = useState({ baseUrl: '', model: '', hasKey: false });
-  const [models, setModels] = useState<string[]>([]);
-  const [key, setKey] = useState('');
   const reload = () => api.tokens().then(setTokens, () => {});
   useEffect(() => {
     reload();
-    api.aiModel().then(setModel, () => {});
   }, []);
   const origin = window.location.origin;
   const tok = fresh ?? 'omr_…your token…';
   const lmStudio = JSON.stringify({ mcpServers: { 'omnes-res': { url: `${origin}/mcp`, headers: { Authorization: `Bearer ${tok}` } } } }, null, 2);
   const claudeCode = `claude mcp add --transport http omnes-res ${origin}/mcp --header "Authorization: Bearer ${tok}"`;
-  const saveModel = async (m: Partial<typeof model> & { apiKey?: string | null }) => {
-    await api.setAiModel(m);
-    setModel(await api.aiModel());
-  };
   return (
     <div className="card stack">
       <div className="row">
@@ -428,56 +552,6 @@ function ConnectCard() {
         HexOS Anywhere.
       </p>
 
-      <span className="label">3 · A model for the Translation page (optional)</span>
-      <p className="hint">
-        Any OpenAI-compatible server. LM Studio: start its server (Developer tab), then use <span className="mono">http://your-pc:1234/v1</span>. The request goes from this server to
-        the model, so use an address the server can reach.
-      </p>
-      <Field label="Address">
-        <input className="input sm" defaultValue={model.baseUrl} key={model.baseUrl} placeholder="http://192.168.1.20:1234/v1" onBlur={(e) => e.target.value !== model.baseUrl && saveModel({ baseUrl: e.target.value })} />
-      </Field>
-      <div className="row nowrap" style={{ alignItems: 'flex-end' }}>
-        <Field label="Model" className="grow">
-          {models.length ? (
-            <select className="input sm" value={model.model} onChange={(e) => saveModel({ model: e.target.value })}>
-              <option value="">choose…</option>
-              {models.map((m) => (
-                <option key={m}>{m}</option>
-              ))}
-            </select>
-          ) : (
-            <input className="input sm" defaultValue={model.model} key={model.model} placeholder="model name" onBlur={(e) => e.target.value !== model.model && saveModel({ model: e.target.value })} />
-          )}
-        </Field>
-        <button
-          className="btn sm"
-          disabled={!model.baseUrl}
-          onClick={async () => {
-            try {
-              const list = await api.aiModels();
-              setModels(list);
-              toast(list.length ? `Connected: ${list.length} models` : 'Connected, but it lists no models');
-            } catch (e) {
-              toast(e instanceof ApiError ? e.message : String(e));
-            }
-          }}
-        >
-          Test
-        </button>
-      </div>
-      <Field label="API key" hint={model.hasKey ? 'A key is saved. Type a new one to replace it.' : 'Only if the service needs one. LM Studio doesn’t.'}>
-        <div className="row nowrap">
-          <input className="input sm grow" type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder={model.hasKey ? '••••••••' : ''} />
-          <button className="btn sm" disabled={!key} onClick={() => saveModel({ apiKey: key }).then(() => setKey(''))}>
-            Save
-          </button>
-          {model.hasKey && (
-            <button className="btn ghost sm" onClick={() => saveModel({ apiKey: null })}>
-              Remove
-            </button>
-          )}
-        </div>
-      </Field>
     </div>
   );
 }

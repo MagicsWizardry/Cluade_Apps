@@ -59,6 +59,8 @@ export function SoundInput(props: {
   size?: 'sm' | 'lg';
   hideHint?: boolean;
   ariaLabel?: string;
+  /** keep the spelling/IPA switch and the IPA keys out of the Tab order (quick entry) */
+  tabThrough?: boolean;
 }) {
   const lang = useLang();
   const mode = useStore((s) => s.prefs.inputMode);
@@ -107,6 +109,7 @@ export function SoundInput(props: {
         <button
           type="button"
           className="btn sm ghost"
+          tabIndex={props.tabThrough ? -1 : undefined}
           title={mode === 'ipa' ? 'Typing IPA — switch to your spelling' : 'Typing your spelling — switch to IPA'}
           onClick={() => setPrefs({ inputMode: mode === 'ipa' ? 'spelling' : 'ipa' })}
         >
@@ -125,7 +128,7 @@ export function SoundInput(props: {
             .slice()
             .sort()
             .map((s) => (
-              <button key={s} type="button" className="sound sm" onClick={() => insertText(s, ref.current)}>
+              <button key={s} type="button" className="sound sm" tabIndex={props.tabThrough ? -1 : undefined} onClick={() => insertText(s, ref.current)}>
                 {s}
               </button>
             ))}
