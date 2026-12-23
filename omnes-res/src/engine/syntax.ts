@@ -1524,6 +1524,20 @@ export function grammarSummary(lang: LanguageDoc, opts: { maxWords?: number } = 
     const when = Object.entries(syn.sequence.when ?? {}).filter(([, vs]) => vs?.length);
     lines.push(`- Sequence of tenses for dependent clauses${when.length ? ` in the ${when.flatMap(([c, vs]) => vs.map((v) => caseName(lang, { [c]: v }))).join(' or ')}` : ''}: ${tenses(syn.sequence)}.`);
   }
+  for (const p of g.partsOfSpeech)
+    for (const h of p.helperForms ?? []) {
+      const hw = lang.words.find((w) => w.id === h.helperWordId);
+      const pd = p.participles?.find((d) => d.id === h.participleId);
+      const when = Object.entries(h.when).flatMap(([c, vs]) => vs.map((v) => caseName(lang, { [c]: v }))).join(' ');
+      if (hw && pd) lines.push(`- ${when} forms are two words: the ${pd.name} (agreeing with the subject in gender, number and case) and “${sp(hw)}” in the same person and number.`);
+    }
+  const verbal = g.partsOfSpeech.flatMap((p) => (p.participles ?? []).filter((d) => d.kind && d.kind !== 'participle'));
+  if (verbal.length) lines.push(`- Verbal forms: ${verbal.map((d) => `${d.name} (${d.abbr}${d.cases?.length ? `, only ${d.cases.map((c) => lang.grammar.categories.flatMap((x) => x.values).find((v) => v.id === c)?.name ?? c).join('/')}` : ''})`).join(', ')}. A gerundive with the helper means “has to be …”.`);
+  const dep = lang.words.filter((w) => w.deponent);
+  if (dep.length) lines.push(`- Deponent verbs (passive endings, active meaning): ${dep.slice(0, 20).map((w) => `${sp(w)} (${primaryGloss(w)})`).join(', ')}.`);
+  const imp = lang.words.filter((w) => w.impersonal);
+  if (imp.length) lines.push(`- Impersonal verbs (3rd singular only, no subject${syn.impersonalCase ? `; the person affected in the ${caseName(lang, syn.impersonalCase)}` : ''}): ${imp.slice(0, 20).map((w) => `${sp(w)} (${primaryGloss(w)})`).join(', ')}.`);
+  if (syn.obligationAgentCase) lines.push(`- Obligation: gerundive + helper; who has to do it is in the ${caseName(lang, syn.obligationAgentCase)}.`);
   const absC = absoluteCase(lang, syn);
   if (absC)
     lines.push(`- Absolute phrases: a noun and a participle agreeing with it, both in the ${caseName(lang, absC)}, set off from the clause (“the city having been taken, …”).`);

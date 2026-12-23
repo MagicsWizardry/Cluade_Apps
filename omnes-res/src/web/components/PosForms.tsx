@@ -1,7 +1,7 @@
 // Grammar → Parts of speech: where each category goes in the Forms tables, and a verb's participles.
 import type { Draft } from 'immer';
 import { Plus, Trash2 } from 'lucide-react';
-import { autoPlace, formLayout, uid, type Grammar, type LanguageDoc, type LayoutPlace, type Operation, type ParticipleDef } from '../../engine';
+import { autoPlace, formLayout, posCategories, spell, uid, type Grammar, type HelperForm, type LanguageDoc, type LayoutPlace, type Operation, type ParticipleDef, type VerbalKind } from '../../engine';
 import { Field, TextInput } from './ui';
 import { OpEditor } from './OpEditor';
 
@@ -104,6 +104,14 @@ export function Participles({ p, pi, g, edit, isVerb }: { p: Pos; pi: number; g:
               </button>
             </div>
             <div className="fields">
+              <Field label="Kind">
+                <select className="input sm" value={d.kind ?? 'participle'} aria-label="Kind" onChange={(e) => set(i, (x) => void (x.kind = e.target.value === 'participle' ? undefined : (e.target.value as VerbalKind)))}>
+                  <option value="participle">participle (verbal adjective: “praising”, “praised”)</option>
+                  <option value="gerund">gerund (verbal noun: “by praising”)</option>
+                  <option value="gerundive">gerundive (“to be praised”; with “to be”: “has to be praised”)</option>
+                  <option value="supine">supine (purpose after verbs of motion: “came to praise”)</option>
+                </select>
+              </Field>
               <Field label="In English">
                 <select className="input sm" value={d.english} aria-label="In English" onChange={(e) => set(i, (x) => void (x.english = e.target.value as 'ing' | 'ed'))}>
                   <option value="ing">-ing (“praising”: the one doing it)</option>
@@ -166,11 +174,155 @@ export function Participles({ p, pi, g, edit, isVerb }: { p: Pos; pi: number; g:
                 </div>
               </details>
             )}
-            {!d.declineAs && <span className="err small">Pick the adjective class it’s declined like; until then it has no forms.</span>}
+            <CaseChips d={d} g={g} onChange={(cases) => set(i, (x) => void (cases.length ? (x.cases = cases) : delete x.cases))} />
+            {!d.declineAs && <span className="err small">Pick the class it’s declined like; until then it has no forms.</span>}
           </div>
         ))}
         <button className="btn sm" style={{ alignSelf: 'flex-start' }} onClick={() => edit((dd) => void (dd.partsOfSpeech[pi].participles ??= []).push(newParticiple()))}>
           <Plus /> Participle
+        </button>
+      </div>
+    </details>
+  );
+}
+
+/** The cases a gerund or supine has (empty: all of them). */
+function CaseChips({ d, g, onChange }: { d: ParticipleDef; g: Grammar; onChange: (cases: string[]) => void }) {
+  const cls = g.classes.find((c) => c.id === d.declineAs);
+  if (!cls || !d.kind || d.kind === 'participle' || d.kind === 'gerundive') return null;
+  const pos = g.partsOfSpeech.find((p) => p.id === cls.posId);
+  const caseCat = g.categories.find((c) => pos?.categoryIds.includes(c.id) && /case/i.test(c.name)) ?? g.categories.find((c) => pos?.categoryIds.includes(c.id) && c.values.length > 2);
+  if (!caseCat) return null;
+  const cur = d.cases ?? [];
+  return (
+    <div className="stack tight">
+      <span className="label">Only in these cases {d.kind === 'supine' ? '(the first is the purpose form after verbs of motion, the second the one after adjectives)' : ''}</span>
+      <div className="chips">
+        {caseCat.values.map((v) => (
+          <button key={v.id} type="button" className={'chip' + (cur.includes(v.id) ? ' on' : '')} aria-pressed={cur.includes(v.id)} onClick={() => onChange(cur.includes(v.id) ? cur.filter((x) => x !== v.id) : [...cur, v.id])}>
+            {v.name}
+          </button>
+        ))}
+      </div>
+      {!cur.length && <span className="hint">None picked: it has every case.</span>}
+    </div>
+  );
+}
+
+/** Forms made of two words: a participle and a helper word ("amatus est" = has been loved). */
+export function HelperForms({ p, pi, g, lang, edit }: { p: Pos; pi: number; g: Grammar; lang: LanguageDoc; edit: Edit }) {
+  const ptcps = p.participles ?? [];
+  const cats = posCategories({ ...lang, grammar: g }, p);
+  const verbs = lang.words.filter((w) => w.posId === p.id);
+  const set = (i: number, fn: (d: Draft<HelperForm>) => void) => edit((d) => fn(d.partsOfSpeech[pi].helperForms![i]));
+  const list = p.helperForms ?? [];
+  return (
+    <details open={list.length > 0}>
+      <summary className="label">Helper-verb forms{list.length ? ` (${list.length})` : ''}</summary>
+      <div className="stack tight" style={{ marginTop: 6 }}>
+        <span className="hint">
+          Forms made of two words, like Latin “amata est” (has been loved): a participle that agrees with the subject, and a form of a helper word such as “to be”. They show in the Forms tables,
+          and the checker and translation read the two words as one verb, even with words between them. A gerundive with the same helper means “has to”.
+        </span>
+        {list.map((h, i) => (
+          <div key={h.id} className="rule-card stack tight">
+            <div className="row nowrap" style={{ gap: 8 }}>
+              <div className="grow">
+                <TextInput value={h.name} ariaLabel="Helper form name" onChange={(v) => set(i, (x) => void (x.name = v))} />
+              </div>
+              <button className="btn ghost icon sm" aria-label="Delete this helper form" onClick={() => edit((d) => void d.partsOfSpeech[pi].helperForms!.splice(i, 1))}>
+                <Trash2 />
+              </button>
+            </div>
+            <span className="label">Makes these forms</span>
+            {cats.map((c) => (
+              <div key={c.id} className="row small" style={{ gap: 6 }}>
+                <span className="muted" style={{ width: 90 }}>
+                  {c.name}
+                </span>
+                <div className="chips">
+                  {c.values.map((v) => {
+                    const on = (h.when[c.id] ?? []).includes(v.id);
+                    return (
+                      <button
+                        key={v.id}
+                        type="button"
+                        className={'chip' + (on ? ' on' : '')}
+                        aria-pressed={on}
+                        onClick={() =>
+                          set(i, (x) => {
+                            const cur = x.when[c.id] ?? [];
+                            x.when[c.id] = on ? cur.filter((y) => y !== v.id) : [...cur, v.id];
+                            if (!x.when[c.id].length) delete x.when[c.id];
+                          })
+                        }
+                      >
+                        {v.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+            <div className="fields">
+              <Field label="Participle">
+                <select className="input sm" aria-label="Participle used" value={h.participleId} onChange={(e) => set(i, (x) => void (x.participleId = e.target.value))}>
+                  <option value="">pick one</option>
+                  {ptcps.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Helper word">
+                <select className="input sm" aria-label="Helper word" value={h.helperWordId} onChange={(e) => set(i, (x) => void (x.helperWordId = e.target.value))}>
+                  <option value="">pick a word (e.g. “to be”)</option>
+                  {verbs.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {spell(w.lemma, lang.orthography)} — {w.meanings[0]?.gloss}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            </div>
+            <span className="label">The helper is always in</span>
+            {cats.map((c) => (
+              <div key={c.id} className="row small" style={{ gap: 6 }}>
+                <span className="muted" style={{ width: 90 }}>
+                  {c.name}
+                </span>
+                <select
+                  className="input sm"
+                  style={{ width: 'auto' }}
+                  aria-label={`Helper ${c.name}`}
+                  value={h.helperFixed?.[c.id] ?? ''}
+                  onChange={(e) =>
+                    set(i, (x) => {
+                      x.helperFixed ??= {};
+                      if (e.target.value) x.helperFixed[c.id] = e.target.value;
+                      else delete x.helperFixed[c.id];
+                    })
+                  }
+                >
+                  <option value="">the same as the form</option>
+                  {c.values.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ))}
+            {(!h.participleId || !h.helperWordId || !Object.keys(h.when).length) && <span className="err small">Pick the forms it makes, the participle and the helper word.</span>}
+          </div>
+        ))}
+        <button
+          className="btn sm"
+          style={{ alignSelf: 'flex-start' }}
+          onClick={() => edit((d) => void (d.partsOfSpeech[pi].helperForms ??= []).push({ id: uid('hf_'), name: 'perfect passive', when: {}, participleId: ptcps.find((x) => x.english === 'ed')?.id ?? '', helperWordId: '', helperFixed: {} }))}
+        >
+          <Plus /> Helper-verb form
         </button>
       </div>
     </details>

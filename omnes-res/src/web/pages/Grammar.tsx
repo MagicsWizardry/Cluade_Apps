@@ -14,7 +14,7 @@ import { confirmDialog, Field, Modal, Seg, TextInput, useDebounced } from '../co
 import { RuleListEditor } from '../components/RuleEditor';
 import { ParadigmTable } from '../components/Paradigm';
 import { OpEditor } from '../components/OpEditor';
-import { FormsLayout, Participles } from '../components/PosForms';
+import { FormsLayout, HelperForms, Participles } from '../components/PosForms';
 import { SoundInput } from '../components/lang';
 import { ConvertInfixes } from '../components/ConvertInfixes';
 
@@ -261,6 +261,7 @@ function PartsOfSpeech({ g, edit, lang }: { g: GrammarT; edit: Edit; lang: Langu
             <AutoClass p={p} pi={pi} g={g} edit={edit} />
             <FormsLayout p={p} pi={pi} g={g} edit={edit} />
             <Participles p={p} pi={pi} g={g} edit={edit} isVerb={p.id === verbPos} />
+            {p.id === verbPos && <HelperForms p={p} pi={pi} g={g} lang={lang} edit={edit} />}
           </div>
         );
       })}

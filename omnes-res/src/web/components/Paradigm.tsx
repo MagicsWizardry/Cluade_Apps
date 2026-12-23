@@ -1,8 +1,8 @@
 import { Fragment, useMemo } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import {
-  allBundles, bundleKey, formLayout, inflect, inventory, lemmaContext, posBundles, posCategories, reduceBundle, spell, switchedOff, validate, wordClass,
-  type Bundle, type Category, type FormResult, type LanguageDoc, type Word,
+  allBundles, bundleKey, formLayout, inflect, inventory, lemmaContext, paradigm, posBundles, posCategories, reduceBundle, spell, switchedOff, validate, wordClass,
+  type Bundle, type Category, type FormResult, type HelperCell, type LanguageDoc, type Word,
 } from '../../engine';
 
 interface Props {
@@ -31,21 +31,38 @@ export function ParadigmTable({ lang, word, onCellClick, showIpa = true, checkPh
   const cats = posCategories(lang, pos);
   const ctx = useMemo(() => lemmaContext(lang), [lang]);
   const inv = inventory(lang);
-  const forms = useMemo(() => {
+  // from the paradigm: it knows two-word forms ("amatus est"), cases a gerund lacks, and impersonal verbs
+  const { forms, helpers } = useMemo(() => {
     const m = new Map<string, FormResult>();
-    for (const b of posBundles(lang, pos)) m.set(bundleKey(b), inflect(lang, word, b, ctx));
-    return m;
+    const h = new Map<string, HelperCell>();
+    for (const c of paradigm(lang, word, ctx)) {
+      m.set(c.key, c.form);
+      if (c.helper) h.set(c.key, c.helper);
+    }
+    return { forms: m, helpers: h };
   }, [lang, word, ctx, pos]);
+  const impersonalGap = (b: Bundle): FormResult => ({ ...inflect(lang, word, b, ctx), missing: true, gap: 'An impersonal verb has only the 3rd person singular.' });
   if (cats.length === 0) return <p className="hint">This part of speech has no categories, so it doesn’t inflect.</p>;
   if (!wordClass(lang, word, inv)) return <p className="hint">Pick an inflection class to see the forms.</p>;
 
   const formOf = (full: Bundle) => {
     const b = reduceBundle(pos, full);
     const key = bundleKey(b);
-    return { b, key, f: forms.get(key) ?? inflect(lang, word, b, ctx) };
+    return { b, key, f: forms.get(key) ?? (word.impersonal ? impersonalGap(b) : inflect(lang, word, b, ctx)) };
   };
   const cell = (full: Bundle) => {
     const { b, key, f } = formOf(full);
+    const hc = helpers.get(key);
+    if (hc)
+      return (
+        <td key={key} className="cell helper-form" title={`${hc.def.name}: participle + ${spell(lemmaContext(lang).byId.get(hc.helper.wordId)?.lemma ?? '', lang.orthography)}`} style={{ cursor: 'default' }}>
+          <div className="form">
+            {spell(hc.participle.ipa, lang.orthography)}
+            {hc.otherGenders.length > 0 && <span className="faint">, {hc.otherGenders.map((x) => spell(x, lang.orthography)).join(', ')}</span>} {spell(hc.helper.ipa, lang.orthography)}
+          </div>
+          {showIpa && <div className="form-ipa">/{hc.ipa}/</div>}
+        </td>
+      );
     const issues = checkPhonology && !f.missing ? validate(f.ipa, lang, inv).filter((i) => i.kind !== 'syllable' || lang.phonotactics.patterns.length > 0) : [];
     return (
       <td

@@ -90,6 +90,49 @@ export function ClauseRules({ lang }: { lang: LanguageDoc }) {
       {verbCats.length > 0 && <Sequence lang={lang} cats={verbCats} />}
       <Comparison lang={lang} />
       <Absolute lang={lang} />
+      <PersonCases lang={lang} />
+    </div>
+  );
+}
+
+/** The case of the person an impersonal verb affects, and of who "has to" in an obligation. */
+function PersonCases({ lang }: { lang: LanguageDoc }) {
+  const syn = resolveSyntax(lang);
+  const g = lang.grammar;
+  const nounCats = g.categories.filter((c) => syn.posMap.noun.some((p) => g.partsOfSpeech.find((x) => x.id === p)?.categoryIds.includes(c.id)));
+  const val = (m?: Record<string, string>) => (m ? Object.entries(m).map(([c, v]) => `${c}=${v}`)[0] ?? '' : '');
+  const parse = (s: string) => {
+    const [c, v] = s.split('=');
+    return c && v ? { [c]: v } : undefined;
+  };
+  const options = nounCats.flatMap((c) =>
+    c.values.map((v) => (
+      <option key={c.id + v.id} value={`${c.id}=${v.id}`}>
+        {c.name}: {v.name}
+      </option>
+    )),
+  );
+  return (
+    <div className="stack tight" style={{ borderTop: '1px solid var(--border)', paddingTop: 12 }} aria-label="Impersonal verbs and obligation">
+      <h3>Impersonal verbs and obligation</h3>
+      <p className="hint">
+        Who an impersonal verb affects (“licet mihi” = it is allowed for me), and who has to do something when a gerundive goes with your helper word (“mihi legendum est” = I have to read). Latin
+        uses the dative for both. Mark verbs as impersonal in their dictionary entry.
+      </p>
+      <div className="fields">
+        <Field label="Person affected by an impersonal verb">
+          <select className="input sm" value={val(syn.impersonalCase)} aria-label="Case of the person affected" onChange={(e) => editSyntax((s) => void (s.impersonalCase = parse(e.target.value)))}>
+            <option value="">not set</option>
+            {options}
+          </select>
+        </Field>
+        <Field label="Who has to (with a gerundive)">
+          <select className="input sm" value={val(syn.obligationAgentCase)} aria-label="Case of who has to" onChange={(e) => editSyntax((s) => void (s.obligationAgentCase = parse(e.target.value)))}>
+            <option value="">not set</option>
+            {options}
+          </select>
+        </Field>
+      </div>
     </div>
   );
 }

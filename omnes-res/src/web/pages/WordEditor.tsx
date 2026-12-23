@@ -11,7 +11,7 @@ import { confirmDialog, Field, Modal, TextInput } from '../components/ui';
 import { PlayButton, Recordings, ScriptText, SoundInput, WordPicker } from '../components/lang';
 import { ParadigmTable } from '../components/Paradigm';
 import { newDerivedWord } from './WordBuilding';
-import { ancestry, automaticEnglish, markHandSet, autoClassId, defaultClassId, fixedInfo, infinitiveBundle, reflexes, resolveSyntax, syllableCount, wordClass, type Word as W } from '../../engine';
+import { ancestry, automaticEnglish, markHandSet, type LanguageDoc, autoClassId, defaultClassId, fixedInfo, infinitiveBundle, reflexes, resolveSyntax, syllableCount, wordClass, type Word as W } from '../../engine';
 import { useFamilyDocs, useProjectLanguages } from '../family';
 import { MeaningFields } from '../components/Meanings';
 import { autoCategorize } from '../autocat';
@@ -566,6 +566,7 @@ export function WordEditor({ word, onBack }: { word: Word; onBack?: () => void }
               </select>
             </Field>
           )}
+          {word.posId === resolveSyntax(lang).posMap.verb && <VerbKinds lang={lang} word={word} edit={edit} />}
           <Field label="Written joined to" hint="A clitic like -que (and) or -ne (question) is written onto its neighbour">
             <select className="input" aria-label="Written joined to" value={word.clitic ?? ''} onChange={(e) => edit((w) => void (w.clitic = (e.target.value || undefined) as W['clitic']))}>
               <option value="">nothing (a separate word)</option>
@@ -844,5 +845,69 @@ function EnglishForms({ word, isVerb, isNoun, edit }: { word: W; isVerb: boolean
         )}
       </div>
     </div>
+  );
+}
+
+/** Deponent, impersonal, verb of motion: how a verb behaves beyond its endings. */
+function VerbKinds({ lang, word, edit }: { lang: LanguageDoc; word: W; edit: (fn: (w: W) => void) => void }) {
+  const verbPos = lang.grammar.partsOfSpeech.find((p) => p.id === word.posId);
+  const tense = lang.grammar.categories.find((c) => verbPos?.categoryIds.includes(c.id) && /tense/i.test(c.name));
+  const dep = word.deponent;
+  const mode = !dep ? 'no' : dep === true ? 'yes' : 'some';
+  return (
+    <>
+      <Field label="Deponent" hint="Passive endings with an active meaning (Latin “loquitur” = he speaks)">
+        <select
+          className="input"
+          aria-label="Deponent"
+          value={mode}
+          onChange={(e) =>
+            edit((w) => {
+              const v = e.target.value;
+              if (v === 'no') delete w.deponent;
+              else if (v === 'yes') w.deponent = true;
+              else if (tense) w.deponent = { tense: tense.id, values: [] };
+            })
+          }
+        >
+          <option value="no">no</option>
+          <option value="yes">yes, in every tense</option>
+          {tense && <option value="some">only in some tenses (semi-deponent)</option>}
+        </select>
+        {dep && dep !== true && tense && (
+          <div className="chips" style={{ marginTop: 6 }}>
+            {tense.values.map((v) => {
+              const on = dep.values.includes(v.id);
+              return (
+                <button
+                  key={v.id}
+                  type="button"
+                  className={'chip' + (on ? ' on' : '')}
+                  aria-pressed={on}
+                  onClick={() =>
+                    edit((w) => {
+                      const d = w.deponent as { tense: string; values: string[] };
+                      d.values = on ? d.values.filter((x) => x !== v.id) : [...d.values, v.id];
+                    })
+                  }
+                >
+                  {v.name}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </Field>
+      <Field label="Other" hint="Impersonal: no subject, only “it …” (it rains). Motion: a supine after it means purpose (came to watch).">
+        <div className="stack tight">
+          <label className="check">
+            <input type="checkbox" checked={!!word.impersonal} onChange={(e) => edit((w) => void (e.target.checked ? (w.impersonal = true) : delete w.impersonal))} /> Impersonal
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={!!word.motion} onChange={(e) => edit((w) => void (e.target.checked ? (w.motion = true) : delete w.motion))} /> Verb of motion
+          </label>
+        </div>
+      </Field>
+    </>
   );
 }
