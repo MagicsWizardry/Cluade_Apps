@@ -1035,6 +1035,13 @@ export function englishToConlang(lang: LanguageDoc, english: string): { text: st
       }
     }
     const spec: ClauseSpec = { verb: { wordId: vId, bundle: best }, adpositional: [], obliques: [], absolutes: pending };
+    // "not": the language's own negation; with none set up, say "not" is missing rather than give the positive sentence
+    if (ec.verb.negative) {
+      const neg = syn.negation;
+      if (neg?.particleWordId && lang.words.some((w) => w.id === neg.particleWordId)) spec.negative = true;
+      else if (neg?.verbBundle && Object.keys(neg.verbBundle).length) spec.negative = true;
+      else missing.push('not');
+    }
     // "the house is good": the adjective (or noun) said of the subject
     if (ec.predicate?.wordIds.length) {
       const pw = ctx.byId.get(ec.predicate.wordIds[0]);

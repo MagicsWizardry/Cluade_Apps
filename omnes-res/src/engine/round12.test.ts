@@ -78,3 +78,25 @@ describe('“to be” as the main verb, English → conlang', () => {
     expect(renderEnglish(M, checkSentence(M, t.text))).toMatch(/^The people (were|was) in the building\.$/);
   });
 });
+
+describe('“not” in English → conlang', () => {
+  it('is listed as missing when the language has no negation set up', () => {
+    const L = withArchaic();
+    for (const e of ['The mother is not good.', 'The father did not praise the mother.']) {
+      const t = englishToConlang(L, e);
+      expect(t.missing).toContain('not');
+    }
+    expect(englishToConlang(L, 'The mother is good.').missing).not.toContain('not');
+  });
+  it('uses the language’s negation word when there is one', () => {
+    const L = withArchaic();
+    const part = L.grammar.partsOfSpeech.find((p) => p.name === 'Particle')!.id;
+    L.words.push({ id: 'non', lemma: 'non', posId: part, meanings: [{ gloss: 'not' }], tags: [], overrides: {}, stems: {}, origin: { type: 'root' }, created: 0, updated: 0 });
+    L.grammar.syntax = { ...L.grammar.syntax!, negation: { particleWordId: 'non', position: 'before-verb' } };
+    const t = englishToConlang(L, 'The mother is not good.');
+    expect(t.missing).toEqual([]);
+    expect(t.text).toBe('Mater bona non est.');
+    expect(renderEnglish(L, checkSentence(L, t.text))).toBe('The mother is not good.');
+    expect(englishToConlang(L, 'The father did not praise the mother.').text).toBe('Pater materm non larat.');
+  });
+});
