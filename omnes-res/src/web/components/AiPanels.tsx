@@ -72,7 +72,7 @@ export function SentenceIssues({ text, edit }: { text: Text; edit: Edit }) {
           const tok = i.token >= 0 ? r.tokens[i.token]?.text : undefined;
           return (
             <div key={k} className="small" style={{ display: 'flex', gap: 6, alignItems: 'flex-start' }}>
-              <AlertTriangle style={{ width: 15, flex: 'none', marginTop: 2, color: i.severity === 'error' ? 'var(--bad)' : i.severity === 'note' ? 'var(--text-3)' : 'var(--warn, #b7791f)' }} />
+              <AlertTriangle style={{ width: 15, flex: 'none', marginTop: 2, color: i.severity === 'error' ? 'var(--bad)' : i.severity === 'note' ? 'var(--text-3)' : 'var(--warn)' }} />
               <span>
                 <span className="lang muted">{s}</span> — {i.message}{' '}
                 {i.suggestion && tok && (

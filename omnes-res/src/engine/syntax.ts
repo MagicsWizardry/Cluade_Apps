@@ -22,6 +22,8 @@ export type ResolvedSyntax = Syntax & {
 };
 
 const findPos = (lang: LanguageDoc, re: RegExp) => lang.grammar.partsOfSpeech.filter((p) => re.test(p.name) || re.test(p.abbr));
+/** Parts of speech that are pronouns, by name or abbreviation: "Pronoun", "Personal Pronoun", "pron", "ppro". */
+export const pronounPos = (lang: LanguageDoc) => lang.grammar.partsOfSpeech.filter((p) => /pronoun/i.test(p.name) || /^(pron|ppro|pro)$/i.test(p.abbr));
 
 function valueByAbbr(c: Category, ...abbrs: string[]) {
   return c.values.find((v) => abbrs.includes(v.abbr.toUpperCase()));
@@ -81,7 +83,8 @@ export function resolveSyntax(lang: LanguageDoc): ResolvedSyntax {
     nounAgreement: s.nounAgreement ?? {},
     connectorWordIds: connectors,
     posMap: {
-      noun: pm.noun?.length ? pm.noun : findPos(lang, /^(noun|n|pronoun|pron|proper noun)$/i).map((p) => p.id),
+      // nouns, and every pronoun part of speech ("Personal Pronoun", "ppro"), even when the list was set by hand
+      noun: [...new Set([...(pm.noun?.length ? pm.noun : findPos(lang, /^(noun|n|pronoun|pron|proper noun)$/i).map((p) => p.id)), ...pronounPos(lang).map((p) => p.id)])],
       verb: pm.verb ?? findPos(lang, /^(verb|v)$/i)[0]?.id,
       adjective: pm.adjective ?? findPos(lang, /^(adjective|adj|a)$/i)[0]?.id,
       adverb: pm.adverb ?? findPos(lang, /^(adverb|adv)$/i)[0]?.id,
@@ -172,6 +175,8 @@ export interface ClauseSpec {
   obliques?: { case: Record<ID, ID>; noun: PhraseSpec }[];
   /** What is said of the subject with "to be": an adjective (agreeing with the subject) or a noun (in the subject's case). */
   predicate?: PhraseSpec;
+  /** what a comparative is compared with ("than the girl"), marked as the language's comparison setting says */
+  comparison?: PhraseSpec;
   /** Absolute phrases set off before the clause: a noun with a participle among its modifiers, in this case. */
   absolutes?: { case: Record<ID, ID>; noun: PhraseSpec }[];
   negative?: boolean;
@@ -321,6 +326,16 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
     const pw = get(spec.predicate.wordId);
     if (pw && wordKind(syn, pw) === 'noun') predWords = phrase(spec.predicate, 'subject')?.words ?? [];
     else if (pw) predWords = [buildWord(lang, ctx, pw, agreeWith(lang, pw, subj ? { ...fixedValues(lang, get(spec.subject!.wordId)!, ctx), ...subj.bundle } : {}, spec.predicate.bundle), 'modifier', errors)];
+  }
+  // "than the girl": a word for "than" on the adposition side of the noun, or a case
+  if (spec.comparison && syn.comparison) {
+    const cmp = syn.comparison;
+    const kase = cmp.case && Object.keys(cmp.case).length ? cmp.case : syn.roleMarking.subject ?? {};
+    const np = phrase(spec.comparison, 'complement', kase);
+    const tw = cmp.marking === 'word' && cmp.wordId ? get(cmp.wordId) : undefined;
+    const thanW = tw ? [buildWord(lang, ctx, tw, {}, 'particle', errors)] : [];
+    const std = np ? (syn.adposition === 'post' ? [...np.words, ...thanW] : [...thanW, ...np.words]) : [];
+    predWords = [...predWords, ...std];
   }
   const order = spec.order ?? (syn.wordOrder === 'free' ? 'SOV' : syn.wordOrder);
   const vFinal = order.endsWith('V');
@@ -1122,6 +1137,33 @@ const signature = (p: Parse) =>
  * `choices` picks a reading for a clause that can be read more than one way (clause index → option).
  */
 export function checkSentence(lang: LanguageDoc, text: string, choices: Record<number, number> = {}): CheckResult {
+  // a word that can join clauses but is also something else ("sid" = "if", or the dative of "power"):
+  // read the sentence both ways and keep the better one (a joiner when they're equal)
+  const syn = resolveSyntax(lang);
+  const toks = glossText(lang, text);
+  const both = toks
+    .map((t, i) => (t.readings.some((r) => syn.connectorWordIds.includes(r.wordId)) && t.readings.some((r) => !syn.connectorWordIds.includes(r.wordId)) ? i : -1))
+    .filter((i) => i >= 0)
+    .slice(0, 3);
+  if (!both.length) return checkSentenceWith(lang, text, choices, new Set());
+  // a split that leaves a clause with no verb ("kor | materm lart") is the likelier mistake
+  const verbless = (r: CheckResult) => r.clauses.filter((c) => !c.kind && !c.toks.some((i) => r.tokens[i].role === 'verb')).length;
+  const cost = (r: CheckResult) => r.issues.reduce((t, x) => t + WEIGHT[x.severity], 0) + 1.5 * verbless(r);
+  let best: CheckResult | undefined;
+  let bestCost = Infinity;
+  for (let mask = 0; mask < 1 << both.length; mask++) {
+    const plain = new Set(both.filter((_, k) => mask & (1 << k)));
+    const r = checkSentenceWith(lang, text, choices, plain);
+    const c = cost(r);
+    if (c < bestCost - 1e-9) {
+      best = r;
+      bestCost = c;
+    }
+  }
+  return best!;
+}
+
+function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<number, number>, plain: Set<number>): CheckResult {
   const syn = resolveSyntax(lang);
   const ctx = lemmaContext(lang);
   const toks = glossText(lang, text);
@@ -1177,7 +1219,7 @@ export function checkSentence(lang: LanguageDoc, text: string, choices: Record<n
   toks.forEach((t, i) => {
     if (t.text && t.readings.length) {
       const ws = wordsAt(i);
-      const conn = t.readings.find((r) => syn.connectorWordIds.includes(r.wordId));
+      const conn = !plain.has(i) && t.readings.find((r) => syn.connectorWordIds.includes(r.wordId));
       const cw = conn && ctx.byId.get(conn.wordId);
       const relW = ws.find((w) => w.special === 'relative');
       const qW = ws.find((w) => w.special === 'question');
@@ -1270,7 +1312,8 @@ export function checkSentence(lang: LanguageDoc, text: string, choices: Record<n
       }
     }
     const options: Choice[][] = cl.map((i) =>
-      toks[i].readings.flatMap((e) => {
+      // a joining word read as an ordinary word here: its joiner reading is left out
+      toks[i].readings.filter((e) => !plain.has(i) || !syn.connectorWordIds.includes(e.wordId)).flatMap((e) => {
         const word = ctx.byId.get(e.wordId);
         if (!word) return [];
         const bundle = e.bundle ?? baseBundle(lang, posOf(lang, word));
@@ -1437,7 +1480,10 @@ export function checkSentence(lang: LanguageDoc, text: string, choices: Record<n
   const glossParts: string[] = [];
   toks.forEach((t, i) => {
     if (!t.text) return;
-    const c = chosen.get(i) ?? (t.readings[0] ? { entry: t.readings[0], word: ctx.byId.get(t.readings[0].wordId)! } : undefined);
+    // a joiner shows its joiner reading ("if"), not whichever reading happens to be first
+    const jr = !chosen.has(i) && tokens[i].role === 'joiner' ? t.readings.find((r) => syn.connectorWordIds.includes(r.wordId)) : undefined;
+    const first = jr ?? t.readings[0];
+    const c = chosen.get(i) ?? (first ? { entry: first, word: ctx.byId.get(first.wordId)! } : undefined);
     const m = meaningOf.get(i);
     const gl = glossLines(lang, t, c?.entry, c?.word, m !== undefined ? c?.word?.meanings[m]?.gloss : undefined);
     const bundle = c && 'bundle' in c ? (c as Choice).bundle : c?.entry.bundle;

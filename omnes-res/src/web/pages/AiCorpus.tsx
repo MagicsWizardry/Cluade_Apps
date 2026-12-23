@@ -299,17 +299,31 @@ export function SyntaxCard() {
         </Field>
       </div>
       <Field label="Words that join clauses" hint="Used to split sentences when checking, and to join clauses in generated sentences. Found automatically from glosses like “and”, “but”.">
-        <div className="chips">
-          {lang.words
-            .filter((w) => w.posId === syn.posMap.particle)
-            .map((w) => {
-              const on = syn.connectorWordIds.includes(w.id);
-              return (
-                <button key={w.id} className={'chip' + (on ? ' on' : '')} onClick={() => edit((s) => void (s.connectorWordIds = on ? syn.connectorWordIds.filter((x) => x !== w.id) : [...syn.connectorWordIds, w.id]))}>
-                  <span className="lang">{spell(w.lemma, lang.orthography)}</span> {primaryGloss(w)}
-                </button>
-              );
-            })}
+        {/* particles, conjunctions and adverbs can all join clauses; words already chosen always show */}
+        <div className="stack tight">
+          {lang.grammar.partsOfSpeech
+            .map((p) => ({
+              p,
+              words: lang.words.filter(
+                (w) => w.posId === p.id && (syn.connectorWordIds.includes(w.id) || p.id === syn.posMap.particle || p.id === syn.posMap.adverb || /conj|particle|adverb|^(c|part|adv)$/i.test(p.name + ' ' + p.abbr)),
+              ),
+            }))
+            .filter((g) => g.words.length)
+            .map(({ p, words }) => (
+              <div key={p.id} className="stack tight">
+                <span className="tiny muted">{p.name}</span>
+                <div className="chips">
+                  {words.map((w) => {
+                    const on = syn.connectorWordIds.includes(w.id);
+                    return (
+                      <button key={w.id} className={'chip' + (on ? ' on' : '')} aria-pressed={on} onClick={() => edit((s) => void (s.connectorWordIds = on ? syn.connectorWordIds.filter((x) => x !== w.id) : [...syn.connectorWordIds, w.id]))}>
+                        <span className="lang">{spell(w.lemma, lang.orthography)}</span> {primaryGloss(w)}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
         </div>
       </Field>
       <Field label="Style notes for models" hint="Tone, register, idioms, things to avoid. Sent to the model with the grammar summary.">

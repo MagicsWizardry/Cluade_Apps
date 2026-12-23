@@ -9,8 +9,8 @@
  */
 import { englishBases } from './vocab';
 import { PAST, PAST_PARTICIPLE, PLURALS } from './english';
-import { lemmaContext, participleDef, posBundles, primaryGloss } from './morphology';
-import { absoluteCase, deponentIn, isCopula, buildClause, coordinates, resolveSyntax, wordKind, type CheckResult, type ClauseSpec, type PhraseSpec, type ResolvedSyntax, type SentenceIssue } from './syntax';
+import { lemmaContext, participleDef, posBundles, posCategories, primaryGloss } from './morphology';
+import { absoluteCase, deponentIn, isCopula, pronounPos, buildClause, coordinates, resolveSyntax, wordKind, type CheckResult, type ClauseSpec, type PhraseSpec, type ResolvedSyntax, type SentenceIssue } from './syntax';
 import { spell } from './orthography';
 import { casePrep, valueMeans } from './casemeaning';
 import { notForTranslation, usableFirst } from './tags';
@@ -222,6 +222,52 @@ export function englishVerb(gloss: string, f: VerbFeatures & { negative?: boolea
 
 // ------------------------------------------------------------ conlang → English
 
+/**
+ * The English pronoun for a pronoun's form: person, number and gender from its values ("1", "PL", "F"),
+ * subject or object form. Undefined when the word doesn't inflect for person.
+ */
+export function englishPronoun(lang: LanguageDoc, b: Bundle | undefined, asObject: boolean): string | undefined {
+  if (!b) return undefined;
+  let person: 1 | 2 | 3 | undefined;
+  let plural = false;
+  let gender: 'm' | 'f' | 'n' | undefined;
+  for (const [cid, vid] of Object.entries(b)) {
+    const c = lang.grammar.categories.find((x) => x.id === cid);
+    const v = c?.values.find((x) => x.id === vid);
+    if (!c || !v) continue;
+    const np = numberPerson(c, vid);
+    if (np.person) person = np.person;
+    if (np.plural !== undefined) plural = np.plural;
+    const a = v.abbr.toUpperCase();
+    if (a === 'M' || /^masc/i.test(v.name)) gender = 'm';
+    else if (a === 'F' || /^fem/i.test(v.name)) gender = 'f';
+    else if (a === 'N' || /^neut/i.test(v.name)) gender = 'n';
+  }
+  if (!person) return undefined;
+  if (person === 1) return plural ? (asObject ? 'us' : 'we') : asObject ? 'me' : 'I';
+  if (person === 2) return 'you';
+  if (plural) return asObject ? 'them' : 'they';
+  if (gender === 'm') return asObject ? 'him' : 'he';
+  if (gender === 'f') return asObject ? 'her' : 'she';
+  return 'it';
+}
+
+const COMPARATIVE: Record<string, string> = { good: 'better', well: 'better', bad: 'worse', badly: 'worse', far: 'farther', little: 'less', much: 'more', many: 'more', old: 'older' };
+/** "good" → "better", "big" → "bigger", "happy" → "happier", "beautiful" → "more beautiful". */
+export function englishComparative(adj: string): string {
+  const words = adj.trim().split(/\s+/);
+  const a = words.pop()!.toLowerCase();
+  const pre = words.length ? words.join(' ') + ' ' : '';
+  if (COMPARATIVE[a]) return pre + COMPARATIVE[a];
+  const vowels = (a.match(/[aeiouy]+/g) ?? []).length;
+  if (vowels >= 3 || /(ful|ous|ive|ing|ed|al|ic|less)$/.test(a)) return `${pre}more ${a}`;
+  if (vowels === 2 && !/(y|le|er|ow)$/.test(a)) return `${pre}more ${a}`;
+  if (/e$/.test(a)) return pre + a + 'r';
+  if (/[^aeiou]y$/.test(a)) return pre + a.slice(0, -1) + 'ier';
+  if (/^[^aeiou]*[aeiou][bdgmnpt]$/.test(a)) return pre + a + a.slice(-1) + 'er';
+  return pre + a + 'er';
+}
+
 const OBJ_PRONOUN: Record<string, string> = { i: 'me', we: 'us', he: 'him', she: 'her', they: 'them', who: 'whom' };
 const cleanGloss = (g?: string) => (g ?? '').replace(/^=|=$/g, '').replace(/\./g, ' ').trim();
 
@@ -242,6 +288,21 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
   const negIdx = toks.findIndex((t) => t.wordId && t.wordId === syn.negation?.particleWordId);
   if (negIdx >= 0) used.add(negIdx);
 
+  // a comparative adjective ("better") and what it's compared with ("than the girl")
+  const cmpRule = resolveSyntax(lang).comparison;
+  const isComparative = (i: number) => !!cmpRule?.degree && Object.keys(cmpRule.degree).length > 0 && Object.entries(cmpRule.degree).every(([c, v]) => toks[i].bundle?.[c] === v);
+  const adjText = (i: number): string => {
+    const w = wordAt(i);
+    const g = w ? cleanGloss(primaryGloss(w)) : `[${toks[i].text}]`;
+    if (!isComparative(i)) return g;
+    const than = r.links.filter((l) => l.to === i && l.type === 'comparison');
+    for (const l of than) used.add(l.from);
+    // the word for "than" itself
+    toks.forEach((t, k) => {
+      if (t.wordId && cmpRule?.wordId && t.wordId === cmpRule.wordId) used.add(k);
+    });
+    return [englishComparative(g), ...than.map((l) => 'than ' + np(l.from, true))].join(' ');
+  };
   // participles of absolute phrases: rendered as their own clause, not as adjectives
   const absPtcp = new Set<number>();
   for (const l of r.links.filter((x) => x.type === 'absolute')) {
@@ -267,7 +328,7 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
     if (!w) return `[${t.text}]`;
     const base = primaryGloss(w);
     if (w.special === 'relative') return asObject && /^who$/i.test(base) ? 'whom' : base;
-    if (isPronoun(w)) return asObject ? OBJ_PRONOUN[base.toLowerCase()] ?? base : base;
+    if (isPronoun(w)) return englishPronoun(lang, t.bundle, asObject) ?? (asObject ? OBJ_PRONOUN[base.toLowerCase()] ?? base : base);
     const plural = nounNumber(lang, t.bundle);
     const wdef = w.participleOf ? participleDef(lang, w) : undefined;
     if (wdef?.kind === 'gerund' || wdef?.kind === 'supine') return cleanGloss(base);
@@ -285,8 +346,7 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
     }
     const mods = linksTo(i, 'modifier').filter((l) => !absPtcp.has(l.from) && !asPredicate.has(l.from)).map((l) => {
       used.add(l.from);
-      const mw = wordAt(l.from);
-      return mw ? primaryGloss(mw) : `[${toks[l.from].text}]`;
+      return adjText(l.from);
     });
     const noun = plural ? pluralOf(base, w) : base;
     const ands = linksTo(i, 'and').map((l) => np(l.from, asObject));
@@ -387,7 +447,7 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
     if (subjLink)
       for (const m of r.links.filter((x) => x.to === subjLink.from && x.type === 'modifier' && asPredicate.has(x.from))) {
         used.add(m.from);
-        tail.push(cleanGloss(primaryGloss(wordAt(m.from)!)));
+        tail.push(adjText(m.from));
       }
     // infinitives and accusative + infinitive hang on the verb
     for (const l of r.links.filter((x) => x.to === verbTok && x.type === 'complement')) {
@@ -483,6 +543,8 @@ interface Lex {
   form?: 'base' | 'past' | 'pp' | 'ing' | 'third';
   plural?: boolean;
   meaning?: number;
+  /** adjectives: the comparative ("better", "taller") */
+  comparative?: boolean;
 }
 
 /** Words that start an absolute-like phrase in English: "after the city had been taken". */
@@ -521,7 +583,10 @@ function lexicon(lang: LanguageDoc, syn: ResolvedSyntax): Lex[] {
         add(ppOf(v, mi === 0 ? w : undefined) + tail, { kind: 'verb', wordId: w.id, form: 'pp', meaning: mi });
         add(ingOf(v) + tail, { kind: 'verb', wordId: w.id, form: 'ing', meaning: mi });
         add(thirdOf(v) + tail, { kind: 'verb', wordId: w.id, form: 'third', meaning: mi });
-      } else if (k === 'adjective') add(g, { kind: 'adj', wordId: w.id, meaning: mi });
+      } else if (k === 'adjective') {
+        add(g, { kind: 'adj', wordId: w.id, meaning: mi });
+        add(englishComparative(g), { kind: 'adj', wordId: w.id, meaning: mi, comparative: true });
+      }
       else if (k === 'adposition') add(g, { kind: 'prep', wordId: w.id, meaning: mi });
       else if (syn.connectorWordIds.includes(w.id)) add(g, { kind: 'joiner', wordId: w.id, meaning: mi });
       else add(g, { kind: 'other', wordId: w.id, meaning: mi });
@@ -541,7 +606,7 @@ export interface EnglishNoun {
 export interface EnglishClauseReading {
   joiner?: string;
   /** after "is": "the house is good" (an adjective), "the man is a king" (a noun) */
-  predicate?: { wordIds: ID[]; text: string; kind: 'adj' | 'noun'; plural?: boolean };
+  predicate?: { wordIds: ID[]; text: string; kind: 'adj' | 'noun'; plural?: boolean; comparative?: boolean };
   verb?: { wordIds: ID[]; text: string; features: Partial<VerbFeatures>; negative: boolean };
   nouns: EnglishNoun[];
   /** words that are in the dictionary as something else, or not at all */
@@ -596,6 +661,15 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
   let lastNoun: EnglishNoun | undefined;
   let det = '';
   let detAdjs: ID[] = [];
+  let detCmp = false;
+  // adjectives left without a noun before a preposition or article: "is better than the girl"
+  let predStash: { ids: ID[]; text: string; cmp: boolean } | undefined;
+  const stashPred = () => {
+    if (detAdjs.length && det) predStash = { ids: detAdjs, text: det, cmp: detCmp };
+    det = '';
+    detAdjs = [];
+    detCmp = false;
+  };
   const BE = ['am', 'is', 'are', 'was', 'were', 'be', 'been', "'s", "'re", "'m"];
   // the dictionary's "to be", the ones usable for translation first
   const beIds = usableFirst(
@@ -606,7 +680,8 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
     // "the house is good", "the god is": no other verb, so "is" is the verb
     if (!cur.verb && aux.some((a) => BE.includes(a))) {
       cur.verb = { wordIds: beIds, text: aux.filter((a) => a !== 'not').join(' '), features: featuresFromEnglish(aux, 'base'), negative: aux.includes('not') };
-      if (detAdjs.length && det) cur.predicate = { wordIds: detAdjs, text: det, kind: 'adj' };
+      if (detAdjs.length && det) cur.predicate = { wordIds: detAdjs, text: det, kind: 'adj', ...(detCmp ? { comparative: true } : {}) };
+      else if (predStash) cur.predicate = { wordIds: predStash.ids, text: predStash.text, kind: 'adj', ...(predStash.cmp ? { comparative: true } : {}) };
       // a second noun before any verb: "the man is a king"
       const subjects = cur.nouns.filter((n) => n.rel === 'subject');
       if (!cur.predicate && subjects.length > 1) {
@@ -631,6 +706,8 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
     lastNoun = undefined;
     det = '';
     detAdjs = [];
+    detCmp = false;
+    predStash = undefined;
   };
   const isPrep = (i: number): [string, number] | null => {
     for (const n of [3, 2, 1]) {
@@ -677,12 +754,16 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
       i += j[1] - 1;
       continue;
     }
-    if (DET.has(w) && !(w === 'that' && !toks[i + 1])) {
+    // "her" is a possessive only before a noun or adjective ("her house"); otherwise the pronoun ("sees her")
+    const herAlone = w === 'her' && !toks[i + 1]?.lex.some((l) => l.kind === 'noun' || l.kind === 'adj');
+    if (DET.has(w) && !(w === 'that' && !toks[i + 1]) && !herAlone) {
+      if (detAdjs.length) stashPred();
       det = w;
       continue;
     }
     const pr = isPrep(i);
     if (pr && !t.lex.some((l) => l.kind === 'noun' || l.kind === 'verb')) {
+      if (detAdjs.length) stashPred();
       prep = pr[0];
       i += pr[1] - 1;
       continue;
@@ -748,6 +829,7 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
     if (adjs.length) {
       det = [det, t.text].filter(Boolean).join(' ');
       detAdjs = [...new Set([...detAdjs, ...adjs.map((a) => a.wordId!)])];
+      if (adjs.some((a) => a.comparative)) detCmp = true;
       continue;
     }
     if (!t.lex.length && !AUX.has(w)) cur.unknown.push(w);
@@ -991,6 +1073,14 @@ export function englishToConlang(lang: LanguageDoc, english: string): { text: st
   const texts: string[] = [];
   const glosses: string[] = [];
   const usedIds: ID[] = [];
+  // the language's personal pronoun: a pronoun word that inflects for person
+  const pronounWord = usableFirst(
+    lang,
+    lang.words.filter((w) => {
+      const pos = lang.grammar.partsOfSpeech.find((p) => p.id === w.posId);
+      return pos && pronounPos(lang).includes(pos) && posCategories(lang, pos).some((c) => c.values.some((v) => numberPerson(c, v.id).person));
+    }),
+  )[0];
   // "after the city had been taken" / "while the father was speaking" with no word of its own for the joiner: an absolute phrase
   const absCase = absoluteCase(lang, syn);
   let pending: NonNullable<ClauseSpec['absolutes']> = [];
@@ -1045,15 +1135,47 @@ export function englishToConlang(lang: LanguageDoc, english: string): { text: st
     // "the house is good": the adjective (or noun) said of the subject
     if (ec.predicate?.wordIds.length) {
       const pw = ctx.byId.get(ec.predicate.wordIds[0]);
-      if (pw) spec.predicate = { wordId: pw.id, bundle: ec.predicate.kind === 'noun' ? numberFor(pw, !!ec.predicate.plural) : {} };
+      const degree = ec.predicate.comparative ? syn.comparison?.degree : undefined;
+      if (ec.predicate.comparative && !(degree && Object.keys(degree).length)) missing.push(`${ec.predicate.text} (no comparative set up)`);
+      if (pw) spec.predicate = { wordId: pw.id, bundle: ec.predicate.kind === 'noun' ? numberFor(pw, !!ec.predicate.plural) : { ...(degree ?? {}) } };
     } else if (ec.predicate) missing.push(ec.predicate.text);
     pending = [];
+    const pronounPhrase = (n: EnglishNoun): PhraseSpec | undefined => {
+      const pw = pronounWord;
+      if (!pw || !n.pronoun) return undefined;
+      const b: Bundle = {};
+      for (const c of posCategories(lang, lang.grammar.partsOfSpeech.find((p) => p.id === pw.posId))) {
+        const v = c.values.find((x) => {
+          const np = numberPerson(c, x.id);
+          return np.person === n.pronoun!.person || (np.person === undefined && np.plural === n.pronoun!.plural && np.plural !== undefined);
+        });
+        if (v) b[c.id] = v.id;
+        // he / she / it
+        const g = /^(he|him)$/.test(n.text) ? /^(M|MASC)/i : /^(she|her)$/.test(n.text) ? /^(F|FEM)/i : undefined;
+        const gv = g && c.values.find((x) => g.test(x.abbr) || g.test(x.name));
+        if (gv) b[c.id] = gv.id;
+      }
+      return { wordId: pw.id, bundle: b };
+    };
     const phrase = (n: EnglishNoun): PhraseSpec | undefined => {
       const w = n.wordIds[0] && ctx.byId.get(n.wordIds[0]);
       return w ? { wordId: w.id, bundle: numberFor(w, n.plural) } : undefined;
     };
     for (const n of ec.nouns) {
-      if (n.pronoun) continue;
+      if (n.pronoun) {
+        // the language's own pronoun when it has one; a subject may be left to the verb, anything else must be said
+        const pp = pronounPhrase(n);
+        if (pp) {
+          if (n.rel === 'subject') spec.subject = pp;
+          else if (n.rel === 'object') spec.object = pp;
+          else {
+            const cs = caseFor(n.rel);
+            if (cs) spec.obliques!.push({ case: cs, noun: pp });
+            else missing.push(n.text);
+          }
+        } else if (n.rel !== 'subject') missing.push(n.text);
+        continue;
+      }
       if (!n.wordIds.length) {
         missing.push(n.text);
         continue;
@@ -1061,6 +1183,7 @@ export function englishToConlang(lang: LanguageDoc, english: string): { text: st
       const p = phrase(n)!;
       if (n.rel === 'subject') spec.subject = p;
       else if (n.rel === 'object') spec.object = p;
+      else if (n.rel === 'than' && syn.comparison && (syn.comparison.wordId || syn.comparison.case)) spec.comparison = p;
       else {
         // a preposition word with this meaning, else a case that means it
         const adp = lang.words.find((w) => wordKind(syn, w) === 'adposition' && w.meanings.some((m) => m.gloss.trim().toLowerCase() === n.rel));

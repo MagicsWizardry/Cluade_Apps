@@ -113,7 +113,7 @@ function PersonCases({ lang }: { lang: LanguageDoc }) {
     )),
   );
   return (
-    <div className="stack tight" style={{ borderTop: '1px solid var(--border)', paddingTop: 12 }} aria-label="Impersonal verbs and obligation">
+    <div className="stack tight" style={{ borderTop: '1px solid var(--line)', paddingTop: 12 }} aria-label="Impersonal verbs and obligation">
       <h3>Impersonal verbs and obligation</h3>
       <p className="hint">
         Who an impersonal verb affects (“licet mihi” = it is allowed for me), and who has to do something when a gerundive goes with your helper word (“mihi legendum est” = I have to read). Latin
@@ -153,7 +153,7 @@ function Absolute({ lang }: { lang: LanguageDoc }) {
     });
   const hasPtcp = g.partsOfSpeech.some((p) => p.participles?.length);
   return (
-    <div className="stack tight" style={{ borderTop: '1px solid var(--border)', paddingTop: 12 }} aria-label="Absolute phrases">
+    <div className="stack tight" style={{ borderTop: '1px solid var(--line)', paddingTop: 12 }} aria-label="Absolute phrases">
       <h3>Absolute phrases</h3>
       <p className="hint">
         A noun and a participle in one case, standing apart from the clause, like Latin’s ablative absolute (“urbe captā” = the city having been taken). The checker links the phrase to the main verb instead
@@ -284,7 +284,7 @@ function Sequence({ lang, cats }: { lang: LanguageDoc; cats: Category[] }) {
   const inf = infinitiveBundle(lang, syn);
   const flip = (list: string[] | undefined, v: string) => ((list ?? []).includes(v) ? (list ?? []).filter((x) => x !== v) : [...(list ?? []), v]);
   return (
-    <div className="stack tight" style={{ borderTop: '1px solid var(--border)', paddingTop: 12 }}>
+    <div className="stack tight" style={{ borderTop: '1px solid var(--line)', paddingTop: 12 }}>
       <h3>Verbs that take a clause</h3>
       <p className="hint">
         Mark a verb in its dictionary entry (“Cases it takes”) as taking accusative + infinitive (“say”), an indirect question (“ask”) or an infinitive (“want”). Say here which form is the infinitive.
@@ -387,7 +387,7 @@ function Comparison({ lang }: { lang: LanguageDoc }) {
       )),
     );
   return (
-    <div className="stack tight" style={{ borderTop: '1px solid var(--border)', paddingTop: 12 }}>
+    <div className="stack tight" style={{ borderTop: '1px solid var(--line)', paddingTop: 12 }}>
       <h3>Comparison (“than”)</h3>
       {!degreeCats.length ? (
         <p className="hint">Give adjectives a category like Degree (positive, comparative) first; then say here how “than” is marked.</p>

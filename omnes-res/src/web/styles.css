@@ -1519,7 +1519,7 @@ ul.tree ul > li::before {
 }
 .names-group summary {
   cursor: pointer;
-  color: var(--muted, inherit);
+  color: var(--text-2);
   padding: 6px 0;
 }
 .core-grid {
@@ -1665,7 +1665,7 @@ ul.tree ul > li::before {
 }
 .ghost-line:hover {
   border-color: var(--text-3);
-  color: var(--text-2, inherit);
+  color: var(--text-2);
 }
 .ghost-line svg {
   width: 14px;
@@ -1694,17 +1694,17 @@ ul.tree ul > li::before {
 }
 .alpha-group.grouped {
   padding: 2px;
-  border: 1px solid var(--line);
-  background: var(--bg-2, transparent);
+  border: 1px solid var(--line-2);
+  background: var(--bg-2);
 }
 .alpha-chip {
   min-width: 34px;
   height: 34px;
   padding: 0 8px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-2);
   border-radius: 8px;
-  background: var(--card, #fff);
-  color: inherit;
+  background: var(--panel);
+  color: var(--text);
   font-size: 1.05rem;
   cursor: grab;
 }
@@ -1713,7 +1713,7 @@ ul.tree ul > li::before {
   height: 28px;
   margin-top: 3px;
   font-size: 0.95rem;
-  color: var(--text-2, inherit);
+  color: var(--text-2);
 }
 .alpha-chip.on {
   border-color: var(--accent);

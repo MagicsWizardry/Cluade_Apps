@@ -147,7 +147,7 @@ export function EnglishCheck({ text, edit }: { text: Text; edit: Edit }) {
       ) : (
         open.map(({ p, i, key }) => (
           <div key={key} className="small" style={{ display: 'flex', gap: 6, alignItems: 'flex-start' }}>
-            <AlertTriangle style={{ width: 15, flex: 'none', marginTop: 2, color: 'var(--warn, #b7791f)' }} />
+            <AlertTriangle style={{ width: 15, flex: 'none', marginTop: 2, color: 'var(--warn)' }} />
             <span>
               <span className="lang muted">{p.conlang}</span> — {cap(i.message)}{' '}
               <button className="btn sm" style={{ padding: '0 8px', minHeight: 24 }} onClick={() => edit((t) => void (t.intended = [...(t.intended ?? []).filter((k) => k !== key), key]))}>
