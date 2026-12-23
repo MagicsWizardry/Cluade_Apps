@@ -14,7 +14,7 @@ import { makeWriteTools, WriteError, type WriteCtx } from './writetools';
 import {
   kindName,
   buildClause, checkSentence, effectiveLemma, fixedInfo, glossText, grammarSummary, inflect, lemmaContext, migrate, paradigm, posCategories, primaryGloss,
-  readingLabel, searchDictionary, spell, bundleLabel, usableFirst,
+  readingLabel, searchDictionary, spell, bundleLabel, usableFirst, alternativeEnglish, formEnglish, renderEnglish,
   type Bundle, type ClauseSpec, type LanguageDoc, type PhraseSpec, type Word,
 } from '../engine';
 
@@ -268,12 +268,24 @@ export function makeTools(db: DatabaseSync): ToolDef[] {
     },
     {
       name: 'check_sentence',
-      description: 'Check a sentence against the dictionary and grammar: unknown words, word order, case, agreement. Returns problems with suggested corrections and a gloss. Always check sentences before giving them to the user.',
+      description: 'Check a sentence against the dictionary and grammar: unknown words, word order, case, agreement. Returns problems with suggested corrections, a gloss, how it reads in English, and where it could be read another way (readings, couldAlsoBe). Always check sentences before giving them to the user, and mention any couldAlsoBe that matters.',
       inputSchema: { type: 'object', properties: { ...langProp, text: { type: 'string' } }, required: ['text'] },
       run: (a) => {
         const lang = L.load(a.language);
         const r = checkSentence(lang, String(a.text));
-        return { ok: r.ok, gloss: r.gloss, problems: r.issues.map((i) => ({ severity: i.severity, word: i.token >= 0 ? r.tokens[i.token]?.text : undefined, message: i.message, suggestion: i.suggestion })) };
+        // say where the sentence could be read another way, so the model can ask or reword instead of guessing
+        const couldAlsoBe = r.tokens.flatMap((t, i) => {
+          const alts = alternativeEnglish(lang, r, i);
+          return alts.length ? [{ word: t.text, readAs: formEnglish(lang, t.wordId!, t.bundle ?? {}, t.role === 'object' || t.role === 'indirect'), couldAlsoBe: alts.map((x) => x.text) }] : [];
+        });
+        return {
+          ok: r.ok,
+          gloss: r.gloss,
+          english: renderEnglish(lang, r),
+          problems: r.issues.map((i) => ({ severity: i.severity, word: i.token >= 0 ? r.tokens[i.token]?.text : undefined, message: i.message, suggestion: i.suggestion })),
+          ...(r.ambiguities.length ? { readings: r.ambiguities.map((x) => ({ options: x.options.map((o) => o.summary), chosen: x.chosen })) } : {}),
+          ...(couldAlsoBe.length ? { couldAlsoBe } : {}),
+        };
       },
     },
     {

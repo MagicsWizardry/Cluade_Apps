@@ -62,7 +62,8 @@ interface Pools {
 function pools(lang: LanguageDoc, topicTagIds: ID[]): Pools {
   const syn = resolveSyntax(lang);
   // Relative pronouns, question words and clitics only appear where their grammar puts them.
-  const usable = (w: Word) => w.meanings.some((m) => m.gloss.trim()) && !w.special && !w.clitic;
+  // impersonal verbs ("it rains") take no subject, so they don't fit the generator's subject–verb sentences
+  const usable = (w: Word) => w.meanings.some((m) => m.gloss.trim()) && !w.special && !w.clitic && !w.impersonal;
   // words tagged "Don't use when translating" are left out, unless nothing else is left
   const by = (pos?: ID | ID[]) => {
     const all = lang.words.filter((w) => usable(w) && (Array.isArray(pos) ? pos.includes(w.posId) : w.posId === pos));

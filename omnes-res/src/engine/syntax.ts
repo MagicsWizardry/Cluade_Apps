@@ -309,10 +309,15 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
       const hw = ctx.byId.get(hc.helper.wordId)!;
       verbWords = [buildWord(lang, ctx, pw, hc.participle.bundle, 'verb', errors), buildWord(lang, ctx, hw, hc.helper.bundle, 'verb', errors)];
     } else verbWords = [buildWord(lang, ctx, vw, vb, 'verb', errors)];
-    const neg = spec.negative && syn.negation?.particleWordId ? get(syn.negation.particleWordId) : undefined;
+    // commands and wishes take their own word for "not" when the language has one (Latin nē)
+    const commandish = mood === 'command' || bundleWants(lang, vb, ['imperative', 'subjunctive']);
+    const useCommand = commandish && !!syn.negation?.commandWordId;
+    const negId = useCommand ? syn.negation!.commandWordId : syn.negation?.particleWordId;
+    const neg = spec.negative && negId ? get(negId) : undefined;
     if (neg) {
       const nw = buildWord(lang, ctx, neg, {}, 'particle', errors);
-      verbWords = syn.negation?.position === 'after-verb' ? [...verbWords, nw] : [nw, ...verbWords];
+      const pos = useCommand ? (syn.negation?.commandPosition ?? syn.negation?.position) : syn.negation?.position;
+      verbWords = pos === 'after-verb' ? [...verbWords, nw] : [nw, ...verbWords];
     }
   }
   const advs = (spec.adverbs ?? []).flatMap((a) => {
@@ -405,6 +410,8 @@ export interface CheckedToken {
   readings: number;
   /** a clitic split off the word before or after it */
   clitic?: 'before' | 'after';
+  /** other forms that fit the sentence just as well ("esd" = me, you or it); pick one with choices[−(token+1)] = reading */
+  alternatives?: { wordId: ID; bundle: Bundle; label: string; reading: number }[];
 }
 
 /** "this word depends on that one": an adjective on its noun, a genitive on its owner, an argument on its verb. */
@@ -445,6 +452,15 @@ export interface CheckedClause {
 }
 
 type Choice = { tok: number; entry: FormEntry; word: Word; kind: WordKind; bundle: Bundle };
+
+/** Whether a verb form has a value meaning one of these (imperative, subjunctive…), by the values' "In English" meanings. */
+export function bundleWants(lang: LanguageDoc, b: Bundle, means: string[]): boolean {
+  return Object.entries(b).some(([cid, vid]) => {
+    const c = lang.grammar.categories.find((x) => x.id === cid);
+    const m = c && valueMeans(c, vid);
+    return !!m && means.includes(m);
+  });
+}
 
 /** "to be": a verb whose meaning is "be". */
 export const isCopula = (w: Word) => w.meanings.some((m) => /^(to )?be$/i.test(m.gloss.trim()));
@@ -1089,6 +1105,23 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     }
   }
 
+  // the right word for "not": commands and wishes take their own, when the language has one
+  const negSet = syn.negation;
+  if (negSet?.commandWordId && negSet.particleWordId && v) {
+    const cmdish = !joiner && bundleWants(lang, v.bundle, ['imperative', 'subjunctive']);
+    for (const c of ch) {
+      const wrong = cmdish ? c.word.id === negSet.particleWordId : c.word.id === negSet.commandWordId;
+      if (!wrong) continue;
+      const right = ctx.byId.get(cmdish ? negSet.commandWordId : negSet.particleWordId);
+      issues.push({
+        severity: 'error',
+        token: c.tok,
+        kind: 'grammar',
+        message: cmdish ? `Commands and wishes take “${right ? spell(right.lemma, lang.orthography) : '…'}” for “not”.` : `“${spell(c.word.lemma, lang.orthography)}” is the “not” of commands and wishes; a statement takes “${right ? spell(right.lemma, lang.orthography) : '…'}”.`,
+        ...(right ? { suggestion: spell(right.lemma, lang.orthography) } : {}),
+      });
+    }
+  }
   if (unpairedHelper) penalty += 0.4;
   const hard = issues.reduce((t, x) => t + (x.severity === 'note' ? 0 : WEIGHT[x.severity]), 0) + penalty;
   // where a form can be active or passive, active is the likelier reading
@@ -1287,9 +1320,27 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
   });
   const clauseList = all.filter((c) => c.toks.length);
   const clauses = clauseList.map((c) => c.toks);
+  /**
+   * Readings worth trying: a form that doesn't exist only when the word has no real reading; the same word
+   * and values only once; and the author's own pick for this word, when they made one (key: −(token+1)).
+   */
+  const pruneReadings = (rs: FormEntry[], i: number): FormEntry[] => {
+    const picked = choices[-(i + 1)];
+    if (picked !== undefined && rs[picked]) return [rs[picked]];
+    const real = rs.filter((e) => !e.gap);
+    const pool = real.length ? real : rs;
+    const seen = new Set<string>();
+    return pool.filter((e) => {
+      const k = e.wordId + '|' + JSON.stringify(Object.entries(e.bundle ?? {}).sort());
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+  };
   const meaningOf = new Map<number, number>();
 
   const chosen = new Map<number, Choice>();
+  const altOf = new Map<number, FormEntry[]>();
   const links: ParseLink[] = [];
   const ambiguities: Ambiguity[] = [];
   const results = new Map<Clause, Parse>();
@@ -1313,18 +1364,20 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
     }
     const options: Choice[][] = cl.map((i) =>
       // a joining word read as an ordinary word here: its joiner reading is left out
-      toks[i].readings.filter((e) => !plain.has(i) || !syn.connectorWordIds.includes(e.wordId)).flatMap((e) => {
-        const word = ctx.byId.get(e.wordId);
-        if (!word) return [];
-        const bundle = e.bundle ?? baseBundle(lang, posOf(lang, word));
-        return [{ tok: i, entry: e, word, kind: wordKind(syn, word), bundle }];
-      }),
+      pruneReadings(toks[i].readings, i)
+        .filter((e) => !plain.has(i) || !syn.connectorWordIds.includes(e.wordId))
+        .flatMap((e) => {
+          const word = ctx.byId.get(e.wordId);
+          if (!word) return [];
+          const bundle = e.bundle ?? baseBundle(lang, posOf(lang, word));
+          return [{ tok: i, entry: e, word, kind: wordKind(syn, word), bundle }];
+        }),
     );
     // Try combinations of readings (bounded); keep every best-scoring distinct reading.
     let best: Parse[] = [];
     let tried = 0;
     const walk = (k: number, acc: Choice[]) => {
-      if (tried > 800) return;
+      if (tried > 4000) return;
       if (k === options.length) {
         tried++;
         const consider = (r: Parse) => {
@@ -1355,6 +1408,17 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
     }
     const pick = Math.min(Math.max(0, choices[ci] ?? 0), distinct.length - 1);
     const b = distinct[pick];
+    // the same structure with another form of a word ("esd" = me, you or it): say so, rather than guess silently
+    const sigOf = (x: Parse) => signature(x).split('|').slice(0, 2).join('|');
+    for (const twin of best.filter((x) => x !== b && Math.abs(x.hard - b.hard) < 1e-9 && sigOf(x) === sigOf(b))) {
+      for (const c of twin.ch) {
+        const mine = b.ch.find((y) => y.tok === c.tok);
+        if (!mine || (mine.entry.key === c.entry.key && mine.word.id === c.word.id)) continue;
+        const list = altOf.get(c.tok) ?? [];
+        if (!list.some((e) => e.key === c.entry.key && e.wordId === c.entry.wordId)) list.push(c.entry);
+        altOf.set(c.tok, list);
+      }
+    }
     if (distinct.length > 1) ambiguities.push({ clause: ci, options: distinct.slice(0, 6).map((d) => ({ summary: describeParse(lang, toks, d) })), chosen: pick });
     results.set(clause, b);
     issues.push(...b.issues);
@@ -1488,6 +1552,9 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
     const gl = glossLines(lang, t, c?.entry, c?.word, m !== undefined ? c?.word?.meanings[m]?.gloss : undefined);
     const bundle = c && 'bundle' in c ? (c as Choice).bundle : c?.entry.bundle;
     Object.assign(tokens[i], { wordId: c?.word?.id, kind: c?.word ? wordKind(syn, c.word) : undefined, morphs: gl.morphs, gloss: gl.gloss, bundle });
+    const alts = altOf.get(i);
+    if (alts?.length)
+      tokens[i].alternatives = alts.map((e) => ({ wordId: e.wordId, bundle: e.bundle ?? {}, label: `${primaryGloss(ctx.byId.get(e.wordId)!)} ${bundleLabel(lang, e.bundle ?? {})}`.trim(), reading: t.readings.indexOf(e) }));
     glossParts.push(gl.gloss);
   });
   const clausesOut: CheckedClause[] = clauseList.map((c) => ({
@@ -1616,6 +1683,8 @@ export function grammarSummary(lang: LanguageDoc, opts: { maxWords?: number } = 
   if (clauseVerbs.length) lines.push(`- Verbs that take a clause: ${clauseVerbs.map((w) => `${sp(w)} (${primaryGloss(w)}): ${fname[w.complement!.type]}`).join('; ')}.`);
   if (syn.question?.particleWordId) lines.push(`- Questions use the particle “${spell(ctx.byId.get(syn.question.particleWordId)?.lemma ?? '', lang.orthography)}” at the ${syn.question.position ?? 'end'}.`);
   if (syn.negation?.particleWordId) lines.push(`- Negation uses “${spell(ctx.byId.get(syn.negation.particleWordId)?.lemma ?? '', lang.orthography)}” ${syn.negation.position === 'after-verb' ? 'after' : 'before'} the verb.`);
+  if (syn.negation?.commandWordId)
+    lines.push(`- Commands and wishes use “${spell(ctx.byId.get(syn.negation.commandWordId)?.lemma ?? '', lang.orthography)}” for “not”, ${(syn.negation.commandPosition ?? syn.negation.position) === 'after-verb' ? 'after' : 'before'} the verb.`);
   if (lang.ai?.styleNotes) lines.push('', '## Style', lang.ai.styleNotes);
   const max = opts.maxWords ?? 400;
   lines.push('', `## Vocabulary${lang.words.length > max ? ` (first ${max} of ${lang.words.length}; use the lookup tool for more)` : ''}`);

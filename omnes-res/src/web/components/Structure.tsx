@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { Draft } from 'immer';
 import {
-  guessSyntax, resolveSyntax, type CheckResult, type ClauseRole, type LanguageDoc, type ParseLink, type Syntax, type TokenRole, type UnderlineStyle,
+  alternativeEnglish, formEnglish, guessSyntax, resolveSyntax, type CheckResult, type ClauseRole, type LanguageDoc, type ParseLink, type Syntax, type TokenRole, type UnderlineStyle,
 } from '../../engine';
 import { update } from '../store';
 
@@ -171,9 +171,37 @@ export function StructureView({ lang, result, onChoose, compact }: { lang: Langu
           ))}
         </div>
       ))}
+      {!compact &&
+        words.map(({ t, i }) => {
+          const alts = alternativeEnglish(lang, result, i);
+          if (!alts.length) return null;
+          const mine = englishOf(lang, result, i);
+          return (
+            <div key={'alt' + i} className="ambiguity small row" style={{ gap: 6, alignItems: 'baseline' }}>
+              <span>
+                <b className="lang">{t.text}</b> is read as <b>{mine}</b> but could also be:
+              </span>
+              {alts.slice(0, 8).map((a) =>
+                onChoose ? (
+                  <button key={a.reading} className="btn ghost sm" style={{ padding: '0 6px', minHeight: 22 }} onClick={() => onChoose(-(i + 1), a.reading)} title="Read it this way (it stays picked)">
+                    {a.text}
+                  </button>
+                ) : (
+                  <span key={a.reading}>{a.text}</span>
+                ),
+              )}
+            </div>
+          );
+        })}
     </div>
   );
 }
+
+/** How the chosen form of a word reads in English, for the "could also be" note. */
+const englishOf = (lang: LanguageDoc, r: CheckResult, i: number) => {
+  const t = r.tokens[i];
+  return t.wordId ? formEnglish(lang, t.wordId, t.bundle ?? {}, t.role === 'object' || t.role === 'indirect') : '';
+};
 
 /** The key for the underlines in use, with a switch between modes. */
 export function UnderlineBar({ lang, hideKey }: { lang: LanguageDoc; hideKey?: boolean }) {

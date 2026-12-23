@@ -11,6 +11,8 @@ export function fixture(): LanguageDoc {
   const L = base();
   const g = L.grammar;
   for (const x of ['y', 'h']) if (!L.orthography.entries.some((e) => e.ipa === x)) L.orthography.entries.push({ ipa: x, spelling: x });
+  // the subjunctive: -i- before the person ending (larit = may he praise)
+  for (const c of g.classes.filter((c) => c.posId === 'v')) c.slots.splice(1, 0, { id: 'md', name: 'mood', rules: [{ id: 'sbj', when: { mood: ['sbj'] }, op: { type: 'suffix', affix: 'i' } }] });
   // a degree for adjectives: -shi = comparative
   g.categories.push({ id: 'deg', name: 'Degree', values: [{ id: 'pos', name: 'Positive', abbr: 'POS' }, { id: 'cmp', name: 'Comparative', abbr: 'CMPR' }] });
   const adjPos = g.partsOfSpeech.find((p) => p.id === 'a')!;

@@ -98,7 +98,10 @@ export function SyntaxCard() {
   const verbPos = g.partsOfSpeech.find((p) => p.id === syn.posMap.verb);
   const verbCats = posCategories(lang, verbPos);
   const adjCats = posCategories(lang, g.partsOfSpeech.find((p) => p.id === syn.posMap.adjective));
-  const particles = lang.words.filter((w) => w.posId === syn.posMap.particle || w.posId === syn.posMap.adverb);
+  // particles, adverbs and conjunctions (and any word already chosen) for the question, negation and "than" words
+  const chosenIds = new Set([syn.question?.particleWordId, syn.negation?.particleWordId, syn.negation?.commandWordId].filter(Boolean));
+  const smallPos = new Set(lang.grammar.partsOfSpeech.filter((p) => p.id === syn.posMap.particle || p.id === syn.posMap.adverb || /conj|particle|adverb/i.test(p.name)).map((p) => p.id));
+  const particles = lang.words.filter((w) => smallPos.has(w.posId) || chosenIds.has(w.id));
   const wordSelect = (value: string | undefined, onChange: (v: string | undefined) => void, label: string) => (
     <select className="input sm" value={value ?? ''} onChange={(e) => onChange(e.target.value || undefined)} aria-label={label}>
       <option value="">none</option>
@@ -287,7 +290,7 @@ export function SyntaxCard() {
         <Field label="…placed at the">
           <Seg value={syn.question?.position ?? 'end'} options={[{ value: 'start', label: 'start' }, { value: 'end', label: 'end' }]} onChange={(v) => edit((s) => void (s.question = { ...(s.question ?? {}), position: v }))} />
         </Field>
-        <Field label="Negation word">
+        <Field label="Negation word (statements)">
           {wordSelect(syn.negation?.particleWordId, (v) => edit((s) => void (s.negation = { ...(s.negation ?? {}), particleWordId: v })), 'Negation word')}
         </Field>
         <Field label="…placed">
@@ -297,6 +300,18 @@ export function SyntaxCard() {
             onChange={(v) => edit((s) => void (s.negation = { ...(s.negation ?? {}), position: v }))}
           />
         </Field>
+        <Field label="Negation word (commands and wishes)" hint="Optional, like Latin nē: used with commands and the subjunctive. Empty: the statement word is used.">
+          {wordSelect(syn.negation?.commandWordId, (v) => edit((s) => void (s.negation = { ...(s.negation ?? {}), commandWordId: v })), 'Negation word for commands')}
+        </Field>
+        {syn.negation?.commandWordId && (
+          <Field label="…placed">
+            <Seg
+              value={syn.negation?.commandPosition ?? syn.negation?.position ?? 'before-verb'}
+              options={[{ value: 'before-verb', label: 'before the verb' }, { value: 'after-verb', label: 'after' }]}
+              onChange={(v) => edit((s) => void (s.negation = { ...(s.negation ?? {}), commandPosition: v }))}
+            />
+          </Field>
+        )}
       </div>
       <Field label="Words that join clauses" hint="Used to split sentences when checking, and to join clauses in generated sentences. Found automatically from glosses like “and”, “but”.">
         {/* particles, conjunctions and adverbs can all join clauses; words already chosen always show */}

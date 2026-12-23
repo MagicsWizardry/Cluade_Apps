@@ -355,7 +355,8 @@ export interface Syntax {
   /** How questions and commands are formed: a particle word id, a bundle on the verb, or word order. */
   question?: { particleWordId?: ID; position?: 'start' | 'end'; verbBundle?: Record<ID, ID>; invert?: boolean };
   command?: { verbBundle?: Record<ID, ID>; dropSubject?: boolean };
-  negation?: { particleWordId?: ID; position?: 'before-verb' | 'after-verb'; verbBundle?: Record<ID, ID> };
+  /** "not": a word (and where it goes) or a verb form; commands and wishes may have their own word (Latin nē) */
+  negation?: { particleWordId?: ID; position?: 'before-verb' | 'after-verb'; verbBundle?: Record<ID, ID>; commandWordId?: ID; commandPosition?: 'before-verb' | 'after-verb' };
   /**
    * How strict each order rule is. always: other orders get a warning. usually: a gentle note,
    * and the generator uses the usual order `share` of the time. free: any order, no message.

@@ -9,7 +9,7 @@
  */
 import { englishBases } from './vocab';
 import { PAST, PAST_PARTICIPLE, PLURALS } from './english';
-import { lemmaContext, participleDef, posBundles, posCategories, primaryGloss } from './morphology';
+import { bundleLabel, lemmaContext, participleDef, posBundles, posCategories, primaryGloss } from './morphology';
 import { absoluteCase, deponentIn, isCopula, pronounPos, buildClause, coordinates, resolveSyntax, wordKind, type CheckResult, type ClauseSpec, type PhraseSpec, type ResolvedSyntax, type SentenceIssue } from './syntax';
 import { spell } from './orthography';
 import { casePrep, valueMeans } from './casemeaning';
@@ -259,7 +259,7 @@ export function englishComparative(adj: string): string {
   const a = words.pop()!.toLowerCase();
   const pre = words.length ? words.join(' ') + ' ' : '';
   if (COMPARATIVE[a]) return pre + COMPARATIVE[a];
-  const vowels = (a.match(/[aeiouy]+/g) ?? []).length;
+  const vowels = (a.replace(/e$/, '').match(/[aeiouy]+/g) ?? []).length; // a silent final e: "wise" is one syllable
   if (vowels >= 3 || /(ful|ous|ive|ing|ed|al|ic|less)$/.test(a)) return `${pre}more ${a}`;
   if (vowels === 2 && !/(y|le|er|ow)$/.test(a)) return `${pre}more ${a}`;
   if (/e$/.test(a)) return pre + a + 'r';
@@ -285,7 +285,7 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
   const isPronoun = (w?: Word) => !!w && /pronoun|^pron/i.test(lang.grammar.partsOfSpeech.find((p) => p.id === w.posId)?.name ?? '');
   const used = new Set<number>();
   const question = toks.some((t) => t.wordId && t.wordId === syn.question?.particleWordId) || /\?\s*$/.test(toks.map((t) => t.text).join(' '));
-  const negIdx = toks.findIndex((t) => t.wordId && t.wordId === syn.negation?.particleWordId);
+  const negIdx = toks.findIndex((t) => t.wordId && (t.wordId === syn.negation?.particleWordId || t.wordId === syn.negation?.commandWordId));
   if (negIdx >= 0) used.add(negIdx);
 
   // a comparative adjective ("better") and what it's compared with ("than the girl")
@@ -611,6 +611,40 @@ export interface EnglishClauseReading {
   nouns: EnglishNoun[];
   /** words that are in the dictionary as something else, or not at all */
   unknown: string[];
+}
+
+/**
+ * What else a word could mean in this sentence, in English: the other forms that fit just as well
+ * ("esd" → you, it), leaving out those that read the same in English (me as masculine or feminine).
+ */
+export function alternativeEnglish(lang: LanguageDoc, r: CheckResult, i: number): { text: string; reading: number }[] {
+  const t = r.tokens[i];
+  if (!t?.alternatives?.length || !t.wordId) return [];
+  const say = (wordId: string, b: Bundle) => formEnglish(lang, wordId, b, t.role === 'object' || t.role === 'indirect');
+  const mine = say(t.wordId, t.bundle ?? {});
+  const out: { text: string; reading: number }[] = [];
+  for (const a of t.alternatives) {
+    const text = say(a.wordId, a.bundle);
+    if (text && text !== mine && !out.some((o) => o.text === text)) out.push({ text, reading: a.reading });
+  }
+  return out;
+}
+
+/** One form of a word in English: a pronoun as I/me/you…, a noun with its number, a verb with its tense. */
+export function formEnglish(lang: LanguageDoc, wordId: string, b: Bundle, asObject = false): string {
+  const w = lemmaContext(lang).byId.get(wordId);
+  if (!w) return '';
+  const pos = lang.grammar.partsOfSpeech.find((p) => p.id === w.posId);
+  const pron = pos && pronounPos(lang).includes(pos) ? englishPronoun(lang, b, asObject) : undefined;
+  if (pron) return pron;
+  const g = cleanGloss(primaryGloss(w));
+  const k = wordKind(resolveSyntax(lang), w);
+  if (k === 'noun') return nounNumber(lang, b) ? pluralOf(g, w) : g;
+  if (k === 'verb') {
+    const f = verbFeatures(lang, b, w);
+    return englishVerb(head(g).head, { ...f, person: f.person ?? 3, plural: f.plural ?? false }, w).words.join(' ');
+  }
+  return `${g} (${bundleLabel(lang, b)})`;
 }
 
 /** Read plain English: clauses, each with its verb (and tense from its helpers), subject, object and phrases. */
@@ -1125,10 +1159,13 @@ export function englishToConlang(lang: LanguageDoc, english: string): { text: st
       }
     }
     const spec: ClauseSpec = { verb: { wordId: vId, bundle: best }, adpositional: [], obliques: [], absolutes: pending };
+    // a command: "Don't praise the mother!" (no subject, the plain verb, "do not" / "don't")
+    if (!subjE && ec.verb.text.split(' ')[0] === 'do' && ec.verb.negative) spec.mood = 'command';
     // "not": the language's own negation; with none set up, say "not" is missing rather than give the positive sentence
     if (ec.verb.negative) {
       const neg = syn.negation;
       if (neg?.particleWordId && lang.words.some((w) => w.id === neg.particleWordId)) spec.negative = true;
+      else if (neg?.commandWordId && spec.mood === 'command') spec.negative = true;
       else if (neg?.verbBundle && Object.keys(neg.verbBundle).length) spec.negative = true;
       else missing.push('not');
     }
