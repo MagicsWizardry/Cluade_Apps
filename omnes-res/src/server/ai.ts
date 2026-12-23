@@ -317,7 +317,11 @@ function runTool(tools: ToolDef[], name: string, args: unknown, caller: Caller =
   const t = tools.find((x) => x.name === name);
   if (!t) return { ok: false, result: `Unknown tool ${name}` };
   if (t.write && !caller.canWrite)
-    return { ok: false, result: 'This key can only read. To let it make changes, turn on “Allow changes” for it under AI & corpus → Connect a model → Access tokens.' };
+    return {
+      ok: false,
+      result:
+        'This key can only read. To let it make changes, turn on “Allow changes” for it under AI & corpus → Connect a model → Access tokens, on the Omnes Res this connector talks to (open that server’s address in a browser: the Windows app keeps its own, separate list). A connector added by sign-in can also be removed and added again, ticking “Allow changes too” on the Allow page.',
+    };
   try {
     return { ok: true, result: t.run(args ?? {}, { via: caller.via }) };
   } catch (e) {

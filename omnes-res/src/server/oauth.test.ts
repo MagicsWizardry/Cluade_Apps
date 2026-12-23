@@ -116,6 +116,38 @@ describe('OAuth sign-in for connectors', async () => {
     expect((await app.inject({ method: 'GET', url: '/api/check/languages', headers: newBearer })).statusCode).toBe(401);
   });
 
+  it('grants changes at sign-in only when “Allow changes too” is ticked, and lists the switch', async () => {
+    const connect = async (canWrite: boolean) => {
+      const reg = await app.inject({ method: 'POST', url: '/oauth/register', payload: { redirect_uris: [CALLBACK], client_name: canWrite ? 'Claude W' : 'Claude R', token_endpoint_auth_method: 'none' } });
+      const id = reg.json().client_id;
+      const { verifier, challenge } = pkce();
+      const q = { response_type: 'code', client_id: id, redirect_uri: CALLBACK, code_challenge: challenge, code_challenge_method: 'S256', state: 's' };
+      const page = await app.inject({ method: 'GET', url: '/oauth/authorize?' + new URLSearchParams(q) });
+      expect(page.body).toContain('Allow changes too');
+      const csrf = /name="csrf" value="([^"]+)"/.exec(page.body)![1];
+      const r = await app.inject({ method: 'POST', url: '/oauth/authorize', ...form({ ...q, csrf, decision: 'allow', password: 'pw', ...(canWrite ? { can_write: '1' } : {}) }) });
+      const code = new URL(r.headers.location as string).searchParams.get('code')!;
+      const t = await app.inject({ method: 'POST', url: '/oauth/token', ...form({ grant_type: 'authorization_code', code, code_verifier: verifier, client_id: id, redirect_uri: CALLBACK }) });
+      return { id, bearer: { authorization: `Bearer ${t.json().access_token}` } };
+    };
+    const tryWrite = async (bearer: Record<string, string>) =>
+      (await app.inject({ method: 'POST', url: '/mcp', headers: bearer, payload: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'add_word', arguments: { word: 'x', meaning: 'x', part_of_speech: 'noun', dry_run: true } } } })).json().result.content[0].text as string;
+    const ro = await connect(false);
+    expect(await tryWrite(ro.bearer)).toMatch(/This key can only read.*Allow changes too/);
+    const rw = await connect(true);
+    expect(await tryWrite(rw.bearer)).not.toMatch(/can only read/);
+    // both listed with their switch; the switch turns changes on for the read-only one
+    const login = await app.inject({ method: 'POST', url: '/api/login', payload: { password: 'pw' } });
+    const cookies = { omnes_session: login.cookies.find((c) => c.name === 'omnes_session')!.value };
+    const list = (await app.inject({ method: 'GET', url: '/api/tokens', cookies })).json() as { id: string; name: string; canWrite: boolean }[];
+    expect(list.find((x) => x.name === 'Claude W (connected app)')!.canWrite).toBe(true);
+    expect(list.find((x) => x.name === 'Claude R (connected app)')!.canWrite).toBe(false);
+    await app.inject({ method: 'PUT', url: `/api/tokens/oauth:${ro.id}`, cookies, payload: { canWrite: true } });
+    expect(await tryWrite(ro.bearer)).not.toMatch(/can only read/);
+    // a connector can't flip its own switch
+    expect((await app.inject({ method: 'PUT', url: `/api/tokens/oauth:${ro.id}`, headers: ro.bearer, payload: { canWrite: false } })).statusCode).not.toBe(200);
+  });
+
   it('refuses a wrong PKCE verifier, a denial, and a forged form', async () => {
     const reg = await app.inject({ method: 'POST', url: '/oauth/register', payload: { redirect_uris: [CALLBACK], client_name: 'Claude' } });
     clientId = reg.json().client_id;

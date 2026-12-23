@@ -82,7 +82,7 @@ body{font-family:system-ui,sans-serif;background:#f7f6f3;color:#1d1b16;display:g
 h1{font-size:1.25rem;margin:0 0 12px;display:flex;gap:10px;align-items:center}p{line-height:1.5;margin:8px 0}.muted{opacity:.7;font-size:.9rem}
 input{width:100%;box-sizing:border-box;padding:10px;border:1px solid #d8d4cc;border-radius:8px;font-size:1rem;margin:6px 0 12px}
 .row{display:flex;flex-direction:row-reverse;gap:8px;justify-content:flex-start;margin-top:16px}button{font:inherit;padding:9px 16px;border-radius:8px;border:1px solid #d8d4cc;background:transparent;color:inherit;cursor:pointer}
-button.primary{background:#4b3fd1;border-color:#4b3fd1;color:#fff}.err{color:#c0392b}code{word-break:break-all}
+button.primary{background:#4b3fd1;border-color:#4b3fd1;color:#fff}label.check{display:flex;gap:8px;align-items:center;margin:8px 0}label.check input{width:auto;margin:0}.err{color:#c0392b}code{word-break:break-all}
 </style></head><body><div class="card"><h1><img src="/icon.svg" width="28" height="28" alt="">${esc(title)}</h1>${body}</div></body></html>`;
 }
 
@@ -164,7 +164,7 @@ export function registerOAuth(
     typeof id === 'string' ? (db.prepare('SELECT id, name, redirect_uris, secret_hash FROM oauth_clients WHERE id = ?').get(id) as { id: string; name: string; redirect_uris: string; secret_hash: string | null } | undefined) : undefined;
 
   // ---- consent
-  type AuthParams = { client_id?: string; redirect_uri?: string; state?: string; code_challenge?: string; code_challenge_method?: string; response_type?: string; scope?: string; resource?: string };
+  type AuthParams = { client_id?: string; redirect_uri?: string; state?: string; code_challenge?: string; code_challenge_method?: string; response_type?: string; scope?: string; resource?: string; can_write?: string };
   const csrf = (p: AuthParams) => createHmac('sha256', opts.secret).update(`consent:${p.client_id}|${p.redirect_uri}|${p.code_challenge}|${p.state ?? ''}`).digest('hex');
 
   /** Checks the request; returns an error page, or the client and its redirect address. */
@@ -187,10 +187,11 @@ export function registerOAuth(
     return page(
       'Allow access?',
       `<p><b>${esc(name)}</b> wants to read your Omnes Res languages.</p>
-<p class="muted">Read-only: it can look up words, build and check sentences. It can’t change anything. You can revoke it under AI &amp; corpus → Access tokens.</p>
+<p class="muted">It can look up words, build and check sentences. It can only change your grammar and words if you allow that below (each change is kept in Export &amp; history, so it can be undone). You can change this or revoke it on this server under AI &amp; corpus → Access tokens.</p>
 <p class="muted">You’ll be sent back to <code>${esc(new URL(redirect).origin)}</code>.</p>
 <form method="post" action="/oauth/authorize">${hidden}<input type="hidden" name="csrf" value="${csrf(p)}">
 ${needPassword ? `<label>Omnes Res password<input type="password" name="password" autofocus autocomplete="current-password"></label>` : ''}
+<label class="check"><input type="checkbox" name="can_write" value="1"${p.can_write ? ' checked' : ''}> Allow changes too (grammar, words), when you ask it to</label>
 ${error ? `<p class="err">${esc(error)}</p>` : ''}
 <div class="row"><button class="primary" name="decision" value="allow">Allow</button><button name="decision" value="deny">Deny</button></div></form>`,
     );
@@ -217,7 +218,7 @@ ${error ? `<p class="err">${esc(error)}</p>` : ''}
 
   let lastFail = 0;
   app.post('/oauth/authorize', async (req, reply) => {
-    const p = (req.body ?? {}) as AuthParams & { csrf?: string; decision?: string; password?: string };
+    const p = (req.body ?? {}) as AuthParams & { csrf?: string; decision?: string; password?: string; can_write?: string };
     reply.header('Cache-Control', 'no-store').header('X-Frame-Options', 'DENY').type('text/html');
     if (!opts.password) return reply.code(403).send(page('Set a password first', '<p>Set OMNES_PASSWORD to connect apps by sign-in.</p>'));
     const r = check(p);
@@ -236,6 +237,8 @@ ${error ? `<p class="err">${esc(error)}</p>` : ''}
       }
       opts.setLoginCookie(req, reply);
     }
+    // "Allow changes too" at sign-in: the app may use the write tools (also switchable later under Access tokens)
+    if (p.can_write === '1') db.prepare('UPDATE oauth_clients SET can_write = 1 WHERE id = ?').run(r.client.id);
     const code = b64url(randomBytes(24));
     for (const [k, v] of codes) if (v.expires < Date.now()) codes.delete(k);
     codes.set(sha(code), { clientId: r.client.id, redirectUri: r.redirect, challenge: p.code_challenge!, expires: Date.now() + CODE_TTL });

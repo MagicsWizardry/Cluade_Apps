@@ -484,6 +484,30 @@ function LocalAiCard() {
   );
 }
 
+/** Keys and connected apps belong to one install: say which, and in the Windows app open the server's own list. */
+function TokensWhere() {
+  const lang = useLang();
+  const d = desktop();
+  const [server, setServer] = useState<string | undefined>();
+  useEffect(() => {
+    d?.status().then((st) => setServer(st.server), () => {});
+  }, [d]);
+  if (!d)
+    return <p className="hint">Keys and apps connected to this server (like Claude, added with this address + /mcp) are listed here. The Windows app keeps its own, separate list.</p>;
+  return (
+    <div className="banner info stack tight">
+      <span className="small">
+        These are this PC’s own keys, for apps that connect to this Windows app. Apps connected to your server, like Claude added with your server’s address + /mcp, are listed on your server’s page, with their own <b>Allow changes</b> switch.
+      </span>
+      {server && (
+        <button className="btn sm" style={{ alignSelf: 'flex-start' }} onClick={() => window.open(`${server}/l/${lang.id}/ai`, '_blank')}>
+          Open my server’s Access tokens
+        </button>
+      )}
+    </div>
+  );
+}
+
 function ConnectCard() {
   const [tokens, setTokens] = useState<{ id: string; name: string; created: number; lastUsed: number | null; canWrite?: boolean }[]>([]);
   const [fresh, setFresh] = useState<string | null>(null);
@@ -508,6 +532,7 @@ function ConnectCard() {
       </p>
 
       <span className="label">1 · Access tokens</span>
+      <TokensWhere />
       <p className="hint">
         Each device or app gets its own token. Delete one to cut it off. A token can read your languages; with <b>Allow changes</b> it can also change the grammar and words when you ask (every change is kept in
         Export &amp; history, so you can restore what was there before).
