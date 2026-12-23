@@ -351,6 +351,11 @@ export interface Syntax {
    * their own tense pairs (conditionals) use those instead.
    */
   sequence?: { tense: ID; when?: Record<ID, ID[]>; pairs: TensePair[] };
+  /**
+   * Absolute phrases (Latin's ablative absolute): a noun and a participle in this case, standing apart
+   * from the clause ("the city having been taken, …"). Missing: on, in the instrumental if there is one.
+   */
+  absolute?: { enabled: boolean; case: Record<ID, ID>; english?: 'tense' | 'with' };
   /** Underlines in glossed sentences: by clause role, or by the values of one category (e.g. case). */
   underline?: { mode: 'off' | 'roles' | 'category'; categoryId?: ID; styles?: Record<string, UnderlineStyle> };
 }

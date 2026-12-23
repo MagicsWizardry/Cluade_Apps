@@ -91,6 +91,18 @@ export function resolveSyntax(lang: LanguageDoc): ResolvedSyntax {
   };
 }
 
+/** The case of absolute phrases, or nothing when they're off. Unset: on, in the instrumental if the language has one. */
+export function absoluteCase(lang: LanguageDoc, syn: Syntax): Record<ID, ID> | undefined {
+  if (syn.absolute) return syn.absolute.enabled && Object.keys(syn.absolute.case).length ? syn.absolute.case : undefined;
+  const roleCats = new Set(Object.values(syn.roleMarking).flatMap((m) => Object.keys(m ?? {})));
+  for (const c of lang.grammar.categories) {
+    if (!roleCats.has(c.id) && !/case/i.test(c.name)) continue;
+    const v = c.values.find((x) => /^(INS|INST|INSTR)$/i.test(x.abbr) || /^instrumental/i.test(x.name));
+    if (v) return { [c.id]: v.id };
+  }
+  return undefined;
+}
+
 /** Where participles go: their own setting, or where adjectives go. */
 export const participleSide = (syn: Syntax): 'before' | 'after' => syn.participle ?? syn.adjective;
 
@@ -158,6 +170,8 @@ export interface ClauseSpec {
   adpositional?: { wordId: ID; meaning?: number; noun: PhraseSpec }[];
   /** Nouns in a case with a meaning of its own ("in the building" as a locative). */
   obliques?: { case: Record<ID, ID>; noun: PhraseSpec }[];
+  /** Absolute phrases set off before the clause: a noun with a participle among its modifiers, in this case. */
+  absolutes?: { case: Record<ID, ID>; noun: PhraseSpec }[];
   negative?: boolean;
   mood?: 'statement' | 'question' | 'command';
   /** Use this order instead of the language's usual one (the generator varies it in freer languages). */
@@ -311,13 +325,19 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
     }
   }
 
-  const text = joinBuilt(lang, words, 'spelling');
+  // absolute phrases go first, each set off by a comma
+  const absPhrases = (spec.absolutes ?? []).flatMap((a) => {
+    const np = phrase(a.noun, 'complement', a.case);
+    return np ? [np.words] : [];
+  });
+  const join = (k: 'spelling' | 'ipa' | 'morphs' | 'gloss', sep: string) => [...absPhrases.map((ws) => joinBuilt(lang, ws, k)), joinBuilt(lang, words, k)].filter(Boolean).join(sep);
+  const text = join('spelling', ', ');
   return {
-    words,
+    words: [...absPhrases.flat(), ...words],
     text: text ? text[0].toUpperCase() + text.slice(1) + (mood === 'question' ? '?' : mood === 'command' ? '!' : '.') : '',
-    ipa: joinBuilt(lang, words, 'ipa'),
-    morphs: joinBuilt(lang, words, 'morphs'),
-    gloss: joinBuilt(lang, words, 'gloss'),
+    ipa: join('ipa', ' '),
+    morphs: join('morphs', ' '),
+    gloss: join('gloss', ' '),
     errors,
   };
 }
@@ -338,7 +358,7 @@ export interface SentenceIssue {
   meaning?: { key: string; verbId: ID; nounId: ID; role: MeaningRole; marked?: 'wrong' };
 }
 
-export type TokenRole = ClauseRole | 'verb' | 'modifier' | 'adposition' | 'complement' | 'joiner' | 'standard';
+export type TokenRole = ClauseRole | 'verb' | 'modifier' | 'adposition' | 'complement' | 'joiner' | 'standard' | 'absolute';
 export type IssueKind = 'unknown-word' | 'order' | 'grammar' | 'meaning' | 'english';
 
 export interface CheckedToken {
@@ -360,7 +380,7 @@ export interface CheckedToken {
 export interface ParseLink {
   from: number;
   to: number;
-  type: ClauseRole | 'modifier' | 'adposition' | 'clause' | 'comparison' | 'complement' | 'relative' | 'and' | 'oblique';
+  type: ClauseRole | 'modifier' | 'adposition' | 'clause' | 'comparison' | 'complement' | 'relative' | 'and' | 'oblique' | 'absolute';
   /** an argument shared with the clause before ("wrote the paper and submitted [it]") */
   shared?: boolean;
 }
@@ -386,7 +406,7 @@ export interface CheckResult {
 export interface CheckedClause {
   toks: number[];
   joiner?: number;
-  kind?: 'relative' | 'question';
+  kind?: 'relative' | 'question' | 'absolute';
   /** the relative pronoun or question word */
   head?: number;
   /** index (in `clauses`) of the clause it belongs to */
@@ -600,6 +620,21 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     roles.set(infV.tok, 'complement');
     links.push({ from: infV.tok, to: v.tok, type: 'complement' });
   }
+  // Absolute phrases: a noun in the absolute case with a participle in that case hangs on the verb as a whole.
+  const absCase = absoluteCase(lang, syn);
+  const absolutes: { n: Choice; p: Choice }[] = [];
+  if (absCase) {
+    const ptcps = ch.filter((c) => c.kind === 'adjective' && c.word.participleOf && matches(c.bundle, absCase));
+    for (const n of heads) {
+      if (taken.has(n.tok) || !matches(n.bundle, absCase)) continue;
+      const p = ptcps.filter((x) => !absolutes.some((a) => a.p === x)).sort((a, b) => Math.abs(a.tok - n.tok) - Math.abs(b.tok - n.tok))[0];
+      if (!p) continue;
+      absolutes.push({ n, p });
+      taken.add(n.tok);
+      roles.set(n.tok, 'absolute');
+      if (v) links.push({ from: n.tok, to: v.tok, type: 'absolute' });
+    }
+  }
   for (const n of heads) {
     if (taken.has(n.tok)) continue;
     const r = (['subject', 'object', 'indirect', 'location', 'instrument'] as ClauseRole[]).find((role) => matches(n.bundle, frame[role]));
@@ -778,7 +813,7 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     // Best noun: agrees, then on the usual side, then nearest.
     const pool = comparatives.includes(a) ? nouns.filter((n) => !standards.some((s) => s.n === n)) : nouns;
     const ranked = [...pool].sort((x, y) => mismatches(x).length - mismatches(y).length || Number(sideOk(y)) - Number(sideOk(x)) || dist(x) - dist(y));
-    const head = ranked[0];
+    const head = absolutes.find((x) => x.p === a)?.n ?? ranked[0];
     if (!head) {
       issues.push({ severity: 'warning', token: a.tok, message: `“${words(a)}” describes something, but there's no noun here for it to go with.` });
       continue;
@@ -942,7 +977,7 @@ export function checkSentence(lang: LanguageDoc, text: string, choices: Record<n
   // introduces the clause after it (or, when joining words come last, the one before it).
   // A relative pronoun starts a clause inside the one it's in; a question word after a verb
   // like "ask" starts an indirect question.
-  type Clause = { toks: number[]; joiner?: Joiner; kind?: 'relative' | 'question'; head?: number; parent?: number };
+  type Clause = { toks: number[]; joiner?: Joiner; kind?: 'relative' | 'question' | 'absolute'; head?: number; parent?: number };
   const all: Clause[] = [{ toks: [] }];
   let at = 0;
   let rel: { parent: number; verbSeen: boolean } | undefined;
@@ -1114,6 +1149,20 @@ export function checkSentence(lang: LanguageDoc, text: string, choices: Record<n
     if (j) tokens[j.tok].role = 'joiner';
   });
   for (const t of andToks) tokens[t].role = 'joiner';
+  // An absolute phrase set off by commas is a clause without a verb: it hangs on the nearest main clause's verb.
+  clauseList.forEach((clause, ci) => {
+    const p = results.get(clause);
+    if (!p || verbOf(p) || clause.kind) return;
+    const abs = p.ch.filter((c) => p.roles.get(c.tok) === 'absolute');
+    if (!abs.length) return;
+    const main = [...clauseList.slice(ci + 1), ...clauseList.slice(0, ci).reverse()].find((c) => !c.kind && verbOf(results.get(c)));
+    const mv = main && verbOf(results.get(main));
+    if (!main || !mv) return;
+    clause.kind = 'absolute';
+    clause.head = abs[0].tok;
+    clause.parent = all.indexOf(main);
+    for (const a of abs) links.push({ from: a.tok, to: mv.tok, type: 'absolute' });
+  });
 
   const sp = (c: Choice) => spell(c.entry.ipa, lang.orthography);
   const fullBundle = (c: Choice) => ({ ...fixedValues(lang, c.word, ctx), ...c.bundle });
@@ -1319,6 +1368,9 @@ export function grammarSummary(lang: LanguageDoc, opts: { maxWords?: number } = 
     const when = Object.entries(syn.sequence.when ?? {}).filter(([, vs]) => vs?.length);
     lines.push(`- Sequence of tenses for dependent clauses${when.length ? ` in the ${when.flatMap(([c, vs]) => vs.map((v) => caseName(lang, { [c]: v }))).join(' or ')}` : ''}: ${tenses(syn.sequence)}.`);
   }
+  const absC = absoluteCase(lang, syn);
+  if (absC)
+    lines.push(`- Absolute phrases: a noun and a participle agreeing with it, both in the ${caseName(lang, absC)}, set off from the clause (“the city having been taken, …”).`);
   const cl = lang.words.filter((w) => w.clitic);
   if (cl.length) lines.push(`- Clitics, written joined to their neighbour: ${cl.map((w) => `-${sp(w)} (${primaryGloss(w)}, on the word ${w.clitic})`).join(', ')}.`);
   const rels = lang.words.filter((w) => w.special === 'relative');

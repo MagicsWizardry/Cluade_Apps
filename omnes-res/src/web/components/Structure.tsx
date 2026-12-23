@@ -16,6 +16,7 @@ export const ROLE_NAMES: Record<string, string> = {
   location: 'Place',
   instrument: 'Instrument',
   possessor: 'Possessor',
+  absolute: 'Absolute phrase',
 };
 const ROLE_DEFAULTS: Record<string, UnderlineStyle> = {
   subject: { line: 'solid', color: PALETTE[0] },
@@ -25,6 +26,7 @@ const ROLE_DEFAULTS: Record<string, UnderlineStyle> = {
   location: { line: 'wavy', color: PALETTE[4] },
   instrument: { line: 'wavy', color: PALETTE[5] },
   possessor: { line: 'dotted', color: PALETTE[6] },
+  absolute: { line: 'double', color: PALETTE[7 % PALETTE.length] },
 };
 const LINK_LABEL: Record<ParseLink['type'], string> = {
   subject: 'subj',
@@ -41,6 +43,7 @@ const LINK_LABEL: Record<ParseLink['type'], string> = {
   relative: 'rel',
   and: 'and',
   oblique: 'adv',
+  absolute: 'abs',
 };
 
 export const editSyntax = (fn: (s: Draft<Syntax>) => void, key?: string) =>

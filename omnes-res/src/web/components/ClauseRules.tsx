@@ -1,4 +1,4 @@
-import { infinitiveBundle, posCategories, primaryGloss, resolveSyntax, spell, type Category, type ComparisonRule, type LanguageDoc, type TensePair } from '../../engine';
+import { absoluteCase, infinitiveBundle, posCategories, primaryGloss, resolveSyntax, spell, type Category, type ComparisonRule, type LanguageDoc, type TensePair } from '../../engine';
 import { update } from '../store';
 import { Field, Seg } from './ui';
 import { editSyntax } from './Structure';
@@ -89,6 +89,96 @@ export function ClauseRules({ lang }: { lang: LanguageDoc }) {
         ))}
       {verbCats.length > 0 && <Sequence lang={lang} cats={verbCats} />}
       <Comparison lang={lang} />
+      <Absolute lang={lang} />
+    </div>
+  );
+}
+
+/** Absolute phrases: which case marks them and how they read in English. */
+function Absolute({ lang }: { lang: LanguageDoc }) {
+  const syn = resolveSyntax(lang);
+  const g = lang.grammar;
+  const current = absoluteCase(lang, syn);
+  const caseCats = g.categories.filter((c) => syn.posMap.noun.some((p) => g.partsOfSpeech.find((x) => x.id === p)?.categoryIds.includes(c.id)));
+  const shown = syn.absolute && Object.keys(syn.absolute.case).length ? syn.absolute.case : current;
+  const value = shown ? Object.entries(shown).map(([c, v]) => `${c}=${v}`)[0] : '';
+  const set = (fn: (a: NonNullable<typeof syn.absolute>) => void) =>
+    editSyntax((s) => {
+      const a = { enabled: !!current, case: current ?? {}, english: s.absolute?.english, ...(s.absolute ?? {}) };
+      fn(a);
+      s.absolute = a;
+    });
+  const hasPtcp = g.partsOfSpeech.some((p) => p.participles?.length);
+  return (
+    <div className="stack tight" style={{ borderTop: '1px solid var(--border)', paddingTop: 12 }} aria-label="Absolute phrases">
+      <h3>Absolute phrases</h3>
+      <p className="hint">
+        A noun and a participle in one case, standing apart from the clause, like Latin’s ablative absolute (“urbe captā” = the city having been taken). The checker links the phrase to the main verb instead
+        of flagging it, checks the participle agrees, and the translation reads it in English.
+        {!hasPtcp && ' Give verbs participles (Grammar → Parts of speech) for this to apply.'}
+      </p>
+      <label className="check">
+        <input type="checkbox" checked={!!current} onChange={(e) => set((a) => void (a.enabled = e.target.checked))} /> Use absolute phrases
+      </label>
+      {!current && !shown && (
+        <Field label="Their case">
+          <select
+            className="input sm"
+            value=""
+            aria-label="Case of absolute phrases"
+            onChange={(e) => {
+              const [c, v] = e.target.value.split('=');
+              if (c && v) set((a) => ((a.case = { [c]: v }), (a.enabled = true)));
+            }}
+          >
+            <option value="">pick a case</option>
+            {caseCats.flatMap((c) =>
+              c.values.map((v) => (
+                <option key={c.id + v.id} value={`${c.id}=${v.id}`}>
+                  {c.name}: {v.name}
+                </option>
+              )),
+            )}
+          </select>
+        </Field>
+      )}
+      {current || shown ? (
+        <>
+          <Field label="Their case">
+            <select
+              className="input sm"
+              value={value}
+              aria-label="Case of absolute phrases"
+              onChange={(e) => {
+                const [c, v] = e.target.value.split('=');
+                set((a) => {
+                  a.case = c && v ? { [c]: v } : {};
+                  if (!(c && v)) a.enabled = false;
+                });
+              }}
+            >
+              <option value="">pick a case</option>
+              {caseCats.flatMap((c) =>
+                c.values.map((v) => (
+                  <option key={c.id + v.id} value={`${c.id}=${v.id}`}>
+                    {c.name}: {v.name}
+                  </option>
+                )),
+              )}
+            </select>
+          </Field>
+          <Field label="In English">
+            <Seg
+              value={syn.absolute?.english ?? 'tense'}
+              options={[
+                { value: 'tense', label: 'by the participle’s tense (“after the city had been taken”)' },
+                { value: 'with', label: '“with …” (“with the city taken”)' },
+              ]}
+              onChange={(v) => set((a) => void (a.english = v))}
+            />
+          </Field>
+        </>
+      ) : null}
     </div>
   );
 }

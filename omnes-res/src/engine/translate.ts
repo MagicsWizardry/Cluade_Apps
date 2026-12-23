@@ -9,8 +9,8 @@
  */
 import { englishBases } from './vocab';
 import { PAST, PAST_PARTICIPLE, PLURALS } from './english';
-import { lemmaContext, posBundles, primaryGloss } from './morphology';
-import { buildClause, coordinates, resolveSyntax, wordKind, type CheckResult, type ClauseSpec, type PhraseSpec, type ResolvedSyntax, type SentenceIssue } from './syntax';
+import { lemmaContext, participleDef, posBundles, primaryGloss } from './morphology';
+import { absoluteCase, buildClause, coordinates, resolveSyntax, wordKind, type CheckResult, type ClauseSpec, type PhraseSpec, type ResolvedSyntax, type SentenceIssue } from './syntax';
 import { spell } from './orthography';
 import { casePrep, valueMeans } from './casemeaning';
 import type { Bundle, Category, EnglishMeans, ID, LanguageDoc, Word } from './types';
@@ -239,6 +239,14 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
   const negIdx = toks.findIndex((t) => t.wordId && t.wordId === syn.negation?.particleWordId);
   if (negIdx >= 0) used.add(negIdx);
 
+  // participles of absolute phrases: rendered as their own clause, not as adjectives
+  const absPtcp = new Set<number>();
+  for (const l of r.links.filter((x) => x.type === 'absolute')) {
+    const p = r.links.find((x) => x.to === l.from && x.type === 'modifier' && wordAt(x.from)?.participleOf);
+    if (p) absPtcp.add(p.from);
+  }
+  const absMode = resolveSyntax(lang).absolute?.english ?? 'tense';
+
   const np = (i: number, asObject = false): string => {
     used.add(i);
     const t = toks[i];
@@ -248,7 +256,7 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
     if (w.special === 'relative') return asObject && /^who$/i.test(base) ? 'whom' : base;
     if (isPronoun(w)) return asObject ? OBJ_PRONOUN[base.toLowerCase()] ?? base : base;
     const plural = nounNumber(lang, t.bundle);
-    const mods = linksTo(i, 'modifier').map((l) => {
+    const mods = linksTo(i, 'modifier').filter((l) => !absPtcp.has(l.from)).map((l) => {
       used.add(l.from);
       const mw = wordAt(l.from);
       return mw ? primaryGloss(mw) : `[${toks[l.from].text}]`;
@@ -352,6 +360,25 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
     for (const i of cl.toks) if (!used.has(i) && toks[i].kind === 'noun' && !linkFrom(i)) tail.push(pp(i, prepOfBundle(lang, syn, toks[i].bundle).prep));
     // adverbs and other words, by their meaning
     for (const i of cl.toks) if (!used.has(i) && toks[i].wordId && (toks[i].kind === 'adverb' || toks[i].kind === 'other') && toks[i].role !== 'joiner') tail.push(cleanGloss(primaryGloss(wordAt(i)!)));
+    // absolute phrases: "after the city had been taken", "while the father was speaking"
+    const absolutes = r.links
+      .filter((l) => l.to === verbTok && l.type === 'absolute')
+      .map((l) => {
+        const pl = r.links.find((x) => x.to === l.from && x.type === 'modifier' && absPtcp.has(x.from));
+        const pw = pl && wordAt(pl.from);
+        const vw = pw?.participleOf && ctx.byId.get(pw.participleOf.verbId);
+        const def = pw && participleDef(lang, pw);
+        if (pl) used.add(pl.from);
+        const noun = np(l.from);
+        if (!vw || !def) return noun;
+        const { head: hv, rest } = head(primaryGloss(vw));
+        const plural = nounNumber(lang, toks[l.from].bundle);
+        const past = f.tense === 'past';
+        const tail = rest ? ' ' + rest : '';
+        if (absMode === 'with') return `with ${noun} ${def.english === 'ed' ? ppOf(hv, vw) : ingOf(hv)}${tail}`;
+        if (def.english === 'ed') return `after ${noun} ${past ? 'had' : plural ? 'have' : 'has'} been ${ppOf(hv, vw)}${tail}`;
+        return `while ${noun} ${past ? (plural ? 'were' : 'was') : plural ? 'are' : 'is'} ${ingOf(hv)}${tail}`;
+      });
     const qWord = cl.kind === 'question' && cl.head !== undefined ? cleanGloss(primaryGloss(wordAt(cl.head)!)) : '';
     if (cl.kind === 'question' && cl.head !== undefined) used.add(cl.head);
     let core: string[];
@@ -364,7 +391,8 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
     }
     if (qWord) core = [qWord, ...core.filter((x) => x !== qWord)];
     const j = cl.joiner !== undefined ? cleanGloss(toks[cl.joiner].gloss) : '';
-    return [j, ...core].filter(Boolean).join(' ');
+    const main = [j, ...core].filter(Boolean).join(' ');
+    return absolutes.length ? `${absolutes.join(', ')}, ${main}` : main;
   };
 
   const parts: string[] = [];
@@ -391,6 +419,8 @@ interface Lex {
   meaning?: number;
 }
 
+/** Words that start an absolute-like phrase in English: "after the city had been taken". */
+const ABS_JOIN = ['after', 'with', 'once', 'before'];
 const DET = new Set(['the', 'a', 'an', 'this', 'that', 'these', 'those', 'some', 'my', 'your', 'his', 'her', 'its', 'our', 'their', 'every', 'each', 'all']);
 const PRON: Record<string, { person: 1 | 2 | 3; plural: boolean; object?: boolean }> = {
   i: { person: 1, plural: false }, me: { person: 1, plural: false, object: true }, we: { person: 1, plural: true }, us: { person: 1, plural: true, object: true },
@@ -497,6 +527,14 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
   let lastNoun: EnglishNoun | undefined;
   let det = '';
   const flush = () => {
+    // "after the city had been taken", "with the city taken": the noun is the subject of its own little clause
+    const first = cur.nouns[0];
+    if (cur.verb && first && ABS_JOIN.includes(first.rel) && !cur.nouns.some((n) => n.rel === 'subject')) {
+      cur.joiner ??= first.rel;
+      first.text = first.text.slice(first.rel.length + 1);
+      first.rel = 'subject';
+      if (!/\s/.test(cur.verb.text)) cur.verb.features = /ing$/.test(cur.verb.text) ? { ...cur.verb.features, aspect: 'progressive', voice: 'active' } : { ...cur.verb.features, aspect: 'perfect', voice: 'passive' };
+    }
     if (cur.verb || cur.nouns.length) clauses.push(cur);
     cur = { nouns: [], unknown: [] };
     verbSeen = false;
@@ -648,14 +686,32 @@ type RClause = { verbTok?: number; verbId?: ID; features?: VerbFeatures; nouns: 
 function readingOf(lang: LanguageDoc, r: CheckResult): RClause[] {
   const syn = resolveSyntax(lang);
   const ctx = lemmaContext(lang);
-  return r.clauses.map((c) => {
+  // An absolute phrase reads as a little clause of its own: its participle's verb, its noun as the subject.
+  const absolute = (l: { from: number; to: number }): RClause | undefined => {
+    const pl = r.links.find((x) => x.to === l.from && x.type === 'modifier' && ctx.byId.get(r.tokens[x.from].wordId ?? '')?.participleOf);
+    const pw = pl && ctx.byId.get(r.tokens[pl.from].wordId ?? '');
+    const def = pw && participleDef(lang, pw);
+    if (!pl || !pw || !def) return undefined;
+    const t = r.tokens[l.from];
+    return {
+      verbTok: pl.from,
+      verbId: pw.participleOf!.verbId,
+      features: { tense: 'past', aspect: def.english === 'ed' ? 'perfect' : 'progressive', mood: 'indicative', voice: def.english === 'ed' ? 'passive' : 'active' },
+      nouns: [{ tok: l.from, wordId: t.wordId!, rel: 'subject', plural: nounNumber(lang, t.bundle) }],
+      kind: 'absolute',
+    };
+  };
+  return r.clauses.flatMap((c): RClause[] => {
+    if (c.kind === 'absolute') return [];
     const verbTok = c.toks.find((i) => r.tokens[i].role === 'verb');
+    const abs = verbTok === undefined ? [] : r.links.filter((l) => l.to === verbTok && l.type === 'absolute').flatMap((l) => absolute(l) ?? []);
     const vw = verbTok !== undefined ? ctx.byId.get(r.tokens[verbTok].wordId ?? '') : undefined;
     const nouns: RNoun[] = [];
     for (const i of c.toks) {
       const t = r.tokens[i];
       if (t.kind !== 'noun' || !t.wordId) continue;
       const l = r.links.find((x) => x.from === i && !x.shared);
+      if (l?.type === 'absolute') continue;
       const pc = prepOfBundle(lang, syn, t.bundle);
       let rel: string;
       if (!l) rel = pc.prep ?? 'other';
@@ -669,7 +725,7 @@ function readingOf(lang: LanguageDoc, r: CheckResult): RClause[] {
       else rel = 'other';
       nouns.push({ tok: i, wordId: t.wordId, rel, plural: nounNumber(lang, t.bundle), caseName: pc.caseName });
     }
-    return { verbTok, verbId: vw?.id, features: verbTok !== undefined ? verbFeatures(lang, r.tokens[verbTok].bundle ?? {}) : undefined, nouns, kind: c.kind };
+    return [...abs, { verbTok, verbId: vw?.id, features: verbTok !== undefined ? verbFeatures(lang, r.tokens[verbTok].bundle ?? {}) : undefined, nouns, kind: c.kind }];
   });
 }
 
@@ -704,8 +760,12 @@ export function checkEnglish(lang: LanguageDoc, r: CheckResult, english: string)
     // the English clause with the same verb, else the one in the same place
     let ec = E.find((e) => !usedE.has(e) && e.verb?.wordIds.includes(rc.verbId!));
     if (!ec) {
-      const k = R.filter((x) => x.verbId).indexOf(rc);
-      const cand = E.filter((e) => e.verb)[k];
+      // an absolute phrase pairs only with an English "after / while / with …" clause; English that leaves it out is fine
+      const k = R.filter((x) => x.verbId && x.kind !== 'absolute').indexOf(rc);
+      const cand =
+        rc.kind === 'absolute'
+          ? E.find((e) => !usedE.has(e) && e.verb && [...ABS_JOIN, 'while', 'when', 'as'].includes(e.joiner ?? ''))
+          : E.filter((e) => e.verb && !(e.joiner && [...ABS_JOIN, 'while'].includes(e.joiner) && R.some((x) => x.kind === 'absolute')))[k];
       if (cand && !usedE.has(cand) && cand.verb!.wordIds.length) {
         usedE.add(cand);
         out.push({
@@ -722,16 +782,18 @@ export function checkEnglish(lang: LanguageDoc, r: CheckResult, english: string)
     const ef = ec.verb!.features;
     const rf = rc.features!;
     const sub = !!rc.kind || ec !== E[0];
+    // an absolute phrase's English is worded freely ("after … had been", "with … taken"): only its word, voice and noun count
+    const abs = rc.kind === 'absolute';
     // "has walked" vs a past form: the perfect message below names both, so the tense one would only confuse.
-    const perfectDiffers = !!ef.aspect && rf.mood !== 'infinitive' && (ef.aspect === 'perfect') !== (rf.aspect === 'perfect');
-    if (!perfectDiffers && ef.tense && rf.mood !== 'infinitive' && ef.mood !== 'conditional' && ef.mood !== 'subjunctive' && ef.tense !== rf.tense)
+    const perfectDiffers = !abs && !!ef.aspect && rf.mood !== 'infinitive' && (ef.aspect === 'perfect') !== (rf.aspect === 'perfect');
+    if (!abs && !perfectDiffers && ef.tense && rf.mood !== 'infinitive' && ef.mood !== 'conditional' && ef.mood !== 'subjunctive' && ef.tense !== rf.tense)
       out.push({ severity: 'warning', kind: 'english', token: rc.verbTok!, code: `tense:${rc.verbTok}:${ef.tense}`, message: `Your English is in the ${ef.tense} (“${ec.verb!.text}”), but “${sp(rc.verbTok!)}” is ${tenseText(rf)}.` });
     if (ef.voice && ef.voice !== rf.voice)
       out.push({ severity: 'warning', kind: 'english', token: rc.verbTok!, code: `voice:${rc.verbTok}`, message: `Your English is ${ef.voice} (“${ec.verb!.text}”), but “${sp(rc.verbTok!)}” is ${rf.voice}.` });
     if (perfectDiffers)
       out.push({ severity: 'warning', kind: 'english', token: rc.verbTok!, code: `perfect:${rc.verbTok}`, message: `Your English ${ef.aspect === 'perfect' ? 'is' : 'isn’t'} perfect (“${ec.verb!.text}”), but “${sp(rc.verbTok!)}” is ${aspectText(rf)}.` });
     // "walked" vs "was walking": only when the language has its own ongoing form, so a plain past isn't nagged.
-    if (progressive && ef.aspect && rf.mood !== 'infinitive' && ef.aspect !== 'perfect' && rf.aspect !== 'perfect' && (ef.aspect === 'progressive') !== (rf.aspect === 'progressive'))
+    if (!abs && progressive && ef.aspect && rf.mood !== 'infinitive' && ef.aspect !== 'perfect' && rf.aspect !== 'perfect' && (ef.aspect === 'progressive') !== (rf.aspect === 'progressive'))
       out.push({
         severity: 'warning',
         kind: 'english',
@@ -739,11 +801,11 @@ export function checkEnglish(lang: LanguageDoc, r: CheckResult, english: string)
         code: `aspect:${rc.verbTok}:${ef.aspect}`,
         message: `Your English is ${ef.aspect === 'progressive' ? 'ongoing' : 'not ongoing'} (“${ec.verb!.text}”), but “${sp(rc.verbTok!)}” is ${aspectText(rf)}.`,
       });
-    if (!sub && ef.mood === 'conditional' && rf.mood !== 'conditional')
+    if (!abs && !sub && ef.mood === 'conditional' && rf.mood !== 'conditional')
       out.push({ severity: 'warning', kind: 'english', token: rc.verbTok!, code: `mood:${rc.verbTok}`, message: `Your English says “would”, but “${sp(rc.verbTok!)}” isn’t conditional.` });
     // the subject's person and number, when the English has a pronoun or the sentence has none
     const eSubj = ec.nouns.find((n) => n.rel === 'subject');
-    if (eSubj?.pronoun && rf.person && (eSubj.pronoun.person !== rf.person || (rf.plural !== undefined && eSubj.pronoun.plural !== rf.plural)) && !rc.nouns.some((n) => n.rel === 'subject'))
+    if (!abs && eSubj?.pronoun && rf.person && (eSubj.pronoun.person !== rf.person || (rf.plural !== undefined && eSubj.pronoun.plural !== rf.plural)) && !rc.nouns.some((n) => n.rel === 'subject'))
       out.push({ severity: 'warning', kind: 'english', token: rc.verbTok!, code: `person:${rc.verbTok}:${eSubj.text}`, message: `Your English says “${eSubj.text}”, but “${sp(rc.verbTok!)}” is ${rf.person === 1 ? 'first' : rf.person === 2 ? 'second' : 'third'} person ${rf.plural ? 'plural' : 'singular'}.` });
     // nouns: the same word in another role or relation, another number, or another word in the same role
     for (const rn of rc.nouns) {
@@ -803,7 +865,22 @@ export function englishToConlang(lang: LanguageDoc, english: string): { text: st
   const missing: string[] = [];
   const texts: string[] = [];
   const glosses: string[] = [];
+  // "after the city had been taken" / "while the father was speaking" with no word of its own for the joiner: an absolute phrase
+  const absCase = absoluteCase(lang, syn);
+  let pending: NonNullable<ClauseSpec['absolutes']> = [];
   for (const ec of E) {
+    const joinWord = ec.joiner && lang.words.find((w) => syn.connectorWordIds.includes(w.id) && w.meanings.some((m) => m.gloss.trim().toLowerCase() === ec.joiner));
+    const absSubj = ec.nouns.find((n) => n.rel === 'subject' && n.wordIds.length);
+    if (absCase && ec.verb?.wordIds.length && absSubj && !joinWord && ec.joiner && [...ABS_JOIN, 'while', 'when', 'as'].includes(ec.joiner)) {
+      const passive = ec.verb.features.voice === 'passive';
+      const kind = passive ? 'ed' : ec.verb.features.aspect === 'progressive' ? 'ing' : undefined;
+      const ptcp = kind && [...ctx.byId.values()].find((w) => w.participleOf?.verbId === ec.verb!.wordIds[0] && participleDef(lang, w)?.english === kind);
+      const nw = ctx.byId.get(absSubj.wordIds[0]);
+      if (ptcp && nw) {
+        pending.push({ case: absCase, noun: { wordId: nw.id, bundle: numberFor(nw, absSubj.plural), modifiers: [{ wordId: ptcp.id }] } });
+        continue;
+      }
+    }
     if (!ec.verb?.wordIds.length) {
       if (ec.verb) missing.push(ec.verb.text);
       continue;
@@ -826,7 +903,8 @@ export function englishToConlang(lang: LanguageDoc, english: string): { text: st
         best = b;
       }
     }
-    const spec: ClauseSpec = { verb: { wordId: vId, bundle: best }, adpositional: [], obliques: [] };
+    const spec: ClauseSpec = { verb: { wordId: vId, bundle: best }, adpositional: [], obliques: [], absolutes: pending };
+    pending = [];
     const phrase = (n: EnglishNoun): PhraseSpec | undefined => {
       const w = n.wordIds[0] && ctx.byId.get(n.wordIds[0]);
       return w ? { wordId: w.id, bundle: numberFor(w, n.plural) } : undefined;
@@ -851,7 +929,7 @@ export function englishToConlang(lang: LanguageDoc, english: string): { text: st
     }
     const b = buildClause(lang, spec);
     if (b.errors.length) continue;
-    const joiner = ec.joiner && lang.words.find((w) => syn.connectorWordIds.includes(w.id) && w.meanings.some((m) => m.gloss.trim().toLowerCase() === ec.joiner));
+    const joiner = joinWord;
     const body = b.text.slice(0, -1);
     texts.push(joiner ? `${spell(joiner.lemma, lang.orthography)} ${body[0].toLowerCase()}${body.slice(1)}` : body);
     glosses.push(b.gloss);
