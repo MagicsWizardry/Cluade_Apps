@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
-import { AlertTriangle, ArrowDown, ArrowUp, Plus, Trash2, Wand2 } from 'lucide-react';
+import { AlertTriangle, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Plus, RotateCcw, Trash2, Wand2 } from 'lucide-react';
 import {
   BACKNESS, HEIGHTS, MANNERS, MODIFIERS, NATURAL_CLASSES, OTHER_CONSONANTS, PLACES, VOWELS,
-  chartCell, describe, groupMembers, read, spell, uid, type LanguageDoc, type StressRule,
+  chartCell, describe, groupMembers, read, spell, uid, alphabetOf, defaultAlphabet, dictionaryEntries, type AlphabetLetter, type LanguageDoc, type StressRule,
 } from '../../engine';
 import { update, useLang } from '../store';
 import { Field, Seg, TextInput } from '../components/ui';
@@ -381,6 +381,192 @@ function Groups({ lang }: { lang: LanguageDoc }) {
   );
 }
 
+/** Groups of the alphabet: a letter and the letters that sort with it (a, ā). */
+function groupsOf(alpha: AlphabetLetter[]): { head: AlphabetLetter; members: AlphabetLetter[] }[] {
+  const out: { head: AlphabetLetter; members: AlphabetLetter[] }[] = [];
+  for (const l of alpha) {
+    const g = l.sortsWith ? out.find((x) => x.head.letter === l.sortsWith) : undefined;
+    if (g) g.members.push(l);
+    else out.push({ head: { letter: l.letter }, members: [] });
+  }
+  return out;
+}
+const flatten = (gs: { head: AlphabetLetter; members: AlphabetLetter[] }[]) => gs.flatMap((g) => [g.head, ...g.members.map((m) => ({ letter: m.letter, sortsWith: g.head.letter }))]);
+
+/** The author's own alphabet order: letters as chips, letters that sort together shown as one group. */
+export function AlphabetOrder({ lang }: { lang: LanguageDoc }) {
+  const alpha = alphabetOf(lang.orthography);
+  const groups = groupsOf(alpha);
+  const [sel, setSel] = useState<string | null>(null);
+  const [drag, setDrag] = useState<string | null>(null);
+  const [adding, setAdding] = useState('');
+  const own = !!lang.orthography.alphabet?.length;
+  const save = (gs: { head: AlphabetLetter; members: AlphabetLetter[] }[]) => update((d) => void (d.orthography.alphabet = flatten(gs)));
+  const where = (letter: string) => {
+    const gi = groups.findIndex((g) => g.head.letter === letter || g.members.some((m) => m.letter === letter));
+    return { gi, mi: gi < 0 ? -1 : groups[gi].members.findIndex((m) => m.letter === letter) };
+  };
+  const clone = () => groups.map((g) => ({ head: { ...g.head }, members: g.members.map((m) => ({ ...m })) }));
+  const move = (letter: string, dir: -1 | 1) => {
+    const gs = clone();
+    const { gi, mi } = where(letter);
+    if (gi < 0) return;
+    if (mi < 0) {
+      const j = gi + dir;
+      if (j < 0 || j >= gs.length) return;
+      [gs[gi], gs[j]] = [gs[j], gs[gi]];
+    } else {
+      const ms = gs[gi].members;
+      const j = mi + dir;
+      if (j < 0 || j >= ms.length) return;
+      [ms[mi], ms[j]] = [ms[j], ms[mi]];
+    }
+    save(gs);
+  };
+  const ownPlace = (letter: string) => {
+    const gs = clone();
+    const { gi, mi } = where(letter);
+    if (mi < 0) return;
+    const [m] = gs[gi].members.splice(mi, 1);
+    gs.splice(gi + 1, 0, { head: { letter: m.letter }, members: [] });
+    save(gs);
+  };
+  const withPrevious = (letter: string) => {
+    const gs = clone();
+    const { gi, mi } = where(letter);
+    if (mi >= 0 || gi <= 0) return;
+    const [g] = gs.splice(gi, 1);
+    gs[gi - 1].members.push({ letter: g.head.letter }, ...g.members.map((m) => ({ letter: m.letter })));
+    save(gs);
+  };
+  const remove = (letter: string) => {
+    const gs = clone();
+    const { gi, mi } = where(letter);
+    if (gi < 0) return;
+    if (mi >= 0) gs[gi].members.splice(mi, 1);
+    else {
+      const [g] = gs.splice(gi, 1);
+      // the letters that sorted with it keep their place
+      gs.splice(gi, 0, ...g.members.map((m) => ({ head: { letter: m.letter }, members: [] })));
+    }
+    save(gs);
+    setSel(null);
+  };
+  /** Drop a letter just before another, as a letter of its own. */
+  const dropBefore = (letter: string, target: string) => {
+    if (letter === target) return;
+    const gs = clone();
+    const { gi, mi } = where(letter);
+    if (gi < 0) return;
+    let moved: { head: AlphabetLetter; members: AlphabetLetter[] };
+    if (mi >= 0) moved = { head: { letter: gs[gi].members.splice(mi, 1)[0].letter }, members: [] };
+    else moved = gs.splice(gi, 1)[0];
+    const ti = gs.findIndex((g) => g.head.letter === target || g.members.some((m) => m.letter === target));
+    gs.splice(ti < 0 ? gs.length : ti, 0, moved);
+    save(gs);
+  };
+  const add = () => {
+    const l = adding.trim().toLowerCase().normalize('NFC');
+    if (!l || alpha.some((a) => a.letter === l)) return setAdding('');
+    save([...clone(), { head: { letter: l }, members: [] }]);
+    setAdding('');
+  };
+  const spellings = [...new Set(lang.orthography.entries.map((e) => (e.spelling ?? '').toLowerCase().normalize('NFC')).filter(Boolean))];
+  const unplaced = spellings.filter((x) => !alpha.some((a) => a.letter === x));
+  const sample = dictionaryEntries(lang).slice(0, 12).map((e) => e.spelling);
+  const chip = (l: AlphabetLetter, member: boolean) => (
+    <button
+      key={l.letter}
+      type="button"
+      draggable
+      onDragStart={() => setDrag(l.letter)}
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => {
+        e.preventDefault();
+        if (drag) dropBefore(drag, l.letter);
+        setDrag(null);
+      }}
+      className={'alpha-chip lang' + (member ? ' member' : '') + (sel === l.letter ? ' on' : '')}
+      onClick={() => setSel(sel === l.letter ? null : l.letter)}
+      aria-pressed={sel === l.letter}
+      title={member ? `Sorts with ${l.sortsWith ?? ''}` : 'Tap to move it, or drag it before another letter'}
+    >
+      {l.letter}
+    </button>
+  );
+  const s = sel ? where(sel) : null;
+  return (
+    <div className="stack" aria-label="Alphabet order">
+      <div className="card-head">
+        <div>
+          <h2>Alphabet order</h2>
+          <p className="hint">
+            Words are sorted by this order everywhere: dictionary, search, word lists and the printed dictionary. A letter of two or more characters (sh, au) counts as one letter. Letters in one box sort together
+            (ā with a): words are compared as if they were the same letter, and only a tie puts the first letter first.
+          </p>
+        </div>
+        {own && (
+          <button className="btn ghost sm" onClick={() => update((d) => void delete d.orthography.alphabet)} title="Go back to the order of the spelling list">
+            <RotateCcw /> Reset
+          </button>
+        )}
+      </div>
+      <div className="alpha-row">
+        {groups.map((g) => (
+          <span key={g.head.letter} className={'alpha-group' + (g.members.length ? ' grouped' : '')}>
+            {chip(g.head, false)}
+            {g.members.map((m) => chip({ ...m, sortsWith: g.head.letter }, true))}
+          </span>
+        ))}
+      </div>
+      {sel && s && s.gi >= 0 && (
+        <div className="row">
+          <span className="small">
+            <b className="lang">{sel}</b> {s.mi >= 0 ? `sorts with ${groups[s.gi].head.letter}` : 'has its own place'}
+          </span>
+          <button className="btn sm" onClick={() => move(sel, -1)} aria-label="Move earlier">
+            <ArrowLeft /> Earlier
+          </button>
+          <button className="btn sm" onClick={() => move(sel, 1)} aria-label="Move later">
+            Later <ArrowRight />
+          </button>
+          {s.mi >= 0 ? (
+            <button className="btn sm" onClick={() => ownPlace(sel)}>
+              Give it its own place
+            </button>
+          ) : (
+            s.gi > 0 && (
+              <button className="btn sm" onClick={() => withPrevious(sel)}>
+                Sort with {groups[s.gi - 1].head.letter}
+              </button>
+            )
+          )}
+          <button className="btn ghost sm" onClick={() => remove(sel)} aria-label="Remove from the alphabet">
+            <Trash2 /> Remove
+          </button>
+        </div>
+      )}
+      <div className="row">
+        <input className="input sm lang" style={{ width: 120 }} value={adding} onChange={(e) => setAdding(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} placeholder="e.g. au" aria-label="New letter" />
+        <button className="btn sm" onClick={add} disabled={!adding.trim()}>
+          <Plus /> Add letter
+        </button>
+        {unplaced.length > 0 && (
+          <span className="hint">
+            Not placed (sorted after the rest): {unplaced.map((u) => (
+              <button key={u} className="btn ghost sm lang" style={{ padding: '0 6px', minHeight: 22 }} onClick={() => save([...clone(), { head: { letter: u }, members: [] }])} title="Add to the end">
+                {u}
+              </button>
+            ))}
+          </span>
+        )}
+      </div>
+      {sample.length > 1 && <p className="small muted">Your dictionary begins: <span className="lang">{sample.join(', ')}</span></p>}
+      {!own && defaultAlphabet(lang.orthography).length > 0 && <p className="hint">Made from your spelling list. Any change here saves your own order.</p>}
+    </div>
+  );
+}
+
 function Orthography({ lang }: { lang: LanguageDoc }) {
   const [test, setTest] = useState('');
   const [testIpa, setTestIpa] = useState('');
@@ -396,7 +582,7 @@ function Orthography({ lang }: { lang: LanguageDoc }) {
     });
   return (
     <div className="stack">
-      <p className="hint">The order of this list is your alphabetical order (used to sort the dictionary). Entries can be sequences, like a sound pair with one letter.</p>
+      <p className="hint">How each sound is written. Entries can be sequences, like a sound pair with one letter. The alphabet order is set below.</p>
       {missing.length > 0 && (
         <div className="banner">
           No spelling for {missing.map((m) => m.ipa).join(', ')}
@@ -448,6 +634,8 @@ function Orthography({ lang }: { lang: LanguageDoc }) {
       <button className="btn sm" style={{ alignSelf: 'flex-start' }} onClick={() => update((d) => void d.orthography.entries.push({ ipa: '', spelling: '' }))}>
         <Plus /> Add spelling rule
       </button>
+      <div className="divider" />
+      <AlphabetOrder lang={lang} />
       <div className="fields">
         <Field label="Try spelling → sounds">
           <input className="input lang" value={test} onChange={(e) => setTest(e.target.value)} placeholder="type a word" />

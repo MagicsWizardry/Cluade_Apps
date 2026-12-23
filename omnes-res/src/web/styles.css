@@ -1676,3 +1676,42 @@ ul.tree ul > li::before {
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
+
+/* alphabet order */
+.alpha-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.alpha-group {
+  display: inline-flex;
+  gap: 2px;
+  border-radius: 10px;
+}
+.alpha-group.grouped {
+  padding: 2px;
+  border: 1px solid var(--line);
+  background: var(--bg-2, transparent);
+}
+.alpha-chip {
+  min-width: 34px;
+  height: 34px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card, #fff);
+  color: inherit;
+  font-size: 1.05rem;
+  cursor: grab;
+}
+.alpha-chip.member {
+  min-width: 28px;
+  height: 28px;
+  margin-top: 3px;
+  font-size: 0.95rem;
+  color: var(--text-2, inherit);
+}
+.alpha-chip.on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent);
+}

@@ -1,5 +1,5 @@
 /** Spelling ↔ sound conversion and alphabetical order. */
-import type { LanguageDoc, Orthography } from './types';
+import type { AlphabetLetter, LanguageDoc, Orthography } from './types';
 
 interface OrthoIndex {
   byIpa: { ipa: string; spelling: string }[];
@@ -97,23 +97,97 @@ export function read(text: string, o: Orthography): ReadResult {
   return { ipa, unknown };
 }
 
-/** Sort key following the language's own alphabet order. */
+const normLetter = (x: string) => x.toLowerCase().normalize('NFC');
+/** A letter without its marks: ā → a, ou stays ou. */
+const bare = (x: string) => x.normalize('NFD').replace(/\p{M}/gu, '').normalize('NFC');
+
+/**
+ * The alphabet order the author would start from: the spellings in the order of the spelling list,
+ * each letter once, and a letter with a mark (ā) sorting with its plain letter (a) when that is a letter too.
+ */
+export function defaultAlphabet(o: Orthography): AlphabetLetter[] {
+  const seen = new Set<string>();
+  const letters: string[] = [];
+  for (const e of o.entries) {
+    const l = normLetter(e.spelling ?? '');
+    if (!l || seen.has(l) || /\s/.test(l)) continue;
+    seen.add(l);
+    letters.push(l);
+  }
+  return letters.map((letter) => {
+    const b = bare(letter);
+    return b !== letter && seen.has(b) ? { letter, sortsWith: b } : { letter };
+  });
+}
+
+/** The alphabet in use: the author's own order, else the one made from the spelling list. */
+export const alphabetOf = (o: Orthography): AlphabetLetter[] => (o.alphabet?.length ? o.alphabet : defaultAlphabet(o));
+
+interface Collation {
+  /** letters longest first, with their sort weights */
+  letters: { s: string; primary: number; secondary: number }[];
+}
+const collCache = new WeakMap<Orthography, Collation>();
+
+function collation(o: Orthography): Collation {
+  const hit = collCache.get(o);
+  if (hit) return hit;
+  const alpha = alphabetOf(o).map((a) => ({ letter: normLetter(a.letter), sortsWith: a.sortsWith ? normLetter(a.sortsWith) : undefined }));
+  // A letter's group is the letter it sorts with (followed down a chain), else itself.
+  const listed = new Map(alpha.map((a, i) => [a.letter, i]));
+  const groupOf = (l: string, depth = 0): string => {
+    const a = alpha[listed.get(l)!];
+    return a?.sortsWith && listed.has(a.sortsWith) && a.sortsWith !== l && depth < 8 ? groupOf(a.sortsWith, depth + 1) : l;
+  };
+  const primary = new Map<string, number>();
+  for (const a of alpha) {
+    const g = groupOf(a.letter);
+    if (!primary.has(g)) primary.set(g, primary.size + 1);
+  }
+  const letters: Collation['letters'] = alpha.map((a, i) => ({ s: a.letter, primary: primary.get(groupOf(a.letter))!, secondary: i + 1 }));
+  // Spellings left out of the alphabet: with their plain letter if it's listed, else after everything listed.
+  const extra = primary.size + 1;
+  o.entries.forEach((e, i) => {
+    const l = normLetter(e.spelling ?? '');
+    if (!l || listed.has(l) || letters.some((x) => x.s === l)) return;
+    const b = bare(l);
+    if (listed.has(b)) letters.push({ s: l, primary: primary.get(groupOf(b))!, secondary: 5000 + i });
+    else letters.push({ s: l, primary: extra + i, secondary: 5000 + i });
+  });
+  letters.sort((x, y) => y.s.length - x.s.length);
+  const c = { letters };
+  collCache.set(o, c);
+  return c;
+}
+
+/**
+ * Sort key following the language's own alphabet order. Letters are matched longest first, so "sh"
+ * counts as one letter. Words compare by their letters' places first; letters that sort together
+ * (a and ā) only break a tie after that.
+ */
 export function collationKey(spelling: string, o: Orthography): number[] {
-  const { bySpelling } = index(o);
+  const { letters } = collation(o);
   const s = spelling.toLowerCase().normalize('NFC');
-  const key: number[] = [];
+  const prim: number[] = [];
+  const sec: number[] = [];
   let i = 0;
   outer: while (i < s.length) {
-    for (const e of bySpelling) {
-      if (s.startsWith(e.spelling, i)) {
-        key.push(e.order);
-        i += e.spelling.length;
+    for (const l of letters) {
+      if (s.startsWith(l.s, i)) {
+        prim.push(l.primary + 1);
+        sec.push(l.secondary);
+        i += l.s.length;
         continue outer;
       }
     }
-    key.push(10000 + s.charCodeAt(i++));
+    // not a letter of the alphabet: a marked letter sorts with its plain one, anything else after all letters
+    const ch = s[i++];
+    const b = bare(ch);
+    const base = b !== ch ? letters.find((l) => l.s === b) : undefined;
+    prim.push(base ? base.primary + 1 : 100000 + ch.charCodeAt(0));
+    sec.push(base ? 9000 : 0);
   }
-  return key;
+  return [...prim, 0, ...sec];
 }
 
 export function compareKeys(a: number[], b: number[]): number {

@@ -9,8 +9,9 @@ export function fixture(): LanguageDoc {
   const L = base();
   const g = L.grammar;
   g.categories.find((c) => c.id === 'case')!.values.push({ id: 'loc', name: 'Locative', abbr: 'LOC' });
-  g.categories.find((c) => c.id === 'tense')!.values.push({ id: 'ipf', name: 'Imperfect', abbr: 'IPFV' });
-  for (const c of g.classes.filter((c) => c.posId === 'v')) c.slots[0].rules.push({ id: 'ipf', when: { tense: ['ipf'] }, op: { type: 'suffix', affix: 'ob' } });
+  g.categories.find((c) => c.id === 'tense')!.values.push({ id: 'ipf', name: 'Imperfect', abbr: 'IPFV' }, { id: 'prf', name: 'Perfect', abbr: 'PRF' });
+  for (const c of g.classes.filter((c) => c.posId === 'v'))
+    c.slots[0].rules.push({ id: 'ipf', when: { tense: ['ipf'] }, op: { type: 'suffix', affix: 'ob' } }, { id: 'prf', when: { tense: ['prf'] }, op: { type: 'suffix', affix: 'ev' } });
   const n1 = g.classes.find((c) => c.id === 'n1')!;
   n1.slots[0].rules.push({ id: 'loc', when: { case: ['loc'] }, op: { type: 'suffix', affix: 'bon' } }, { id: 'pl', when: { number: ['pl'] }, op: { type: 'suffix', affix: 'es' } });
   const word = (id: string, lemma: string, posId: string, gloss: string, extra: Partial<Word> = {}): Word => ({

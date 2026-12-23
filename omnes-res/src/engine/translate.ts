@@ -674,6 +674,13 @@ function readingOf(lang: LanguageDoc, r: CheckResult): RClause[] {
 }
 
 const relText = (rel: string) => (rel === 'subject' ? 'the subject' : rel === 'object' ? 'the object' : `“${rel} …”`);
+/** "imperfect (“was walking”)", "perfect (“has walked”)", "simple past (“walked”)". */
+const aspectText = (f: Partial<VerbFeatures>) => {
+  const past = f.tense === 'past';
+  if (f.aspect === 'progressive') return past ? 'imperfect (“was walking”)' : 'ongoing (“is walking”)';
+  if (f.aspect === 'perfect') return past ? 'pluperfect (“had walked”)' : 'perfect (“has walked”)';
+  return past ? 'simple past (“walked”)' : f.tense === 'future' ? 'simple future (“will walk”)' : 'simple present (“walks”)';
+};
 const tenseText = (f: Partial<VerbFeatures>) =>
   [f.tense === 'future' ? 'future' : f.tense === 'past' ? 'past' : 'present', f.aspect === 'perfect' ? 'perfect' : '', f.voice === 'passive' ? 'passive' : ''].filter(Boolean).join(' ');
 
@@ -691,6 +698,7 @@ export function checkEnglish(lang: LanguageDoc, r: CheckResult, english: string)
   const sp = (tok: number) => r.tokens[tok].text;
   const gl = (id: ID) => primaryGloss(ctx.byId.get(id)!);
   const usedE = new Set<EnglishClauseReading>();
+  const progressive = lang.grammar.categories.some((c) => c.values.some((v) => ['imperfect', 'progressive'].includes(valueMeans(c, v.id) ?? '')));
   for (const rc of R) {
     if (!rc.verbId) continue;
     // the English clause with the same verb, else the one in the same place
@@ -714,12 +722,23 @@ export function checkEnglish(lang: LanguageDoc, r: CheckResult, english: string)
     const ef = ec.verb!.features;
     const rf = rc.features!;
     const sub = !!rc.kind || ec !== E[0];
-    if (ef.tense && rf.mood !== 'infinitive' && ef.mood !== 'conditional' && ef.mood !== 'subjunctive' && ef.tense !== rf.tense)
+    // "has walked" vs a past form: the perfect message below names both, so the tense one would only confuse.
+    const perfectDiffers = !!ef.aspect && rf.mood !== 'infinitive' && (ef.aspect === 'perfect') !== (rf.aspect === 'perfect');
+    if (!perfectDiffers && ef.tense && rf.mood !== 'infinitive' && ef.mood !== 'conditional' && ef.mood !== 'subjunctive' && ef.tense !== rf.tense)
       out.push({ severity: 'warning', kind: 'english', token: rc.verbTok!, code: `tense:${rc.verbTok}:${ef.tense}`, message: `Your English is in the ${ef.tense} (“${ec.verb!.text}”), but “${sp(rc.verbTok!)}” is ${tenseText(rf)}.` });
     if (ef.voice && ef.voice !== rf.voice)
       out.push({ severity: 'warning', kind: 'english', token: rc.verbTok!, code: `voice:${rc.verbTok}`, message: `Your English is ${ef.voice} (“${ec.verb!.text}”), but “${sp(rc.verbTok!)}” is ${rf.voice}.` });
-    if ((ef.aspect === 'perfect') !== (rf.aspect === 'perfect') && ef.aspect && rf.mood !== 'infinitive')
-      out.push({ severity: 'warning', kind: 'english', token: rc.verbTok!, code: `perfect:${rc.verbTok}`, message: `Your English ${ef.aspect === 'perfect' ? 'is' : 'isn’t'} perfect (“${ec.verb!.text}”), but “${sp(rc.verbTok!)}” ${rf.aspect === 'perfect' ? 'is' : 'isn’t'}.` });
+    if (perfectDiffers)
+      out.push({ severity: 'warning', kind: 'english', token: rc.verbTok!, code: `perfect:${rc.verbTok}`, message: `Your English ${ef.aspect === 'perfect' ? 'is' : 'isn’t'} perfect (“${ec.verb!.text}”), but “${sp(rc.verbTok!)}” is ${aspectText(rf)}.` });
+    // "walked" vs "was walking": only when the language has its own ongoing form, so a plain past isn't nagged.
+    if (progressive && ef.aspect && rf.mood !== 'infinitive' && ef.aspect !== 'perfect' && rf.aspect !== 'perfect' && (ef.aspect === 'progressive') !== (rf.aspect === 'progressive'))
+      out.push({
+        severity: 'warning',
+        kind: 'english',
+        token: rc.verbTok!,
+        code: `aspect:${rc.verbTok}:${ef.aspect}`,
+        message: `Your English is ${ef.aspect === 'progressive' ? 'ongoing' : 'not ongoing'} (“${ec.verb!.text}”), but “${sp(rc.verbTok!)}” is ${aspectText(rf)}.`,
+      });
     if (!sub && ef.mood === 'conditional' && rf.mood !== 'conditional')
       out.push({ severity: 'warning', kind: 'english', token: rc.verbTok!, code: `mood:${rc.verbTok}`, message: `Your English says “would”, but “${sp(rc.verbTok!)}” isn’t conditional.` });
     // the subject's person and number, when the English has a pronoun or the sentence has none

@@ -59,8 +59,17 @@ export interface OrthoEntry {
 }
 
 export interface Orthography {
-  /** Order of entries is the alphabetical (collation) order. */
+  /** Sound ↔ spelling. Without an `alphabet`, the order of entries is the alphabetical order. */
   entries: OrthoEntry[];
+  /** The author's own alphabet order. Letters not listed sort after the listed ones. */
+  alphabet?: AlphabetLetter[];
+}
+
+/** One letter of the alphabet order: a single character or a sequence like "sh" that counts as one letter. */
+export interface AlphabetLetter {
+  letter: string;
+  /** Sorts together with this letter (ā with a); words that tie are then ordered by the letters' places. */
+  sortsWith?: string;
 }
 
 // ------------------------------------------------------------------ grammar
