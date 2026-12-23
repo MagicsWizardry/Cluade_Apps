@@ -226,6 +226,23 @@ export function englishVerb(gloss: string, f: VerbFeatures & { negative?: boolea
  * The English pronoun for a pronoun's form: person, number and gender from its values ("1", "PL", "F"),
  * subject or object form. Undefined when the word doesn't inflect for person.
  */
+/** my, your, his, her, its, our, their: a pronoun's form said as an owner. */
+export function englishPossessive(lang: LanguageDoc, b: Bundle | undefined): string | undefined {
+  const p = englishPronoun(lang, b, false);
+  return p ? ({ I: 'my', we: 'our', you: 'your', he: 'his', she: 'her', it: 'its', they: 'their' } as Record<string, string>)[p] : undefined;
+}
+
+/** Whether a category value is masculine, feminine or neuter, by its abbreviation or name (not "First"). */
+export function genderOf(c: Category, vid: ID): 'm' | 'f' | 'n' | undefined {
+  const v = c.values.find((x) => x.id === vid);
+  if (!v) return undefined;
+  const a = v.abbr.toUpperCase();
+  if (a === 'M' || a === 'MASC' || /^masc/i.test(v.name)) return 'm';
+  if (a === 'F' || a === 'FEM' || /^fem/i.test(v.name)) return 'f';
+  if (a === 'N' || a === 'NEUT' || /^neut/i.test(v.name)) return 'n';
+  return undefined;
+}
+
 export function englishPronoun(lang: LanguageDoc, b: Bundle | undefined, asObject: boolean): string | undefined {
   if (!b) return undefined;
   let person: 1 | 2 | 3 | undefined;
@@ -238,10 +255,7 @@ export function englishPronoun(lang: LanguageDoc, b: Bundle | undefined, asObjec
     const np = numberPerson(c, vid);
     if (np.person) person = np.person;
     if (np.plural !== undefined) plural = np.plural;
-    const a = v.abbr.toUpperCase();
-    if (a === 'M' || /^masc/i.test(v.name)) gender = 'm';
-    else if (a === 'F' || /^fem/i.test(v.name)) gender = 'f';
-    else if (a === 'N' || /^neut/i.test(v.name)) gender = 'n';
+    if (np.person === undefined && np.plural === undefined) gender = genderOf(c, vid) ?? gender;
   }
   if (!person) return undefined;
   if (person === 1) return plural ? (asObject ? 'us' : 'we') : asObject ? 'me' : 'I';
@@ -282,7 +296,8 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
   const wordAt = (i: number) => (toks[i]?.wordId ? ctx.byId.get(toks[i].wordId!) : undefined);
   const linksTo = (i: number, type?: string) => r.links.filter((l) => l.to === i && (!type || l.type === type));
   const linkFrom = (i: number, type?: string) => r.links.find((l) => l.from === i && (!type || l.type === type) && !l.shared);
-  const isPronoun = (w?: Word) => !!w && /pronoun|^pron/i.test(lang.grammar.partsOfSpeech.find((p) => p.id === w.posId)?.name ?? '');
+  const pronPos = new Set(pronounPos(lang).map((p) => p.id));
+  const isPronoun = (w?: Word) => !!w && pronPos.has(w.posId);
   const used = new Set<number>();
   const question = toks.some((t) => t.wordId && t.wordId === syn.question?.particleWordId) || /\?\s*$/.test(toks.map((t) => t.text).join(' '));
   const negIdx = toks.findIndex((t) => t.wordId && (t.wordId === syn.negation?.particleWordId || t.wordId === syn.negation?.commandWordId));
@@ -350,9 +365,14 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
     });
     const noun = plural ? pluralOf(base, w) : base;
     const ands = linksTo(i, 'and').map((l) => np(l.from, asObject));
-    const owners = linksTo(i, 'possessor').map((l) => np(l.from));
+    // a pronoun owner is "my", "his"…; others follow: "the house of the man"
+    const ownerLinks = linksTo(i, 'possessor');
+    const possWord = (j: number) => (isPronoun(wordAt(j)) ? englishPossessive(lang, toks[j].bundle) : undefined);
+    const det = ownerLinks.map((l) => possWord(l.from)).find(Boolean);
+    const owners = ownerLinks.filter((l) => !possWord(l.from)).map((l) => np(l.from));
+    for (const l of ownerLinks) if (possWord(l.from)) used.add(l.from);
     const proper = /^[A-Z]/.test(base);
-    let s = [proper ? '' : 'the', ...mods, noun].filter(Boolean).join(' ');
+    let s = [det ?? (proper ? '' : 'the'), ...mods, noun].filter(Boolean).join(' ');
     if (owners.length) s += ' of ' + owners.join(' and ');
     // A relative clause follows its noun: "the mother whom the father praises".
     const rel = r.clauses.findIndex((c) => c.kind === 'relative' && c.head !== undefined && linkFrom(c.head, 'relative')?.to === i);
@@ -602,6 +622,8 @@ export interface EnglishNoun {
   /** subject, object, or the preposition before it */
   rel: string;
   pronoun?: { person: 1 | 2 | 3; plural: boolean };
+  /** "my", "his"…: who owns it */
+  owner?: { text: string; pronoun: { person: 1 | 2 | 3; plural: boolean } };
 }
 export interface EnglishClauseReading {
   joiner?: string;
@@ -876,6 +898,9 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
     }
     if (nouns.length) {
       const n: EnglishNoun = { wordIds: [...new Set(nouns.map((x) => x.wordId!))], text: [prep, det, t.text].filter(Boolean).join(' '), plural: nouns.every((x) => x.plural), rel: prep ?? (verbSeen ? 'object' : 'subject') };
+      const ownerWord = det.split(' ')[0];
+      const POSS: Record<string, { person: 1 | 2 | 3; plural: boolean }> = { my: { person: 1, plural: false }, your: { person: 2, plural: false }, his: { person: 3, plural: false }, her: { person: 3, plural: false }, its: { person: 3, plural: false }, our: { person: 1, plural: true }, their: { person: 3, plural: true } };
+      if (POSS[ownerWord]) n.owner = { text: ownerWord, pronoun: POSS[ownerWord] };
       det = '';
       detAdjs = [];
       // "the house of the man": a possessor, not a phrase of its own
@@ -1164,7 +1189,10 @@ export function englishToConlang(lang: LanguageDoc, english: string): { text: st
     missing.push(...ec.unknown);
     const vId = ec.verb.wordIds[0];
     const subjE = ec.nouns.find((n) => n.rel === 'subject');
-    const person = subjE?.pronoun?.person ?? 3;
+    // a command: no subject and the plain verb ("Sing!", "Don't praise the mother!"), spoken to "you"
+    const vw = ec.verb.text.split(' ');
+    const isCommand = !subjE && !ec.joiner && (vw.length === 1 || (vw[0] === 'do' && vw.length === 2));
+    const person = subjE?.pronoun?.person ?? (isCommand ? 2 : 3);
     const plural = subjE ? (subjE.pronoun?.plural ?? subjE.plural) : false;
     const want: VerbFeatures = { tense: ec.verb.features.tense ?? 'present', aspect: ec.verb.features.aspect ?? 'simple', mood: ec.verb.features.mood ?? 'indicative', voice: ec.verb.features.voice ?? 'active', person, plural };
     // the verb form whose English meaning is closest
@@ -1185,7 +1213,7 @@ export function englishToConlang(lang: LanguageDoc, english: string): { text: st
     }
     const spec: ClauseSpec = { verb: { wordId: vId, bundle: best }, adpositional: [], obliques: [], absolutes: pending };
     // a command: "Don't praise the mother!" (no subject, the plain verb, "do not" / "don't")
-    if (!subjE && ec.verb.text.split(' ')[0] === 'do' && ec.verb.negative) spec.mood = 'command';
+    if (isCommand) spec.mood = 'command';
     // "not": the language's own negation; with none set up, say "not" is missing rather than give the positive sentence
     if (ec.verb.negative) {
       const neg = syn.negation;
@@ -1202,22 +1230,34 @@ export function englishToConlang(lang: LanguageDoc, english: string): { text: st
       if (pw) spec.predicate = { wordId: pw.id, bundle: ec.predicate.kind === 'noun' ? numberFor(pw, !!ec.predicate.plural) : { ...(degree ?? {}) } };
     } else if (ec.predicate) missing.push(ec.predicate.text);
     pending = [];
-    const pronounPhrase = (n: EnglishNoun): PhraseSpec | undefined => {
+    const pronounPhrase = (n: Pick<EnglishNoun, 'pronoun' | 'text'>): PhraseSpec | undefined => {
       const pw = pronounWord;
       if (!pw || !n.pronoun) return undefined;
       const b: Bundle = {};
+      // he / she / it (his, her, its): only a gender category's own values, never "First" for feminine
+      const want = /^(he|him|his)$/.test(n.text) ? 'm' : /^(she|her|hers)$/.test(n.text) ? 'f' : /^(it|its)$/.test(n.text) ? 'n' : undefined;
       for (const c of posCategories(lang, lang.grammar.partsOfSpeech.find((p) => p.id === pw.posId))) {
         const v = c.values.find((x) => {
           const np = numberPerson(c, x.id);
           return np.person === n.pronoun!.person || (np.person === undefined && np.plural === n.pronoun!.plural && np.plural !== undefined);
         });
         if (v) b[c.id] = v.id;
-        // he / she / it
-        const g = /^(he|him)$/.test(n.text) ? /^(M|MASC)/i : /^(she|her)$/.test(n.text) ? /^(F|FEM)/i : undefined;
-        const gv = g && c.values.find((x) => g.test(x.abbr) || g.test(x.name));
+        const gv = want && c.values.find((x) => genderOf(c, x.id) === want);
         if (gv) b[c.id] = gv.id;
       }
       return { wordId: pw.id, bundle: b };
+    };
+    // "my house": a word of its own for "my" if there is one, else the pronoun as owner, else say it's missing
+    const ownerOf = (n: EnglishNoun, p: PhraseSpec) => {
+      if (!n.owner) return;
+      const own = lang.words.find((w) => !notForTranslation(lang, w) && w.meanings.some((m) => cleanGloss(m.gloss).toLowerCase() === n.owner!.text));
+      if (own) {
+        p.modifiers = [...(p.modifiers ?? []), { wordId: own.id, bundle: {} }];
+        return;
+      }
+      const pp = syn.roleMarking.possessor && Object.keys(syn.roleMarking.possessor).length ? pronounPhrase(n.owner) : undefined;
+      if (pp) p.possessor = pp;
+      else missing.push(n.owner.text);
     };
     const phrase = (n: EnglishNoun): PhraseSpec | undefined => {
       const w = n.wordIds[0] && ctx.byId.get(n.wordIds[0]);
@@ -1243,6 +1283,7 @@ export function englishToConlang(lang: LanguageDoc, english: string): { text: st
         continue;
       }
       const p = phrase(n)!;
+      ownerOf(n, p);
       if (n.rel === 'subject') spec.subject = p;
       else if (n.rel === 'object') spec.object = p;
       else if (n.rel === 'than' && syn.comparison && (syn.comparison.wordId || syn.comparison.case)) spec.comparison = p;

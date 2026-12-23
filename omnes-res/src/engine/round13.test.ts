@@ -12,18 +12,18 @@ describe('pronouns', () => {
     expect(resolveSyntax(L).posMap.noun).toEqual(['n', 'ppro']);
   });
   it('are checked: roles and agreement', () => {
-    expect(msgs('e esd puo.')).toEqual([]);
-    expect(msgs('e es puo.')).toContainEqual(expect.stringMatching(/Two subjects/));
-    expect(checkSentence(L, 'e esd put.').issues.some((i) => /agree/.test(i.message))).toBe(true);
+    expect(msgs('e es puo.')).toEqual([]);
+    expect(msgs('e e puo.')).toContainEqual(expect.stringMatching(/Two subjects/));
+    expect(checkSentence(L, 'e es put.').issues.some((i) => /agree/.test(i.message))).toBe(true);
   });
   it('read as I, me, he, she …', () => {
-    expect(en('kor esd put.')).toBe('The boy sees me.');
-    expect(en('es esd put.')).toBe('He sees me.');
+    expect(en('kor es put.')).toBe('The boy sees me.');
+    expect(en('is es put.')).toBe('He sees me.');
     expect(en('e korm puo.')).toBe('I see the boy.');
   });
   it('are built from English, and never dropped', () => {
-    expect(englishToConlang(L, 'The boy sees me.')).toMatchObject({ text: 'Kor esd put.', missing: [] });
-    expect(englishToConlang(L, 'The boy sees her.').text).toBe('Kor esd put.');
+    expect(englishToConlang(L, 'The boy sees me.')).toMatchObject({ text: 'Kor es put.', missing: [] });
+    expect(englishToConlang(L, 'The boy sees her.').text).toBe('Kor as put.');
     expect(englishToConlang(L, 'I see the boy.').text).toBe('E korm puo.');
     // a language with no pronoun word says so
     expect(englishToConlang(plainFixture(), 'The father praises me.').missing).toContain('me');
@@ -47,11 +47,53 @@ describe('words that are a joiner and something else', () => {
 
 describe('saying when a word could mean something else', () => {
   it('lists the other meanings in English, and keeps the author’s pick', () => {
-    const r = checkSentence(L, 'kor esd put.');
-    expect(alternativeEnglish(L, r, 1).map((a) => a.text)).toEqual(expect.arrayContaining(['you', 'him', 'her']));
+    const r = checkSentence(L, 'kor es put.');
+    expect(alternativeEnglish(L, r, 1).map((a) => a.text)).toEqual(expect.arrayContaining(['you', 'it']));
     expect(alternativeEnglish(L, r, 1).map((a) => a.text)).not.toContain('me');
     const you = alternativeEnglish(L, r, 1).find((a) => a.text === 'you')!;
-    expect(en('kor esd put.', { [-2]: you.reading })).toBe('The boy sees you.');
+    expect(en('kor es put.', { [-2]: you.reading })).toBe('The boy sees you.');
+  });
+});
+
+describe('fixes from the Teles test', () => {
+  const H = fixture();
+  H.words.push({ id: 'dom', lemma: 'dom', posId: 'n', classId: 'n1', fixed: { gender: 'f' }, meanings: [{ gloss: 'house' }], tags: [], overrides: {}, stems: {}, origin: { type: 'root' }, created: 0, updated: 0 } as never);
+  it('she, her and it take their own gender, even when a person is called “First”', () => {
+    const F = fixture();
+    const person = F.grammar.categories.find((c) => c.id === 'person')!;
+    person.values.forEach((v, i) => Object.assign(v, { name: ['First', 'Second', 'Third'][i], abbr: ['First', 'Second', 'Third'][i] }));
+    for (const P of [L, F]) {
+      expect(englishToConlang(P, 'She sees the mother.').text).toBe('As materm put.');
+      expect(englishToConlang(P, 'The boy praises her.').text).toBe('Kor as lart.');
+      expect(englishToConlang(P, 'It sees the mother.').text).toBe('Es materm put.');
+      expect(englishToConlang(P, 'He sees the mother.').text).toBe('Is materm put.');
+    }
+  });
+  it('my and his: the pronoun as owner, a word of its own if there is one, else missing', () => {
+    expect(englishToConlang(H, 'My house is good.')).toMatchObject({ text: 'Dom ep bona rit.', missing: [] });
+    expect(englishToConlang(H, 'The mother sees his house.')).toMatchObject({ text: 'Mater domm isp put.', missing: [] });
+    expect(renderEnglish(H, checkSentence(H, 'kor domm isp put.'))).toBe('The boy sees his house.');
+    expect(renderEnglish(H, checkSentence(H, 'kor domm ep put.'))).toBe('The boy sees my house.');
+    const W = fixture();
+    W.words.push(...H.words.filter((w) => w.id === 'dom'), { id: 'mi', lemma: 'mi', posId: 'a', classId: 'adj1', meanings: [{ gloss: 'my' }], tags: [], overrides: {}, stems: {}, origin: { type: 'root' }, created: 0, updated: 0 } as never);
+    expect(englishToConlang(W, 'My house is good.').text).toMatch(/^Dom mia bona rit\.$|^Mia dom bona rit\.$/);
+    const N = fixture();
+    N.words.push(...H.words.filter((w) => w.id === 'dom'));
+    N.grammar.syntax = { ...N.grammar.syntax!, roleMarking: { ...N.grammar.syntax!.roleMarking, possessor: undefined } } as never;
+    expect(englishToConlang(N, 'My house is good.').missing).toContain('my');
+  });
+  it('“you are good”: be takes no object', () => {
+    expect(en('es bono ri.')).toBe('You are good.');
+    expect(checkSentence(L, 'es bona rit.').tokens[0].role).toBe('subject');
+    expect(englishToConlang(L, 'You are good.').text).toBe('Es bono ri.');
+  });
+  it('commands are built with the command form, spoken to “you”', () => {
+    expect(englishToConlang(L, 'Praise!').text).toBe('Lars.');
+    expect(englishToConlang(L, 'Praise the mother!').text).toBe('Materm lars.');
+    const N = fixture();
+    N.grammar.syntax = { ...N.grammar.syntax!, negation: { particleWordId: 'le', commandWordId: 'ler', commandPosition: 'after-verb' } };
+    expect(englishToConlang(N, 'Do not praise!').text).toBe('Lars ler.');
+    expect(englishToConlang(N, 'The boy does not praise.').text).toBe('Kor le lart.');
   });
 });
 
@@ -66,7 +108,7 @@ describe('two different words with the same form', () => {
   it('are settled by the sentence’s own English', () => {
     const ch = settleWithEnglish(B, 'kor balm put.', 'The boy sees the queen.');
     expect(renderEnglish(B, checkSentence(B, 'kor balm put.', ch))).toBe('The boy sees the queen.');
-    expect(settleWithEnglish(B, 'kor esd put.', 'The boy sees me.')).toEqual({});
+    expect(settleWithEnglish(B, 'kor es put.', 'The boy sees me.')).toEqual({});
     expect(corpusLines(B, { body: 'Kor balm put.', translation: 'The boy sees the queen.' })[0].wordIds).toContain('bal2');
   });
 });
@@ -74,7 +116,7 @@ describe('two different words with the same form', () => {
 describe('long sentences', () => {
   it('find the best reading among many pronoun forms, quickly', () => {
     const t0 = Date.now();
-    const r = checkSentence(L, 'es esd materm lart.');
+    const r = checkSentence(L, 'is es materm lart.');
     expect(Date.now() - t0).toBeLessThan(3000);
     expect(r.links).toContainEqual({ from: 0, to: 3, type: 'subject' });
   });
@@ -85,8 +127,8 @@ describe('“than”', () => {
     expect(['good', 'big', 'happy', 'wise', 'beautiful', 'tall'].map(englishComparative)).toEqual(['better', 'bigger', 'happier', 'wiser', 'more beautiful', 'taller']);
   });
   it('reads and builds “better than”', () => {
-    expect(en('kor bonoshi mater kwam est.')).toBe('The boy is better than the mother.');
-    expect(englishToConlang(L, 'The boy is better than the mother.')).toMatchObject({ text: 'Kor bonoshi mater kwam est.', missing: [] });
+    expect(en('kor bonoshi mater kwam rit.')).toBe('The boy is better than the mother.');
+    expect(englishToConlang(L, 'The boy is better than the mother.')).toMatchObject({ text: 'Kor bonoshi mater kwam rit.', missing: [] });
   });
 });
 

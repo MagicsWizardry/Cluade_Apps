@@ -45,6 +45,14 @@ export function fixture(): LanguageDoc {
     word('kor', 'kor', 'n', 'boy', { classId: 'n1', fixed: { gender: 'm' }, kinds: ['person'] }),
     word('pu', 'pu', 'v', 'see', { classId: 'c1', valency: 'transitive' }),
   );
+  // a neuter, a genitive (-p after a vowel… here simply -p) and an imperative (-s): kors = the boy's, pus = see!
+  g.categories.find((c) => c.id === 'gender')!.values.push({ id: 'n', name: 'Neuter', abbr: 'N' });
+  g.categories.find((c) => c.id === 'case')!.values.push({ id: 'gen', name: 'Genitive', abbr: 'GEN', english: { prep: 'of' } });
+  g.categories.find((c) => c.id === 'mood')!.values.push({ id: 'imp', name: 'Imperative', abbr: 'IMP' });
+  g.classes.find((c) => c.id === 'n1')!.slots[0].rules.push({ id: 'gen', when: { case: ['gen'] }, op: { type: 'suffix', affix: 'p' } });
+  for (const c of g.classes.filter((c) => c.posId === 'v')) c.slots.splice(1, 0, { id: 'imp', name: 'imperative', rules: [{ id: 'imp', when: { mood: ['imp'] }, op: { type: 'suffix', affix: 's' } }] });
+  // "to be" is ri- here (rit = is), so that "es" is only ever the pronoun, as in Teles
+  L.words.find((w) => w.id === 'es')!.lemma = 'ri';
   // the dative of si is "sid" (si + d)
   g.classes.find((c) => c.id === 'n1')!.slots[0].rules.find((r) => r.id === 'dat')!.op = { type: 'suffix', affix: 'd' };
   g.syntax = {
@@ -52,20 +60,29 @@ export function fixture(): LanguageDoc {
     connectorWordIds: [...(g.syntax!.connectorWordIds ?? []), 'sid'],
     adposition: 'post',
     comparison: { degree: { deg: 'cmp' }, marking: 'word', wordId: 'yer' },
+    command: { verbBundle: { mood: 'imp' } },
+    roleMarking: { ...g.syntax!.roleMarking, possessor: { case: 'gen' } },
+    genitive: 'after',
   };
   return L;
 }
 
-/** e (I), tu (you), es (he/she/it), plural with -s; the object form is esd for everyone. */
+/**
+ * Like Teles: nominative e (I), es (you), is/as/es (he/she/it); accusative es, es, is/as/es; genitive +p
+ * (ep = my, isp = his); plural +n.
+ */
 function pronounForms(): Record<string, string> {
   const out: Record<string, string> = {};
   for (const person of ['1', '2', '3'])
-    for (const kase of ['nom', 'acc', 'dat', 'ins', 'loc'])
+    for (const kase of ['nom', 'acc', 'gen', 'dat', 'ins'])
       for (const number of ['sg', 'pl'])
-        for (const gender of ['m', 'f']) {
+        for (const gender of ['m', 'f', 'n']) {
           const key = `case=${kase}|gender=${gender}|number=${number}|person=${person}`;
-          const nom = person === '1' ? 'e' : person === '2' ? 'tu' : 'es';
-          out[key] = kase === 'nom' ? nom + (number === 'pl' ? 'n' : '') : kase === 'acc' ? 'esd' : nom + kase;
+          const third = gender === 'm' ? 'is' : gender === 'f' ? 'as' : 'es';
+          const nom = person === '1' ? 'e' : person === '2' ? 'es' : third;
+          const acc = person === '3' ? third : 'es';
+          const stem = kase === 'nom' ? nom : kase === 'acc' ? acc : kase === 'gen' ? nom + 'p' : nom + kase;
+          out[key] = stem + (number === 'pl' ? 'n' : '');
         }
   return out;
 }

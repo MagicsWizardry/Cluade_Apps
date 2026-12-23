@@ -860,6 +860,9 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     });
   } else if (subj.length > 1) issues.push({ severity: 'warning', token: subj[1].tok, message: `Two subjects in one clause. Join them with a word for “and”, or put one in another case.` });
   if (obj.length > 1) issues.push({ severity: 'warning', token: obj[1].tok, message: `Two objects in one clause.` });
+  // "to be" has no object: "es pene rir" is "you are good", not "(it) is … me"
+  const copulaObject = !!v && isCopula(v.word) && obj.length > 0 && !v.word.caseFrame?.object;
+  if (copulaObject) issues.push({ severity: 'warning', token: obj[0].tok, message: `“${words(v!)}” (be) doesn't take an object; this reads more naturally as the subject.` });
   // A clause after "and" with no subject or object of its own shares those of the clause before.
   let sharedSubject: Choice | undefined;
   if (v && !subj.length && cc.shared?.subject) {
@@ -1123,6 +1126,7 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     }
   }
   if (unpairedHelper) penalty += 0.4;
+  if (copulaObject) penalty += 2;
   const hard = issues.reduce((t, x) => t + (x.severity === 'note' ? 0 : WEIGHT[x.severity]), 0) + penalty;
   // where a form can be active or passive, active is the likelier reading
   const score = hard + issues.filter((x) => x.severity === 'note').length * WEIGHT.note + (passive && !pairs.length ? WEIGHT.note * 1.01 : 0);
