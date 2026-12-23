@@ -80,6 +80,35 @@ function SyncIndicator() {
   );
 }
 
+/** An open language changed elsewhere (another browser, a connector) while nothing here is unsaved: load the new version. */
+function FollowChanges() {
+  useEffect(() => {
+    const check = async () => {
+      const { lang, langId, version, saveState, reloadFromServer, toast } = useStore.getState();
+      if (!lang || !langId || saveState !== 'saved' || document.visibilityState !== 'visible') return;
+      try {
+        const r = await fetch(`/api/languages/${langId}/version`, { cache: 'no-store', credentials: 'same-origin' });
+        if (!r.ok) return;
+        const v = ((await r.json()) as { version: number }).version;
+        const now = useStore.getState();
+        if (v > version && now.langId === langId && now.saveState === 'saved') {
+          await reloadFromServer();
+          toast('Updated with a change made elsewhere');
+        }
+      } catch {
+        /* offline: next time */
+      }
+    };
+    const t = setInterval(check, 15_000);
+    window.addEventListener('focus', check);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener('focus', check);
+    };
+  }, []);
+  return null;
+}
+
 function LanguageSwitcher() {
   const projects = useStore((s) => s.projects);
   const loadProjects = useStore((s) => s.loadProjects);
@@ -206,6 +235,7 @@ export function Layout() {
           <SyncIndicator />
         </header>
         <UpdateBar />
+        <FollowChanges />
         <PageErrorBoundary resetKey={loc.pathname}>
           <Outlet />
         </PageErrorBoundary>

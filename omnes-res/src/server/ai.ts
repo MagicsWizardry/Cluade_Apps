@@ -9,7 +9,8 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { DatabaseSync } from 'node:sqlite';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { VERSION } from '../version';
-import { connectedApps, initOAuthTables, oauthTokenValid, revokeApp } from './oauth';
+import { connectedApps, initOAuthTables, oauthCaller, oauthTokenValid, revokeApp } from './oauth';
+import { makeWriteTools, WriteError, type WriteCtx } from './writetools';
 import {
   kindName,
   buildClause, checkSentence, effectiveLemma, fixedInfo, glossText, grammarSummary, inflect, lemmaContext, migrate, paradigm, posCategories, primaryGloss,
@@ -26,7 +27,25 @@ export function initAiTables(db: DatabaseSync) {
   db.exec(`CREATE TABLE IF NOT EXISTS api_tokens (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL UNIQUE, created INTEGER NOT NULL, last_used INTEGER
   )`);
+  const cols = db.prepare('PRAGMA table_info(api_tokens)').all() as { name: string }[];
+  if (!cols.some((c) => c.name === 'can_write')) db.exec('ALTER TABLE api_tokens ADD COLUMN can_write INTEGER NOT NULL DEFAULT 0');
   initOAuthTables(db);
+}
+
+/** Who is calling a tool, and whether they may change things: the browser may; a key or app only with "Allow changes". */
+export interface Caller {
+  canWrite: boolean;
+  via: string;
+}
+export function callerOf(db: DatabaseSync, req: FastifyRequest, cookieAuthed: boolean): Caller {
+  const m = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization ?? '');
+  if (m) {
+    const row = db.prepare('SELECT name, can_write AS w FROM api_tokens WHERE hash = ?').get(hashToken(m[1])) as { name: string; w: number } | undefined;
+    if (row) return { canWrite: !!row.w, via: `connector, key “${row.name}”` };
+    const app = oauthCaller(db, m[1]);
+    if (app) return { canWrite: app.canWrite, via: `connector, ${app.name}` };
+  }
+  return cookieAuthed ? { canWrite: true, via: 'the browser' } : { canWrite: false, via: 'unknown' };
 }
 
 export function tokenValid(db: DatabaseSync, req: FastifyRequest): boolean {
@@ -133,7 +152,9 @@ interface ToolDef {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
-  run: (args: any) => unknown;
+  run: (args: any, ctx: WriteCtx) => unknown;
+  /** changes the language: needs a caller that may write */
+  write?: boolean;
 }
 
 const langProp = { language: { type: 'string', description: 'Language name or id. Optional when there is only one language.' } };
@@ -288,16 +309,19 @@ export function makeTools(db: DatabaseSync): ToolDef[] {
         return { sentence: b.text, ipa: b.ipa, morphemes: b.morphs, gloss: b.gloss, ...(b.errors.length ? { errors: b.errors } : {}) };
       },
     },
+    ...makeWriteTools(db, { load: L.load, findWord }),
   ];
 }
 
-function runTool(tools: ToolDef[], name: string, args: unknown): { ok: boolean; result: unknown } {
+function runTool(tools: ToolDef[], name: string, args: unknown, caller: Caller = { canWrite: false, via: 'unknown' }): { ok: boolean; result: unknown } {
   const t = tools.find((x) => x.name === name);
   if (!t) return { ok: false, result: `Unknown tool ${name}` };
+  if (t.write && !caller.canWrite)
+    return { ok: false, result: 'This key can only read. To let it make changes, turn on “Allow changes” for it under AI & corpus → Connect a model → Access tokens.' };
   try {
-    return { ok: true, result: t.run(args ?? {}) };
+    return { ok: true, result: t.run(args ?? {}, { via: caller.via }) };
   } catch (e) {
-    return { ok: false, result: e instanceof ToolError ? e.message : `Error: ${(e as Error).message}` };
+    return { ok: false, result: e instanceof ToolError || e instanceof WriteError ? e.message : `Error: ${(e as Error).message}` };
   }
 }
 
@@ -306,7 +330,8 @@ const asText = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v, nu
 // ------------------------------------------------------------------ routes
 
 const INSTRUCTIONS =
-  'Tools for writing in constructed languages made with Omnes Res. Start with language_overview. Choose words with lookup, build clauses with build_sentence (it applies word order, case and agreement), and run check_sentence on anything you write before showing it. Never invent words: if a word is missing, say so and suggest an English gloss the author could add.';
+  'Tools for writing in constructed languages made with Omnes Res. Start with language_overview. Choose words with lookup, build clauses with build_sentence (it applies word order, case and agreement), and run check_sentence on anything you write before showing it. Never invent words: if a word is missing, say so and suggest an English gloss the author could add. ' +
+  'Changing things (only when the author asks, and only if their key allows changes): get_grammar shows the grammar as stored; update_grammar, add_word, edit_word, delete_word and convert_infixes change it. Run them with dry_run first for anything bigger than one word and show the author what would change. Each change is kept in History so it can be undone.';
 
 export function registerAi(app: FastifyInstance, db: DatabaseSync, opts: { cookieAuthed: (req: FastifyRequest) => boolean; resourceMetadataUrl?: (req: FastifyRequest) => string }) {
   initAiTables(db);
@@ -314,7 +339,18 @@ export function registerAi(app: FastifyInstance, db: DatabaseSync, opts: { cooki
   const allowed = (req: FastifyRequest) => opts.cookieAuthed(req) || tokenValid(db, req);
 
   // ---- tokens (browser only)
-  app.get('/api/tokens', async () => [...connectedApps(db), ...db.prepare('SELECT id, name, created, last_used AS lastUsed FROM api_tokens ORDER BY created DESC').all()]);
+  app.get('/api/tokens', async () => [
+    ...connectedApps(db),
+    ...(db.prepare('SELECT id, name, created, last_used AS lastUsed, can_write AS w FROM api_tokens ORDER BY created DESC').all() as any[]).map(({ w, ...t }) => ({ ...t, canWrite: !!w })),
+  ]);
+  app.put('/api/tokens/:id', async (req, reply) => {
+    if (!opts.cookieAuthed(req)) return reply.code(403).send({ error: 'Only from the app itself' });
+    const id = (req.params as { id: string }).id;
+    const w = (req.body as { canWrite?: boolean })?.canWrite ? 1 : 0;
+    if (id.startsWith('oauth:')) db.prepare('UPDATE oauth_clients SET can_write = ? WHERE id = ?').run(w, id.slice(6));
+    else db.prepare('UPDATE api_tokens SET can_write = ? WHERE id = ?').run(w, id);
+    return { ok: true };
+  });
   app.post('/api/tokens', async (req) => {
     const { name } = (req.body ?? {}) as { name?: string };
     const token = 'omr_' + randomBytes(24).toString('base64url');
@@ -332,7 +368,7 @@ export function registerAi(app: FastifyInstance, db: DatabaseSync, opts: { cooki
   // ---- plain HTTP tools
   app.get('/api/ai/tools', async () => tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })));
   app.post('/api/ai/tools/:name', async (req, reply) => {
-    const r = runTool(tools, (req.params as { name: string }).name, req.body);
+    const r = runTool(tools, (req.params as { name: string }).name, req.body, callerOf(db, req, opts.cookieAuthed(req)));
     if (!r.ok) return reply.code(400).send({ error: r.result });
     return r.result;
   });
@@ -348,6 +384,7 @@ export function registerAi(app: FastifyInstance, db: DatabaseSync, opts: { cooki
         .send({ error: 'Sign in (OAuth), or send an API token: Authorization: Bearer omr_…' });
     }
     const body = req.body as any;
+    const caller = callerOf(db, req, opts.cookieAuthed(req));
     const handle = (m: any) => {
       if (!m || typeof m !== 'object') return { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid request' } };
       if (m.id === undefined || m.id === null) return null; // notification
@@ -366,9 +403,9 @@ export function registerAi(app: FastifyInstance, db: DatabaseSync, opts: { cooki
         case 'ping':
           return ok({});
         case 'tools/list':
-          return ok({ tools: tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })) });
+          return ok({ tools: tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema, ...(t.write ? { annotations: { readOnlyHint: false, destructiveHint: t.name === 'delete_word' } } : { annotations: { readOnlyHint: true } }) })) });
         case 'tools/call': {
-          const r = runTool(tools, m.params?.name, m.params?.arguments);
+          const r = runTool(tools, m.params?.name, m.params?.arguments, caller);
           return ok({ content: [{ type: 'text', text: asText(r.result) }], isError: !r.ok });
         }
         case 'resources/list':
@@ -458,7 +495,7 @@ export function registerAi(app: FastifyInstance, db: DatabaseSync, opts: { cooki
     const m = getModel();
     if (!m.baseUrl || !m.model) return reply.code(400).send({ error: 'Choose a model under AI & corpus first' });
     const oaTools = tools
-      .filter((t) => t.name !== 'list_languages')
+      .filter((t) => t.name !== 'list_languages' && !t.write)
       .map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.inputSchema } }));
     let overview = '';
     try {

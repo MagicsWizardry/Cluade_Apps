@@ -485,7 +485,7 @@ function LocalAiCard() {
 }
 
 function ConnectCard() {
-  const [tokens, setTokens] = useState<{ id: string; name: string; created: number; lastUsed: number | null }[]>([]);
+  const [tokens, setTokens] = useState<{ id: string; name: string; created: number; lastUsed: number | null; canWrite?: boolean }[]>([]);
   const [fresh, setFresh] = useState<string | null>(null);
   const [name, setName] = useState('');
   const reload = () => api.tokens().then(setTokens, () => {});
@@ -508,7 +508,10 @@ function ConnectCard() {
       </p>
 
       <span className="label">1 · Access tokens</span>
-      <p className="hint">Each device or app gets its own token. Delete one to cut it off.</p>
+      <p className="hint">
+        Each device or app gets its own token. Delete one to cut it off. A token can read your languages; with <b>Allow changes</b> it can also change the grammar and words when you ask (every change is kept in
+        Export &amp; history, so you can restore what was there before).
+      </p>
       <div className="row nowrap">
         <input className="input sm grow" value={name} onChange={(e) => setName(e.target.value)} placeholder="Name, e.g. LM Studio on my PC" />
         <button
@@ -534,6 +537,20 @@ function ConnectCard() {
           <span>
             {t.name} <span className="faint">· {t.lastUsed ? `used ${new Date(t.lastUsed).toLocaleDateString()}` : 'never used'}</span>
           </span>
+          <span className="grow" />
+          <label className="check small" title="Let this token change grammar settings and words, not just read them">
+            <input
+              type="checkbox"
+              checked={!!t.canWrite}
+              aria-label={`Allow changes for ${t.name}`}
+              onChange={(e) => {
+                const on = e.target.checked;
+                setTokens((ts) => ts.map((x) => (x.id === t.id ? { ...x, canWrite: on } : x)));
+                api.setTokenWrite(t.id, on).then(reload, reload);
+              }}
+            />{' '}
+            Allow changes
+          </label>
           <button className="btn ghost icon sm" aria-label="Delete token" onClick={() => api.deleteToken(t.id).then(reload)}>
             <Trash2 />
           </button>

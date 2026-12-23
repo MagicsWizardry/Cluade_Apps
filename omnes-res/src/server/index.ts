@@ -121,6 +121,14 @@ app.post('/api/languages', async (req, reply) => {
   return { id: doc.id, version: 1 };
 });
 
+// cheap check for an open page: has the language changed elsewhere (another device, a connector)?
+app.get('/api/languages/:id/version', async (req, reply) => {
+  const { id } = req.params as { id: string };
+  const r = db.prepare('SELECT version FROM languages WHERE id = ?').get(id) as { version: number } | undefined;
+  if (!r) return reply.code(404).send({ error: 'Language not found' });
+  return { version: r.version };
+});
+
 app.get('/api/languages/:id', async (req, reply) => {
   const { id } = req.params as { id: string };
   const r = db.prepare('SELECT * FROM languages WHERE id = ?').get(id) as unknown as LangRow | undefined;

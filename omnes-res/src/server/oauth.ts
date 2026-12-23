@@ -4,7 +4,8 @@
 //   - dynamic client registration: POST /oauth/register
 //   - consent: GET/POST /oauth/authorize (password login if needed, then Allow / Deny)
 //   - tokens: POST /oauth/token (authorization code + PKCE S256, refresh tokens that rotate)
-// A connector's access token reaches exactly what an API token does: read-only tools and checks.
+// A connector's access token reaches exactly what an API token does: the read tools and checks, and the
+// write tools only once the author turns on "Allow changes" for that app.
 // Sign-in only works when OMNES_PASSWORD is set, so a stranger can't approve themselves.
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -26,6 +27,16 @@ export function initOAuthTables(db: DatabaseSync) {
     id TEXT PRIMARY KEY, client_id TEXT NOT NULL, access_hash TEXT NOT NULL UNIQUE, access_expires INTEGER NOT NULL,
     refresh_hash TEXT NOT NULL UNIQUE, refresh_expires INTEGER NOT NULL, created INTEGER NOT NULL, last_used INTEGER
   )`);
+  const cols = db.prepare('PRAGMA table_info(oauth_clients)').all() as { name: string }[];
+  if (!cols.some((c) => c.name === 'can_write')) db.exec('ALTER TABLE oauth_clients ADD COLUMN can_write INTEGER NOT NULL DEFAULT 0');
+}
+
+/** The connected app behind a live access token: its name and whether it may change things. */
+export function oauthCaller(db: DatabaseSync, token: string): { name: string; canWrite: boolean } | undefined {
+  const row = db
+    .prepare('SELECT c.name, c.can_write AS w, t.access_expires AS exp FROM oauth_tokens t JOIN oauth_clients c ON c.id = t.client_id WHERE t.access_hash = ?')
+    .get(sha(token)) as { name: string; w: number; exp: number } | undefined;
+  return row && row.exp >= Date.now() ? { name: row.name, canWrite: !!row.w } : undefined;
 }
 
 /** Is this bearer token a live connector access token? */
@@ -40,11 +51,11 @@ export function oauthTokenValid(db: DatabaseSync, token: string): boolean {
 export function connectedApps(db: DatabaseSync) {
   const rows = db
     .prepare(
-      `SELECT c.id, c.name, MIN(t.created) AS created, MAX(t.last_used) AS lastUsed FROM oauth_clients c
+      `SELECT c.id, c.name, c.can_write AS w, MIN(t.created) AS created, MAX(t.last_used) AS lastUsed FROM oauth_clients c
        JOIN oauth_tokens t ON t.client_id = c.id WHERE t.refresh_expires > ? GROUP BY c.id ORDER BY created DESC`,
     )
-    .all(Date.now()) as { id: string; name: string; created: number; lastUsed: number | null }[];
-  return rows.map((r) => ({ id: 'oauth:' + r.id, name: `${r.name} (connected app)`, created: r.created, lastUsed: r.lastUsed }));
+    .all(Date.now()) as { id: string; name: string; w: number; created: number; lastUsed: number | null }[];
+  return rows.map((r) => ({ id: 'oauth:' + r.id, name: `${r.name} (connected app)`, created: r.created, lastUsed: r.lastUsed, canWrite: !!r.w }));
 }
 
 export function revokeApp(db: DatabaseSync, id: string) {
