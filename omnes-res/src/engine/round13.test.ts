@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { fixture } from './teles.fixture';
 import { fixture as plainFixture } from './latin.fixture';
-import { alternativeEnglish, checkSentence, englishComparative, englishToConlang, generatePairs, renderEnglish, resolveSyntax } from './index';
+import { alternativeEnglish, checkSentence, corpusLines, settleWithEnglish, englishComparative, englishToConlang, generatePairs, renderEnglish, resolveSyntax } from './index';
 
 const L = fixture();
 const en = (s: string, ch: Record<number, number> = {}) => renderEnglish(L, checkSentence(L, s, ch));
@@ -52,6 +52,22 @@ describe('saying when a word could mean something else', () => {
     expect(alternativeEnglish(L, r, 1).map((a) => a.text)).not.toContain('me');
     const you = alternativeEnglish(L, r, 1).find((a) => a.text === 'you')!;
     expect(en('kor esd put.', { [-2]: you.reading })).toBe('The boy sees you.');
+  });
+});
+
+describe('two different words with the same form', () => {
+  const B = fixture();
+  const n = (id: string, gloss: string, gender: string) => ({ id, lemma: 'bal', posId: 'n', classId: 'n1', fixed: { gender }, meanings: [{ gloss }], tags: [], overrides: {}, stems: {}, origin: { type: 'root' as const }, created: 0, updated: 0 });
+  B.words.push(n('bal1', 'stone', 'm') as never, n('bal2', 'queen', 'f') as never);
+  it('are both kept, and the other is offered', () => {
+    const r = checkSentence(B, 'kor balm put.');
+    expect(alternativeEnglish(B, r, 1).map((a) => a.text)).toContain('queen');
+  });
+  it('are settled by the sentence’s own English', () => {
+    const ch = settleWithEnglish(B, 'kor balm put.', 'The boy sees the queen.');
+    expect(renderEnglish(B, checkSentence(B, 'kor balm put.', ch))).toBe('The boy sees the queen.');
+    expect(settleWithEnglish(B, 'kor esd put.', 'The boy sees me.')).toEqual({});
+    expect(corpusLines(B, { body: 'Kor balm put.', translation: 'The boy sees the queen.' })[0].wordIds).toContain('bal2');
   });
 });
 

@@ -10,7 +10,7 @@
 import { englishBases } from './vocab';
 import { PAST, PAST_PARTICIPLE, PLURALS } from './english';
 import { bundleLabel, lemmaContext, participleDef, posBundles, posCategories, primaryGloss } from './morphology';
-import { absoluteCase, deponentIn, isCopula, pronounPos, buildClause, coordinates, resolveSyntax, wordKind, type CheckResult, type ClauseSpec, type PhraseSpec, type ResolvedSyntax, type SentenceIssue } from './syntax';
+import { checkSentence, absoluteCase, deponentIn, isCopula, pronounPos, buildClause, coordinates, resolveSyntax, wordKind, type CheckResult, type ClauseSpec, type PhraseSpec, type ResolvedSyntax, type SentenceIssue } from './syntax';
 import { spell } from './orthography';
 import { casePrep, valueMeans } from './casemeaning';
 import { notForTranslation, usableFirst } from './tags';
@@ -627,6 +627,31 @@ export function alternativeEnglish(lang: LanguageDoc, r: CheckResult, i: number)
     const text = say(a.wordId, a.bundle);
     if (text && text !== mine && !out.some((o) => o.text === text)) out.push({ text, reading: a.reading });
   }
+  return out;
+}
+
+/**
+ * Let a sentence's own English settle what the conlang leaves open: where a word could be read another way
+ * ("bal" = stone or queen, "esd" = me or you) and only one of the readings appears in the English, pick it.
+ * Returns the choices to check the sentence with; picks the author made stay as they are.
+ */
+export function settleWithEnglish(lang: LanguageDoc, text: string, english: string, choices: Record<number, number> = {}): Record<number, number> {
+  const words = new Set(english.toLowerCase().match(/[a-z']+/g) ?? []);
+  const has = (phrase: string) => {
+    const ws = phrase.toLowerCase().match(/[a-z']+/g) ?? [];
+    return ws.length > 0 && ws.every((w) => words.has(w));
+  };
+  const out = { ...choices };
+  const r = checkSentence(lang, text, choices);
+  r.tokens.forEach((t, i) => {
+    if (out[-(i + 1)] !== undefined || !t.wordId) return;
+    const alts = alternativeEnglish(lang, r, i);
+    if (!alts.length) return;
+    const mine = formEnglish(lang, t.wordId, t.bundle ?? {}, t.role === 'object' || t.role === 'indirect');
+    if (has(mine)) return;
+    const fit = alts.filter((a) => has(a.text));
+    if (fit.length === 1) out[-(i + 1)] = fit[0].reading;
+  });
   return out;
 }
 

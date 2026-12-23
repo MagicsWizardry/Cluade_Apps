@@ -14,7 +14,7 @@ import { makeWriteTools, WriteError, type WriteCtx } from './writetools';
 import {
   kindName,
   buildClause, checkSentence, effectiveLemma, fixedInfo, glossText, grammarSummary, inflect, lemmaContext, migrate, paradigm, posCategories, primaryGloss,
-  readingLabel, searchDictionary, spell, bundleLabel, usableFirst, alternativeEnglish, formEnglish, renderEnglish,
+  readingLabel, searchDictionary, spell, bundleLabel, usableFirst, alternativeEnglish, formEnglish, renderEnglish, settleWithEnglish,
   type Bundle, type ClauseSpec, type LanguageDoc, type PhraseSpec, type Word,
 } from '../engine';
 
@@ -269,10 +269,10 @@ export function makeTools(db: DatabaseSync): ToolDef[] {
     {
       name: 'check_sentence',
       description: 'Check a sentence against the dictionary and grammar: unknown words, word order, case, agreement. Returns problems with suggested corrections, a gloss, how it reads in English, and where it could be read another way (readings, couldAlsoBe). Always check sentences before giving them to the user, and mention any couldAlsoBe that matters.',
-      inputSchema: { type: 'object', properties: { ...langProp, text: { type: 'string' } }, required: ['text'] },
+      inputSchema: { type: 'object', properties: { ...langProp, text: { type: 'string' }, english: { type: 'string', description: 'What the sentence should mean, in English (optional). Settles words that could be read more than one way.' } }, required: ['text'] },
       run: (a) => {
         const lang = L.load(a.language);
-        const r = checkSentence(lang, String(a.text));
+        const r = checkSentence(lang, String(a.text), a.english ? settleWithEnglish(lang, String(a.text), String(a.english)) : {});
         // say where the sentence could be read another way, so the model can ask or reword instead of guessing
         const couldAlsoBe = r.tokens.flatMap((t, i) => {
           const alts = alternativeEnglish(lang, r, i);

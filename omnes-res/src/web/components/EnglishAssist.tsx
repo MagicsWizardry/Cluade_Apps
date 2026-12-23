@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { AlertTriangle, Check, Languages, Undo2 } from 'lucide-react';
-import { checkEnglish, checkSentence, englishToConlang, intentionKey, renderEnglish, type EnglishIssue, type Text } from '../../engine';
+import { checkEnglish, settleWithEnglish, checkSentence, englishToConlang, intentionKey, renderEnglish, type EnglishIssue, type Text } from '../../engine';
 import { useLang } from '../store';
 import { useDebounced } from './ui';
 
@@ -38,8 +38,10 @@ export function useEnglishPairs(text: Text): EnglishPair[] {
     const es = sentenceSpans(tr);
     const paired = cs.length === es.length;
     return cs.map((c, i) => {
-      const r = checkSentence(lang, c.text, text.parseChoices?.[c.text]);
       const english = paired ? es[i] : undefined;
+      // the free translation settles words the sentence leaves open, unless the author picked
+      const own = text.parseChoices?.[c.text];
+      const r = checkSentence(lang, c.text, english ? settleWithEnglish(lang, c.text, english.text, own) : own);
       return { conlang: c.text, english, rendered: renderEnglish(lang, r), issues: english ? checkEnglish(lang, r, english.text) : [] };
     });
   }, [lang, body, tr, text.parseChoices]);

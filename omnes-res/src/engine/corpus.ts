@@ -8,6 +8,7 @@ import { expandKinds, fits, requirement, type MeaningRole } from './meanings';
 import { englishClause, englishNP, meaningOf, pronoun, sentenceCase, valueMeanings, type EnglishNP, type ValueMeaning } from './english';
 import { lemmaContext, participleDef, posCategories, primaryGloss } from './morphology';
 import { glossText } from './gloss';
+import { settleWithEnglish } from './translate';
 import { seededRng } from './phonotactics';
 import { buildClause, checkSentence, coordinates, orderRule, resolveSyntax, type ClauseSpec, type PhraseSpec } from './syntax';
 import type { Bundle, Category, CorpusLine, GeneratorSettings, ID, LanguageDoc, SentenceType, Text, Word } from './types';
@@ -380,7 +381,8 @@ export function corpusLines(lang: LanguageDoc, text: Pick<Text, 'body' | 'transl
   return pairs
     .filter(([c]) => c)
     .map(([conlang, english]) => {
-      const r = checkSentence(lang, conlang);
+      // the translation settles words the conlang leaves open ("bal" = stone or queen)
+      const r = checkSentence(lang, conlang, english ? settleWithEnglish(lang, conlang, english) : {});
       return {
         conlang,
         english,
