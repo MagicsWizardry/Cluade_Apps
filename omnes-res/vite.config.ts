@@ -7,5 +7,5 @@ export default defineConfig({
   plugins: [react()],
   build: { outDir: '../../dist/web', emptyOutDir: true, chunkSizeWarningLimit: 1500 },
   server: { port: 5173, proxy: { '/api': 'http://localhost:8080' } },
-  test: { root: '.', include: ['src/**/*.test.ts'] },
+  test: { root: '.', include: ['src/**/*.test.ts', 'desktop/src/**/*.test.ts'] },
 } as any);

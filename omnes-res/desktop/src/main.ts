@@ -9,6 +9,7 @@ import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { autoUpdater } from 'electron-updater';
 import { httpSide, sync, type SyncState } from '../../src/sync/engine';
+import { Reconnect, UpdateFlow } from './policy';
 
 type State = 'off' | 'synced' | 'syncing' | 'offline' | 'signin' | 'error';
 interface Status {
@@ -144,7 +145,10 @@ const remoteSide = () => httpSide(config.server!, 'the server', { authorization:
 let running: Promise<void> | null = null;
 let again = false;
 let seen = { local: 0, remote: 0 };
-const stampOf = async (url: string, headers: Record<string, string> = {}) => ((await (await fetch(url + '/api/sync/stamp', { headers })).json()) as { stamp: number }).stamp;
+const stampOf = async (url: string, headers: Record<string, string> = {}) =>
+  ((await (await fetch(url + '/api/sync/stamp', { headers, signal: AbortSignal.timeout(20_000) })).json()) as { stamp: number }).stamp;
+const reconnect = new Reconnect();
+let retryTimer: NodeJS.Timeout | null = null;
 
 function syncNow(): Promise<void> {
   if (!config.server || !token()) return Promise.resolve();
@@ -155,18 +159,32 @@ function syncNow(): Promise<void> {
   running = (async () => {
     do {
       again = false;
-      setStatus({ state: 'syncing' });
+      // while quietly reconnecting, the status stays as it was
+      if (!reconnect.reconnecting) setStatus({ state: 'syncing' });
       try {
         const res = await sync(localSide(), remoteSide(), syncState);
         syncState = res.state;
         writeJson(files.state, { server: config.server, ...syncState });
         seen = { local: await stampOf(base), remote: await stampOf(config.server!, { authorization: `Bearer ${token()}` }).catch(() => seen.remote) };
         const msg = res.errors.length ? `${res.errors.length} item(s) could not be synced: ${res.errors[0]}` : undefined;
+        reconnect.succeeded();
+        if (retryTimer) clearTimeout(retryTimer);
+        retryTimer = null;
         setStatus({ state: res.errors.length ? 'error' : 'synced', lastSync: Date.now(), message: msg, changed: res.changedLocal });
       } catch (e) {
         const m = (e as Error).message;
         if (/Not signed in/.test(m)) setStatus({ state: 'signin', message: undefined });
-        else setStatus({ state: 'offline', message: `Can’t reach ${config.server}. Your work is safe on this PC and syncs when the server is back.` });
+        else {
+          // a brief drop: try again quietly; only a long outage is shown
+          const d = reconnect.failed(Date.now());
+          if (d.showOffline) setStatus({ state: 'offline', message: `Can’t reach ${config.server}. Your work is safe on this PC and syncs when the server is back.` });
+          else if (status.state === 'syncing') setStatus({ state: status.lastSync ? 'synced' : 'syncing', message: 'Reconnecting…' });
+          if (retryTimer) clearTimeout(retryTimer);
+          retryTimer = setTimeout(() => {
+            retryTimer = null;
+            void syncNow();
+          }, d.retryIn);
+        }
       }
     } while (again);
   })().finally(() => (running = null));
@@ -194,7 +212,7 @@ function startSyncLoop() {
     try {
       if ((await stampOf(config.server, { authorization: `Bearer ${token()}` })) !== seen.remote) syncNow();
     } catch {
-      if (status.state !== 'offline') syncNow();
+      if (!retryTimer) void syncNow();
     }
   }, 30_000);
   setInterval(() => status.state !== 'signin' && syncNow(), SYNC_EVERY);
@@ -302,21 +320,77 @@ else {
     if (SMOKE) return smoke();
     void syncNow();
     startSyncLoop();
-    if (app.isPackaged) {
-      autoUpdater.autoInstallOnAppQuit = true;
-      const check = () => autoUpdater.checkForUpdates().catch(() => {});
-      setTimeout(check, 15_000);
-      setInterval(check, 6 * 3600_000);
-    }
+    if (app.isPackaged) startUpdates();
   });
 }
 
 app.on('window-all-closed', () => app.quit());
 
+// ----------------------------------------------------------------- updates
+
+const updates = new UpdateFlow();
+
+/** Stop the engine and wait for it, so the installer can replace its files. */
+function stopEngine(): Promise<void> {
+  quitting = true;
+  return new Promise((res) => {
+    if (!server || server.exitCode !== null) return res();
+    const t = setTimeout(res, 5_000);
+    server.once('exit', () => {
+      clearTimeout(t);
+      res();
+    });
+    server.kill();
+  });
+}
+
+/** The last sync, then the engine stops and the update installs. With `reopen`, the app starts again afterwards. */
+async function installUpdate(reopen: boolean) {
+  finalDone = true;
+  quitting = true;
+  try {
+    if (config.server && token() && base && (await stampOf(base)) !== seen.local) await Promise.race([syncNow(), new Promise((r) => setTimeout(r, 8_000))]);
+  } catch {}
+  await stopEngine();
+  autoUpdater.quitAndInstall(true, reopen);
+}
+
+function startUpdates() {
+  // the app installs only when the person says so, or when they close it: never by itself
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = false;
+  autoUpdater.on('update-downloaded', async (info) => {
+    if (!updates.downloaded(info.version)) return;
+    const opts = {
+      type: 'info' as const,
+      title: 'Update ready',
+      message: `Omnes Res ${info.version} is ready to install.`,
+      detail: 'Restart now to update, or choose Later and it installs the next time you close Omnes Res.',
+      buttons: ['Restart now', 'Later'],
+      defaultId: 0,
+      cancelId: 1,
+      noLink: true,
+    };
+    const r = win ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts);
+    if (updates.choose(r.response === 0 ? 'now' : 'later') === 'restart') void installUpdate(true);
+  });
+  // problems checking or downloading never show as the server being down
+  autoUpdater.on('error', () => {});
+  const check = () => autoUpdater.checkForUpdates().catch(() => {});
+  check();
+  setInterval(check, 6 * 3600_000);
+}
+
 // a last sync on the way out, so edits made just before closing reach the server
 let finalDone = false;
 app.on('before-quit', (e) => {
   quitting = true;
+  // an update waiting ("Later", or no answer yet): install it quietly now, without reopening
+  if (!finalDone && !SMOKE && updates.onClose() === 'install') {
+    e.preventDefault();
+    void installUpdate(false);
+    return;
+  }
   if (finalDone || SMOKE || !config.server || !token() || !base) return;
   e.preventDefault();
   finalDone = true;
