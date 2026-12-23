@@ -135,6 +135,8 @@ export interface PartOfSpeech {
   layoutClassInTitle?: boolean;
   /** Verbs: participles, part of each verb and declined like an adjective. */
   participles?: ParticipleDef[];
+  /** Forms made of two words: a participle and a helper word (Latin "amatus est"). */
+  helperForms?: HelperForm[];
 }
 
 /** Forms tables: down the side, across the top, stacked blocks inside a table, or one table each. */
@@ -145,7 +147,28 @@ export type LayoutPlace = 'rows' | 'cols' | 'blocks' | 'tables';
  * named stem) with a marker, then declined with an adjective class. {X} in the marker is the
  * conjugation's vowel, {V} the verb's base vowel.
  */
+/** A form made of a participle and a helper word ("to be"), for the cells it covers. */
+export interface HelperForm {
+  id: ID;
+  name: string;
+  /** the cells it makes: category → values (e.g. voice = passive, tense = perfect) */
+  when: Record<ID, ID[]>;
+  /** the participle (from this part of speech's participles) */
+  participleId: ID;
+  /** the helper word, from the dictionary */
+  helperWordId: ID;
+  /** the helper's own values that don't come from the cell, e.g. tense = present */
+  helperFixed?: Bundle;
+}
+
+/** What a verbal form is: a participle, a gerund (verbal noun), a gerundive (verbal adjective) or a supine. */
+export type VerbalKind = 'participle' | 'gerund' | 'gerundive' | 'supine';
+
 export interface ParticipleDef {
+  /** participle (default), gerund, gerundive or supine */
+  kind?: VerbalKind;
+  /** only these cases exist (gerund: not the nominative; supine: accusative and ablative) */
+  cases?: ID[];
   id: ID;
   name: string;
   /** gloss for the marker, e.g. PTCP.PRS.ACT */
@@ -356,6 +379,10 @@ export interface Syntax {
    * from the clause ("the city having been taken, …"). Missing: on, in the instrumental if there is one.
    */
   absolute?: { enabled: boolean; case: Record<ID, ID>; english?: 'tense' | 'with' };
+  /** the case of the person an impersonal verb affects ("licet mihi": dative) */
+  impersonalCase?: Record<ID, ID>;
+  /** obligation (gerundive + "to be"): the case of who has to do it ("mihi legendum est": dative) */
+  obligationAgentCase?: Record<ID, ID>;
   /** Underlines in glossed sentences: by clause role, or by the values of one category (e.g. case). */
   underline?: { mode: 'off' | 'roles' | 'category'; categoryId?: ID; styles?: Record<string, UnderlineStyle> };
 }
@@ -428,6 +455,12 @@ export interface Word {
   origin: WordOrigin;
   /** Only on the participles the app makes from verbs (never stored): which verb and participle. */
   participleOf?: { verbId: ID; participleId: ID };
+  /** passive forms with active meaning; semi-deponent: only in these tense values */
+  deponent?: boolean | { tense: ID; values: ID[] };
+  /** no subject: only the 3rd person singular ("it rains") */
+  impersonal?: boolean;
+  /** a verb of motion: a supine after it means purpose ("came to watch") */
+  motion?: boolean;
   /** Verbs: whether it takes an object. Used by the sentence builder and generator. */
   valency?: 'intransitive' | 'transitive' | 'ditransitive' | 'either';
   /** Verbs: which case each argument takes, when it differs from the language's usual marking ("help": object = dative). */

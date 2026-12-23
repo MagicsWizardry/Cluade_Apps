@@ -13,6 +13,7 @@ import { applyRules, splitRules } from './rules';
 import { BASE_VOWEL, GENDERED_VOWEL } from './types';
 import { englishParticiple } from './english';
 import type {
+  HelperForm,
   Bundle,
   Category,
   DerivationRule,
@@ -630,6 +631,71 @@ export interface ParadigmCell {
   bundle: Bundle;
   key: string;
   form: FormResult;
+  /** a form of two words: the participle and the helper ("amatus est"); not a single word, so not indexed */
+  helper?: HelperCell;
+}
+
+export interface HelperCell {
+  def: HelperForm;
+  /** both words, as they're written in the table (the participle in its first gender) */
+  ipa: string;
+  participle: { wordId: ID; bundle: Bundle; ipa: string };
+  helper: { wordId: ID; bundle: Bundle; ipa: string };
+  /** the participle in each other gender, for the table ("-a, -um") */
+  otherGenders: string[];
+}
+
+const matchesWhen = (when: Record<ID, ID[]>, b: Bundle) => Object.entries(when).every(([cid, vs]) => !vs?.length || vs.includes(b[cid]));
+
+/** The helper-verb form that makes this cell, if any. */
+export function helperFormFor(lang: LanguageDoc, verb: Word, b: Bundle): HelperForm | undefined {
+  const pos = lang.grammar.partsOfSpeech.find((p) => p.id === verb.posId);
+  return pos?.helperForms?.find((h) => Object.keys(h.when).length && matchesWhen(h.when, b));
+}
+
+/** Person/number values of a category: 3rd person and singular, by name or abbreviation. */
+const isThird = (v?: { abbr: string; name: string }) => !!v && (v.abbr === '3' || /^(third|3rd)/i.test(v.name));
+const isSingular = (v?: { abbr: string; name: string }) => !!v && (v.abbr.toUpperCase() === 'SG' || /^singular/i.test(v.name));
+
+/** An impersonal verb has only its 3rd person singular. */
+export function impersonalCell(lang: LanguageDoc, b: Bundle): boolean {
+  for (const [cid, vid] of Object.entries(b)) {
+    const c = lang.grammar.categories.find((x) => x.id === cid);
+    const v = c?.values.find((x) => x.id === vid);
+    if (!c || !v) continue;
+    if (c.values.some(isThird) && !isThird(v)) return false;
+    if (c.values.some(isSingular) && !isSingular(v)) return false;
+  }
+  return true;
+}
+
+/** The two words of a helper-verb cell: the participle (agreeing with a subject in `agree`) and the helper. */
+export function helperCell(lang: LanguageDoc, verb: Word, def: HelperForm, b: Bundle, c: LemmaContext, agree: Bundle = {}): HelperCell | undefined {
+  const ptcp = c.byId.get(`${verb.id}${PTCP}${def.participleId}`);
+  const helper = c.byId.get(def.helperWordId);
+  if (!ptcp || !helper) return undefined;
+  const ppos = lang.grammar.partsOfSpeech.find((p) => p.id === ptcp.posId);
+  const pcats = posCategories(lang, ppos);
+  const syn = lang.grammar.syntax;
+  const subjCase = syn?.roleMarking?.subject ?? {};
+  // the participle: the subject's case, the cell's number, a gender (the first unless given)
+  const pb: Bundle = {};
+  for (const cat of pcats) {
+    if (agree[cat.id]) pb[cat.id] = agree[cat.id];
+    else if (subjCase[cat.id]) pb[cat.id] = subjCase[cat.id];
+    else if (b[cat.id]) pb[cat.id] = b[cat.id];
+    else pb[cat.id] = cat.values[0]?.id;
+  }
+  // the helper: the cell's values for its own categories, then its fixed values
+  const hpos = lang.grammar.partsOfSpeech.find((p) => p.id === helper.posId);
+  const hb: Bundle = {};
+  for (const cat of posCategories(lang, hpos)) if (b[cat.id]) hb[cat.id] = b[cat.id];
+  Object.assign(hb, def.helperFixed ?? {});
+  const pf = inflect(lang, ptcp, reduceBundle(ppos, pb), c).ipa;
+  const hf = inflect(lang, helper, reduceBundle(hpos, hb), c).ipa;
+  const genderCat = pcats.find((cat) => cat.values.length > 1 && !b[cat.id] && !subjCase[cat.id] && !agree[cat.id]);
+  const otherGenders = genderCat ? genderCat.values.slice(1).map((v) => inflect(lang, ptcp, reduceBundle(ppos, { ...pb, [genderCat.id]: v.id }), c).ipa) : [];
+  return { def, ipa: `${pf} ${hf}`, participle: { wordId: ptcp.id, bundle: pb, ipa: pf }, helper: { wordId: helper.id, bundle: hb, ipa: hf }, otherGenders };
 }
 
 export function paradigm(lang: LanguageDoc, w: Word, ctx?: LemmaContext): ParadigmCell[] {
@@ -638,8 +704,27 @@ export function paradigm(lang: LanguageDoc, w: Word, ctx?: LemmaContext): Paradi
   const c = ctx ?? lemmaContext(lang);
   if (!wordClass(lang, w, c.inv) || cats.length === 0) return [];
   const fixed = fixedValues(lang, w, c);
+  const def = w.participleOf ? participleDef(lang, w) : undefined;
   // key: the inflected categories only (what overrides use); bundle: with the word's fixed values, for agreement.
-  return posBundles(lang, pos).map((b) => ({ bundle: { ...b, ...fixed }, key: bundleKey(b), form: inflect(lang, w, b, c) }));
+  return posBundles(lang, pos)
+    .filter((b) => !w.impersonal || impersonalCell(lang, b))
+    .map((b) => {
+      const cell: ParadigmCell = { bundle: { ...b, ...fixed }, key: bundleKey(b), form: inflect(lang, w, b, c) };
+      // a gerund or supine has only some cases
+      if (def?.cases?.length) {
+        const caseCat = lang.grammar.categories.find((cat) => cat.values.some((v) => def.cases!.includes(v.id)));
+        if (caseCat && b[caseCat.id] && !def.cases.includes(b[caseCat.id])) {
+          const v = caseCat.values.find((x) => x.id === b[caseCat.id]);
+          cell.form = { ...cell.form, missing: true, gap: `The ${def.name} has no ${v?.name.toLowerCase() ?? 'such'} form.`, regular: '' };
+        }
+      }
+      const h = !w.participleOf && helperFormFor(lang, w, b);
+      if (h) {
+        const hc = helperCell(lang, w, h, b, c);
+        if (hc) cell.helper = hc;
+      }
+      return cell;
+    });
 }
 
 // --------------------------------------------------------- change previews

@@ -44,6 +44,8 @@ const LINK_LABEL: Record<ParseLink['type'], string> = {
   and: 'and',
   oblique: 'adv',
   absolute: 'abs',
+  auxiliary: 'aux',
+  agent: 'by',
 };
 
 export const editSyntax = (fn: (s: Draft<Syntax>) => void, key?: string) =>

@@ -10,7 +10,7 @@
 import { englishBases } from './vocab';
 import { PAST, PAST_PARTICIPLE, PLURALS } from './english';
 import { lemmaContext, participleDef, posBundles, primaryGloss } from './morphology';
-import { absoluteCase, buildClause, coordinates, resolveSyntax, wordKind, type CheckResult, type ClauseSpec, type PhraseSpec, type ResolvedSyntax, type SentenceIssue } from './syntax';
+import { absoluteCase, deponentIn, buildClause, coordinates, resolveSyntax, wordKind, type CheckResult, type ClauseSpec, type PhraseSpec, type ResolvedSyntax, type SentenceIssue } from './syntax';
 import { spell } from './orthography';
 import { casePrep, valueMeans } from './casemeaning';
 import type { Bundle, Category, EnglishMeans, ID, LanguageDoc, Word } from './types';
@@ -44,7 +44,7 @@ function numberPerson(c: Category, valueId: ID): { plural?: boolean; person?: 1 
 }
 
 /** What a verb form means in English, from the meanings of its values. */
-export function verbFeatures(lang: LanguageDoc, b: Bundle): VerbFeatures {
+export function verbFeatures(lang: LanguageDoc, b: Bundle, w?: Word): VerbFeatures {
   const f: VerbFeatures = { tense: 'present', aspect: 'simple', mood: 'indicative', voice: 'active' };
   for (const [cid, vid] of Object.entries(b)) {
     const c = lang.grammar.categories.find((x) => x.id === cid);
@@ -90,6 +90,8 @@ export function verbFeatures(lang: LanguageDoc, b: Bundle): VerbFeatures {
         break;
     }
   }
+  // a deponent verb: passive forms, active meaning
+  if (w && f.voice === 'passive' && deponentIn(lang, w, b)) f.voice = 'active';
   return f;
 }
 
@@ -256,6 +258,20 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
     if (w.special === 'relative') return asObject && /^who$/i.test(base) ? 'whom' : base;
     if (isPronoun(w)) return asObject ? OBJ_PRONOUN[base.toLowerCase()] ?? base : base;
     const plural = nounNumber(lang, t.bundle);
+    const wdef = w.participleOf ? participleDef(lang, w) : undefined;
+    if (wdef?.kind === 'gerund' || wdef?.kind === 'supine') return cleanGloss(base);
+    // a gerundive with its noun in place of a gerund and object: "ad urbem capiendam" = for taking the city
+    const gdv = linksTo(i, 'modifier').find((l) => {
+      const mw = wordAt(l.from);
+      return !!mw?.participleOf && participleDef(lang, mw)?.kind === 'gerundive';
+    });
+    if (gdv) {
+      used.add(gdv.from);
+      const gw = wordAt(gdv.from)!;
+      const vw = ctx.byId.get(gw.participleOf!.verbId);
+      const h = head(vw ? primaryGloss(vw) : primaryGloss(gw));
+      return [ingOf(h.head), h.rest, 'the', plural ? pluralOf(base, w) : base].filter(Boolean).join(' ');
+    }
     const mods = linksTo(i, 'modifier').filter((l) => !absPtcp.has(l.from)).map((l) => {
       used.add(l.from);
       const mw = wordAt(l.from);
@@ -291,7 +307,28 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
     used.add(verbTok);
     const v = wordAt(verbTok);
     const vt = toks[verbTok];
-    const f = verbFeatures(lang, vt.bundle ?? {});
+    // obligation: a gerundive with "to be" ("mihi legendum est" = I have to read; "delenda est" = must be destroyed)
+    if (v?.participleOf && participleDef(lang, v)?.kind === 'gerundive') {
+      const aux = r.links.find((l) => l.to === verbTok && l.type === 'auxiliary');
+      if (aux) used.add(aux.from);
+      const tf = verbFeatures(lang, aux ? (toks[aux.from].bundle ?? {}) : {});
+      const past = tf.tense === 'past';
+      const future = tf.tense === 'future';
+      const vw = ctx.byId.get(v.participleOf.verbId);
+      const h = head(vw ? primaryGloss(vw) : primaryGloss(v));
+      const agentL = r.links.find((l) => l.to === verbTok && l.type === 'agent');
+      const subjL = r.links.find((l) => l.to === verbTok && l.type === 'subject');
+      const have = (who: string, plural: boolean) => (future ? 'will have' : past ? 'had' : plural || /^(i|you|we|they)$/i.test(who) ? 'have' : 'has');
+      const j = cl.joiner !== undefined ? cleanGloss(toks[cl.joiner].gloss) : '';
+      if (agentL) {
+        const who = np(agentL.from);
+        const thing = subjL ? np(subjL.from, true) : '';
+        return [j, who, have(who, nounNumber(lang, toks[agentL.from].bundle)), 'to', h.head, h.rest, thing].filter(Boolean).join(' ');
+      }
+      const who = subjL ? np(subjL.from) : 'it';
+      return [j, who, have(who, subjL ? nounNumber(lang, toks[subjL.from].bundle) : false), 'to be', ppOf(h.head, vw), h.rest].filter(Boolean).join(' ');
+    }
+    const f = verbFeatures(lang, vt.bundle ?? {}, v);
     const subjLink = r.links.find((l) => l.to === verbTok && l.type === 'subject');
     const objLinks = r.links.filter((l) => l.to === verbTok && l.type === 'object');
     const intransitive = v?.valency === 'intransitive';
@@ -328,6 +365,11 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
     }
     for (const l of r.links.filter((x) => x.to === verbTok && ['indirect', 'location', 'instrument', 'oblique'].includes(x.type))) {
       if (l.from === relHead) continue;
+      // an impersonal verb's affected person: "it is allowed for the father"
+      if (v?.impersonal && l.type === 'indirect') {
+        tail.push(pp(l.from, 'for'));
+        continue;
+      }
       tail.push(pp(l.from, prepOfBundle(lang, syn, toks[l.from].bundle).prep ?? (l.type === 'indirect' ? 'to' : l.type === 'location' ? 'in' : 'with')));
     }
     // infinitives and accusative + infinitive hang on the verb
@@ -335,7 +377,9 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
       const inf = l.from;
       if (r.clauses.some((c, k) => k !== ci && c.toks.includes(inf))) continue;
       used.add(inf);
-      const iw = wordAt(inf);
+      const iw0 = wordAt(inf);
+      // a supine ("came to watch") says its verb
+      const iw = iw0?.participleOf ? (ctx.byId.get(iw0.participleOf.verbId) ?? iw0) : iw0;
       const isubj = r.links.find((x) => x.to === inf && x.type === 'subject');
       const iobj = r.links.filter((x) => x.to === inf && x.type === 'object');
       const g = iw ? primaryGloss(iw) : `[${toks[inf].text}]`;
@@ -429,7 +473,7 @@ const PRON: Record<string, { person: 1 | 2 | 3; plural: boolean; object?: boolea
 };
 const PREPS = ['in', 'into', 'to', 'toward', 'towards', 'from', 'with', 'of', 'at', 'on', 'onto', 'by', 'for', 'through', 'under', 'over', 'out of', 'by means of', 'about', 'without', 'near', 'behind', 'before', 'after', 'across', 'along', 'around', 'against', 'between', 'among', 'as', 'than', 'upon', 'within', 'inside', 'beside'];
 const JOIN = ['and', 'but', 'or', 'because', 'so that', 'if', 'when', 'while', 'although', 'so', 'then', 'that'];
-const AUX = new Set(['will', 'would', 'may', 'might', 'shall', 'should', 'can', 'could', 'have', 'has', 'had', 'be', 'been', 'being', 'am', 'is', 'are', 'was', 'were', 'do', 'does', 'did', 'not', "n't", 'to']);
+const AUX = new Set(['must', 'ought',  'will', 'would', 'may', 'might', 'shall', 'should', 'can', 'could', 'have', 'has', 'had', 'be', 'been', 'being', 'am', 'is', 'are', 'was', 'were', 'do', 'does', 'did', 'not', "n't", 'to']);
 
 /** Every way the dictionary's words can appear in English, for reading English back. */
 function lexicon(lang: LanguageDoc, syn: ResolvedSyntax): Lex[] {
@@ -625,7 +669,22 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
     const prevDet = i > 0 && (DET.has(toks[i - 1].text) || toks[i - 1].lex.some((l) => l.kind === 'adj'));
     if (verbs.length && !verbSeen && !(nouns.length && (prevDet || prep))) {
       verbSeen = true;
-      const f = featuresFromEnglish(aux, verbs[0].form!);
+      // "has to read": that "to" belongs to the verb, not to a noun after it
+      if (prep === 'to') {
+        // back in its place: "has to be read" (has, to, be), not "has be to"
+        const hv = aux.findIndex((x) => ['have', 'has', 'had'].includes(x));
+        if (hv >= 0) aux.splice(hv + 1, 0, 'to');
+        else aux.push('to');
+        prep = undefined;
+      }
+      // "read" is base, past and past participle at once: the helpers before it say which ("has been read" → participle)
+      const has = (...xs: string[]) => aux.some((x) => xs.includes(x));
+      const pick = (form: Lex['form']) => verbs.find((v) => v.form === form);
+      const chosen =
+        (has('am', 'is', 'are', 'was', 'were', 'be', 'been', 'being', 'have', 'has', 'had') && pick('pp')) ||
+        (has('to', 'will', 'shall', 'would', 'may', 'might', 'must', 'can', 'could', 'should', 'do', 'does', 'did') && pick('base')) ||
+        verbs[0];
+      const f = featuresFromEnglish(aux, chosen.form!);
       cur.verb = { wordIds: [...new Set(verbs.map((v) => v.wordId!))], text: [...aux.filter((a) => a !== 'not'), t.text].join(' '), features: f, negative: aux.includes('not') };
       continue;
     }
@@ -650,7 +709,11 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
 }
 
 function featuresFromEnglish(aux: string[], form: Lex['form']): Partial<VerbFeatures> {
-  const a = aux.filter((x) => x !== 'not');
+  let a = aux.filter((x) => x !== 'not');
+  // "has to", "must": obligation, not the perfect; what follows them decides the rest ("has to be read" → passive)
+  const t = a.indexOf('to');
+  if (t > 0 && ['have', 'has', 'had'].includes(a[t - 1])) a = [...a.slice(0, t - 1), ...a.slice(t + 1)];
+  a = a.filter((x) => x !== 'must' && x !== 'ought');
   const f: Partial<VerbFeatures> = { voice: 'active', aspect: 'simple', mood: 'indicative' };
   const has = (...xs: string[]) => a.some((x) => xs.includes(x));
   if (a.includes('to') && form === 'base' && a.length === 1) f.mood = 'infinitive';
@@ -711,7 +774,7 @@ function readingOf(lang: LanguageDoc, r: CheckResult): RClause[] {
       const t = r.tokens[i];
       if (t.kind !== 'noun' || !t.wordId) continue;
       const l = r.links.find((x) => x.from === i && !x.shared);
-      if (l?.type === 'absolute') continue;
+      if (l?.type === 'absolute' || l?.type === 'agent') continue;
       const pc = prepOfBundle(lang, syn, t.bundle);
       let rel: string;
       if (!l) rel = pc.prep ?? 'other';
@@ -725,17 +788,31 @@ function readingOf(lang: LanguageDoc, r: CheckResult): RClause[] {
       else rel = 'other';
       nouns.push({ tok: i, wordId: t.wordId, rel, plural: nounNumber(lang, t.bundle), caseName: pc.caseName });
     }
-    return [...abs, { verbTok, verbId: vw?.id, features: verbTok !== undefined ? verbFeatures(lang, r.tokens[verbTok].bundle ?? {}) : undefined, nouns, kind: c.kind }];
+    // obligation (gerundive + "to be"): its verb; who has to do it is the subject in English, the thing done the object
+    if (vw?.participleOf && participleDef(lang, vw)?.kind === 'gerundive') {
+      const agent = r.links.find((l) => l.to === verbTok && l.type === 'agent');
+      if (agent) {
+        const t = r.tokens[agent.from];
+        for (const n of nouns) if (n.rel === 'subject') n.rel = 'object';
+        nouns.push({ tok: agent.from, wordId: t.wordId!, rel: 'subject', plural: nounNumber(lang, t.bundle) });
+      }
+      return [...abs, { verbTok, verbId: vw.participleOf.verbId, features: { ...verbFeatures(lang, {}), voice: agent ? 'active' : 'passive' }, nouns, kind: 'obligation' }];
+    }
+    return [...abs, { verbTok, verbId: vw?.id, features: verbTok !== undefined ? verbFeatures(lang, r.tokens[verbTok].bundle ?? {}, vw) : undefined, nouns, kind: c.kind }];
   });
 }
 
 const relText = (rel: string) => (rel === 'subject' ? 'the subject' : rel === 'object' ? 'the object' : `“${rel} …”`);
 /** "imperfect (“was walking”)", "perfect (“has walked”)", "simple past (“walked”)". */
-const aspectText = (f: Partial<VerbFeatures>) => {
+const aspectText = (f: Partial<VerbFeatures>, gloss = 'walk', w?: Word) => {
   const past = f.tense === 'past';
-  if (f.aspect === 'progressive') return past ? 'imperfect (“was walking”)' : 'ongoing (“is walking”)';
-  if (f.aspect === 'perfect') return past ? 'pluperfect (“had walked”)' : 'perfect (“has walked”)';
-  return past ? 'simple past (“walked”)' : f.tense === 'future' ? 'simple future (“will walk”)' : 'simple present (“walks”)';
+  const plural = !!f.plural;
+  const passive = f.voice === 'passive';
+  const v = head(gloss).head || 'walk';
+  const eng = englishVerb(v, { tense: f.tense ?? 'present', aspect: f.aspect ?? 'simple', mood: 'indicative', voice: f.voice ?? 'active', person: 3, plural }, w).words.join(' ');
+  if (f.aspect === 'progressive') return `${past ? 'imperfect' : 'ongoing'} (“${eng}”)`;
+  if (f.aspect === 'perfect') return `${past ? 'pluperfect' : 'perfect'} (“${eng}”)`;
+  return `${past ? 'simple past' : f.tense === 'future' ? 'simple future' : 'simple present'}${passive ? ' passive' : ''} (“${eng}”)`;
 };
 const tenseText = (f: Partial<VerbFeatures>) =>
   [f.tense === 'future' ? 'future' : f.tense === 'past' ? 'past' : 'present', f.aspect === 'perfect' ? 'perfect' : '', f.voice === 'passive' ? 'passive' : ''].filter(Boolean).join(' ');
@@ -783,7 +860,7 @@ export function checkEnglish(lang: LanguageDoc, r: CheckResult, english: string)
     const rf = rc.features!;
     const sub = !!rc.kind || ec !== E[0];
     // an absolute phrase's English is worded freely ("after … had been", "with … taken"): only its word, voice and noun count
-    const abs = rc.kind === 'absolute';
+    const abs = rc.kind === 'absolute' || rc.kind === 'obligation';
     // "has walked" vs a past form: the perfect message below names both, so the tense one would only confuse.
     const perfectDiffers = !abs && !!ef.aspect && rf.mood !== 'infinitive' && (ef.aspect === 'perfect') !== (rf.aspect === 'perfect');
     if (!abs && !perfectDiffers && ef.tense && rf.mood !== 'infinitive' && ef.mood !== 'conditional' && ef.mood !== 'subjunctive' && ef.tense !== rf.tense)
@@ -791,7 +868,7 @@ export function checkEnglish(lang: LanguageDoc, r: CheckResult, english: string)
     if (ef.voice && ef.voice !== rf.voice)
       out.push({ severity: 'warning', kind: 'english', token: rc.verbTok!, code: `voice:${rc.verbTok}`, message: `Your English is ${ef.voice} (“${ec.verb!.text}”), but “${sp(rc.verbTok!)}” is ${rf.voice}.` });
     if (perfectDiffers)
-      out.push({ severity: 'warning', kind: 'english', token: rc.verbTok!, code: `perfect:${rc.verbTok}`, message: `Your English ${ef.aspect === 'perfect' ? 'is' : 'isn’t'} perfect (“${ec.verb!.text}”), but “${sp(rc.verbTok!)}” is ${aspectText(rf)}.` });
+      out.push({ severity: 'warning', kind: 'english', token: rc.verbTok!, code: `perfect:${rc.verbTok}`, message: `Your English ${ef.aspect === 'perfect' ? 'is' : 'isn’t'} perfect (“${ec.verb!.text}”), but “${sp(rc.verbTok!)}” is ${aspectText(rf, gl(rc.verbId!), ctx.byId.get(rc.verbId!))}.` });
     // "walked" vs "was walking": only when the language has its own ongoing form, so a plain past isn't nagged.
     if (!abs && progressive && ef.aspect && rf.mood !== 'infinitive' && ef.aspect !== 'perfect' && rf.aspect !== 'perfect' && (ef.aspect === 'progressive') !== (rf.aspect === 'progressive'))
       out.push({
@@ -799,7 +876,7 @@ export function checkEnglish(lang: LanguageDoc, r: CheckResult, english: string)
         kind: 'english',
         token: rc.verbTok!,
         code: `aspect:${rc.verbTok}:${ef.aspect}`,
-        message: `Your English is ${ef.aspect === 'progressive' ? 'ongoing' : 'not ongoing'} (“${ec.verb!.text}”), but “${sp(rc.verbTok!)}” is ${aspectText(rf)}.`,
+        message: `Your English is ${ef.aspect === 'progressive' ? 'ongoing' : 'not ongoing'} (“${ec.verb!.text}”), but “${sp(rc.verbTok!)}” is ${aspectText(rf, gl(rc.verbId!), ctx.byId.get(rc.verbId!))}.`,
       });
     if (!abs && !sub && ef.mood === 'conditional' && rf.mood !== 'conditional')
       out.push({ severity: 'warning', kind: 'english', token: rc.verbTok!, code: `mood:${rc.verbTok}`, message: `Your English says “would”, but “${sp(rc.verbTok!)}” isn’t conditional.` });
@@ -895,8 +972,12 @@ export function englishToConlang(lang: LanguageDoc, english: string): { text: st
     let best: Bundle = {};
     let bestScore = -1;
     for (const b of posBundles(lang, verbPos)) {
-      const f = verbFeatures(lang, b);
+      const vw = ctx.byId.get(vId);
+      const f = verbFeatures(lang, b, vw);
+      // a deponent verb uses its passive forms
+      const depBonus = vw?.deponent && verbFeatures(lang, b).voice === 'passive' && f.voice === 'active' ? 1 : 0;
       const score =
+        depBonus +
         (f.tense === want.tense ? 4 : 0) + (f.aspect === want.aspect ? 3 : 0) + (f.mood === want.mood ? 3 : 0) + (f.voice === want.voice ? 2 : 0) + (f.person === undefined || f.person === want.person ? 1 : 0) + (f.plural === undefined || f.plural === want.plural ? 1 : 0);
       if (score > bestScore) {
         bestScore = score;

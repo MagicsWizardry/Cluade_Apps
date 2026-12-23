@@ -73,12 +73,12 @@ describe('English intention check', () => {
     expect(messages(walking, 'People are walking in the building.')[0]).toMatch(/present.*past/);
   });
   it('tells walked, was walking and has walked apart', () => {
-    expect(messages(walking, 'People walked in the building.')).toEqual(['Your English is not ongoing (“walked”), but “astobt” is imperfect (“was walking”).']);
+    expect(messages(walking, 'People walked in the building.')).toEqual(['Your English is not ongoing (“walked”), but “astobt” is imperfect (“were walking”).']);
     expect(messages(walking, 'People have walked in the building.')[0]).toMatch(/Your English is perfect \(“have walked”\), but “astobt” is imperfect/);
     const perfect = `${people} ${inBuilding} ${V('ast', 'prf', 'pl')}.`;
     expect(renderEnglish(L, checkSentence(L, perfect))).toBe('The people have walked in the building.');
     expect(messages(perfect, 'People have walked in the building.')).toEqual([]);
-    expect(messages(perfect, 'People were walking in the building.').join(' ')).toMatch(/perfect \(“has walked”\)/);
+    expect(messages(perfect, 'People were walking in the building.').join(' ')).toMatch(/perfect \(“have walked”\)/);
   });
   it('leaves walked vs was walking alone in a language with one plain past', () => {
     const M = fixture();

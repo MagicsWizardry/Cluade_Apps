@@ -6,10 +6,10 @@
  */
 import { englishParticiple } from './english';
 import { describeNoun, describeRequirement, fits, markKey, requirement, type MeaningRole } from './meanings';
-import { bundleLabel, reduceBundle, effectiveLemma, fixedCategoryIds, fixedValues, inflect, lemmaContext, participleDef, posCategories, primaryGloss, type LemmaContext } from './morphology';
+import { bundleLabel, reduceBundle, effectiveLemma, fixedCategoryIds, fixedValues, helperCell, helperFormFor, inflect, lemmaContext, participleDef, posCategories, primaryGloss, type LemmaContext } from './morphology';
 import { glossLines, glossText, type FormEntry } from './gloss';
 import { spell } from './orthography';
-import { casePrep } from './casemeaning';
+import { casePrep, valueMeans } from './casemeaning';
 import { searchDictionary } from './search';
 import type { Bundle, Category, ClauseRole, ID, LanguageDoc, OrderStrength, PartOfSpeech, SentenceType, Syntax, Word } from './types';
 
@@ -294,7 +294,14 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
     if (mood === 'command') vb = { ...vb, ...(syn.command?.verbBundle ?? {}) };
     if (mood === 'question') vb = { ...vb, ...(syn.question?.verbBundle ?? {}) };
     if (spec.negative) vb = { ...vb, ...(syn.negation?.verbBundle ?? {}) };
-    verbWords = [buildWord(lang, ctx, vw, vb, 'verb', errors)];
+    // a form made with a helper ("amata est"): the participle agrees with the subject, then the helper
+    const hdef = helperFormFor(lang, vw, completeBundle(lang, vw, vb));
+    const hc = hdef && helperCell(lang, vw, hdef, completeBundle(lang, vw, vb), ctx, subj ? { ...fixedValues(lang, get(spec.subject!.wordId)!, ctx), ...subj.bundle } : {});
+    if (hc) {
+      const pw = ctx.byId.get(hc.participle.wordId)!;
+      const hw = ctx.byId.get(hc.helper.wordId)!;
+      verbWords = [buildWord(lang, ctx, pw, hc.participle.bundle, 'verb', errors), buildWord(lang, ctx, hw, hc.helper.bundle, 'verb', errors)];
+    } else verbWords = [buildWord(lang, ctx, vw, vb, 'verb', errors)];
     const neg = spec.negative && syn.negation?.particleWordId ? get(syn.negation.particleWordId) : undefined;
     if (neg) {
       const nw = buildWord(lang, ctx, neg, {}, 'particle', errors);
@@ -358,7 +365,7 @@ export interface SentenceIssue {
   meaning?: { key: string; verbId: ID; nounId: ID; role: MeaningRole; marked?: 'wrong' };
 }
 
-export type TokenRole = ClauseRole | 'verb' | 'modifier' | 'adposition' | 'complement' | 'joiner' | 'standard' | 'absolute';
+export type TokenRole = ClauseRole | 'verb' | 'modifier' | 'adposition' | 'complement' | 'joiner' | 'standard' | 'absolute' | 'auxiliary' | 'agent';
 export type IssueKind = 'unknown-word' | 'order' | 'grammar' | 'meaning' | 'english';
 
 export interface CheckedToken {
@@ -380,7 +387,7 @@ export interface CheckedToken {
 export interface ParseLink {
   from: number;
   to: number;
-  type: ClauseRole | 'modifier' | 'adposition' | 'clause' | 'comparison' | 'complement' | 'relative' | 'and' | 'oblique' | 'absolute';
+  type: ClauseRole | 'modifier' | 'adposition' | 'clause' | 'comparison' | 'complement' | 'relative' | 'and' | 'oblique' | 'absolute' | 'auxiliary' | 'agent';
   /** an argument shared with the clause before ("wrote the paper and submitted [it]") */
   shared?: boolean;
 }
@@ -414,6 +421,53 @@ export interface CheckedClause {
 }
 
 type Choice = { tok: number; entry: FormEntry; word: Word; kind: WordKind; bundle: Bundle };
+
+/** Deponent: passive forms that mean active (in every tense, or only in the listed ones). */
+export function deponentIn(lang: LanguageDoc, w: Word, b: Bundle): boolean {
+  const d = w.deponent;
+  if (!d) return false;
+  if (d === true) return true;
+  return !!b[d.tense] && d.values.includes(b[d.tense]);
+}
+
+/** A participle (or gerundive) and the helper word read together as one verb. */
+type HelperPair = { p: Choice; h: Choice; verb: Choice; obligation: boolean };
+
+function pairHelpers(lang: LanguageDoc, ctx: LemmaContext, ch: Choice[]): HelperPair[] {
+  const defs = lang.grammar.partsOfSpeech.flatMap((p) => p.helperForms ?? []);
+  if (!defs.length) return [];
+  const helperIds = new Set(defs.map((d) => d.helperWordId));
+  const out: HelperPair[] = [];
+  for (const h of ch.filter((c) => c.kind === 'verb' && helperIds.has(c.word.id))) {
+    const cands = ch
+      .filter((c) => c.kind === 'adjective' && c.word.participleOf && !out.some((x) => x.p === c))
+      .sort((a, b) => Math.abs(a.tok - h.tok) - Math.abs(b.tok - h.tok));
+    for (const p of cands) {
+      const vw = ctx.byId.get(p.word.participleOf!.verbId);
+      const pdef = participleDef(lang, p.word);
+      if (!vw || !pdef) continue;
+      const vpos = posOf(lang, vw);
+      const fixedOk = (f?: Bundle) => Object.entries(f ?? {}).every(([c, v]) => h.bundle[c] === undefined || h.bundle[c] === v);
+      const d = (vpos?.helperForms ?? []).find((x) => x.helperWordId === h.word.id && x.participleId === pdef.id && fixedOk(x.helperFixed));
+      if (d) {
+        const vb: Bundle = {};
+        for (const cat of posCategories(lang, vpos)) {
+          if (d.when[cat.id]?.length) vb[cat.id] = d.when[cat.id][0];
+          else if (h.bundle[cat.id] !== undefined && !(d.helperFixed && cat.id in d.helperFixed)) vb[cat.id] = h.bundle[cat.id];
+          else if (h.bundle[cat.id] !== undefined) vb[cat.id] = h.bundle[cat.id];
+        }
+        out.push({ p, h, verb: { ...p, word: vw, kind: 'verb', bundle: reduceBundle(vpos, vb) }, obligation: false });
+        break;
+      }
+      if (pdef.kind === 'gerundive') {
+        // "has to be done": the gerundive stands as the verb; its tense and person come from the helper
+        out.push({ p, h, verb: { ...p, kind: 'verb', bundle: { ...p.bundle, ...h.bundle } }, obligation: true });
+        break;
+      }
+    }
+  }
+  return out;
+}
 /** score: all problems; hard: without notes, so readings that differ only in style count as real alternatives */
 type Parse = { ch: Choice[]; issues: SentenceIssue[]; roles: Map<number, TokenRole>; links: ParseLink[]; score: number; hard: number; meanings: Map<number, number> };
 /** The joining word that introduces a clause (its token and word), for clause rules. */
@@ -468,6 +522,19 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   const links: ParseLink[] = [];
   const meanings = new Map<number, number>();
   const name = lang.name;
+  // Two words as one verb: a participle and its helper ("amata est" = has been loved), or a gerundive and
+  // the helper ("delenda est" = must be destroyed). The helper may stand a few words away.
+  const pairs = pairHelpers(lang, ctx, ch);
+  // a reading of the helper that doesn't pair, when another reading would: the pair is the likelier one
+  const helperIds = new Set(lang.grammar.partsOfSpeech.flatMap((p) => (p.helperForms ?? []).map((d) => d.helperWordId)));
+  const unpairedHelper = ch.some((c) => c.kind === 'verb' && helperIds.has(c.word.id) && !pairs.some((x) => x.h.tok === c.tok)) && ch.some((c) => c.kind === 'adjective' && c.word.participleOf && !pairs.some((x) => x.p.tok === c.tok));
+  if (pairs.length) {
+    ch = ch.map((c) => pairs.find((x) => x.p.tok === c.tok)?.verb ?? (pairs.some((x) => x.h.tok === c.tok) ? { ...c, kind: 'other' as WordKind } : c));
+    for (const x of pairs) {
+      roles.set(x.h.tok, 'auxiliary');
+      links.push({ from: x.h.tok, to: x.p.tok, type: 'auxiliary' });
+    }
+  }
   const allVerbs = ch.filter((c) => c.kind === 'verb');
   const nouns = ch.filter((c) => c.kind === 'noun');
   // Verb frames: "say" + accusative + infinitive, "want" + infinitive. The infinitive belongs to the main verb.
@@ -637,6 +704,44 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
       if (v) links.push({ from: n.tok, to: v.tok, type: 'absolute' });
     }
   }
+  // the supine: purpose after a verb of motion ("came to watch"), and "to say" after an adjective ("wonderful to say")
+  for (const n of heads) {
+    if (taken.has(n.tok) || !n.word.participleOf) continue;
+    const d = participleDef(lang, n.word);
+    if (d?.kind !== 'supine') continue;
+    const caseCat = lang.grammar.categories.find((c) => c.values.some((x) => d.cases?.includes(x.id)));
+    const cv = caseCat ? n.bundle[caseCat.id] : undefined;
+    const first = d.cases?.[0];
+    const adj = ch.find((c) => c.kind === 'adjective' && !c.word.participleOf);
+    if (v?.word.motion && (!first || cv === first)) {
+      taken.add(n.tok);
+      roles.set(n.tok, 'complement');
+      links.push({ from: n.tok, to: v.tok, type: 'complement' });
+    } else if (adj && cv && cv !== first) {
+      taken.add(n.tok);
+      roles.set(n.tok, 'complement');
+      links.push({ from: n.tok, to: adj.tok, type: 'complement' });
+    }
+  }
+  // an impersonal verb's affected person ("licet mihi" = it is allowed for me), in its own case
+  if (v?.word.impersonal && syn.impersonalCase && Object.keys(syn.impersonalCase).length) {
+    const af = heads.find((n) => !taken.has(n.tok) && matches(n.bundle, syn.impersonalCase!));
+    if (af) {
+      taken.add(af.tok);
+      roles.set(af.tok, 'indirect');
+      links.push({ from: af.tok, to: v.tok, type: 'indirect' });
+    }
+  }
+  // "mihi legendum est": who has to do it, in its own case
+  const obligation = pairs.find((x) => x.obligation && x.verb.tok === v?.tok);
+  if (obligation && v && syn.obligationAgentCase && Object.keys(syn.obligationAgentCase).length) {
+    const ag = heads.find((n) => !taken.has(n.tok) && matches(n.bundle, syn.obligationAgentCase!));
+    if (ag) {
+      taken.add(ag.tok);
+      roles.set(ag.tok, 'agent');
+      links.push({ from: ag.tok, to: v.tok, type: 'agent' });
+    }
+  }
   for (const n of heads) {
     if (taken.has(n.tok)) continue;
     const r = (['subject', 'object', 'indirect', 'location', 'instrument'] as ClauseRole[]).find((role) => matches(n.bundle, frame[role]));
@@ -667,6 +772,28 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   // Nouns joined by "and" fill one role together.
   const joined = (n: Choice) => cc.coord?.has(n.tok) && ch.some((x) => x.tok === cc.coord!.get(n.tok) && roles.get(x.tok) === roles.get(n.tok));
   for (const n of ch) if (cc.coord?.has(n.tok)) links.push({ from: n.tok, to: cc.coord.get(n.tok)!, type: 'and' });
+  // the participle of a two-word verb agrees with the subject (gender, number, case)
+  for (const x of pairs) {
+    if (!v || x.verb.tok !== v.tok) continue;
+    const s0 = (byRole.get('subject') ?? [])[0] ?? cc.shared?.subject;
+    if (!s0) continue;
+    const pcats = posCategories(lang, posOf(lang, x.p.word));
+    const want: Bundle = {};
+    for (const cat of pcats) {
+      const sv = s0.bundle[cat.id] ?? fixedValues(lang, s0.word, ctx)[cat.id];
+      if (sv !== undefined && x.p.bundle[cat.id] !== undefined && x.p.bundle[cat.id] !== sv) want[cat.id] = sv;
+    }
+    if (Object.keys(want).length) {
+      const fixed = inflect(lang, x.p.word, { ...x.p.bundle, ...want }, ctx);
+      issues.push({
+        severity: 'error',
+        token: x.p.tok,
+        kind: 'grammar',
+        message: `The ${x.obligation ? 'gerundive' : 'participle'} should agree with the subject in ${Object.keys(want).map((c) => lang.grammar.categories.find((k) => k.id === c)?.name.toLowerCase() ?? c).join(' and ')}.`,
+        suggestion: spell(fixed.ipa, lang.orthography),
+      });
+    }
+  }
   const subjAll = byRole.get('subject') ?? [];
   const subj = subjAll.filter((n) => !joined(n));
   const obj = (byRole.get('object') ?? []).filter((n) => !joined(n));
@@ -736,14 +863,20 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   // An intransitive verb with its object case means going somewhere when that case has an English meaning ("to").
   const goal = (o: Choice) => Object.entries(syn.roleMarking.object ?? {}).some(([cid, vid]) => o.bundle[cid] === vid && !!casePrep(lang.grammar.categories.find((c) => c.id === cid)!, vid));
   if (v && obj.length && v.word.valency === 'intransitive' && !goal(obj[0])) issues.push({ severity: 'note', token: obj[0].tok, message: `“${words(v)}” is marked as taking no object.` });
-  if (v && !obj.length && !infV && v.word.valency === 'transitive' && caseLanguage && !unplaced.length) issues.push({ severity: 'note', token: v.tok, message: `“${words(v)}” usually takes an object.` });
+  // a passive verb has no object of its own: "the letter was written"
+  const passive = !!v && Object.entries(v.bundle).some(([cid, vid]) => {
+    const c = lang.grammar.categories.find((x) => x.id === cid);
+    return !!c && valueMeans(c, vid) === 'passive' && !deponentIn(lang, v.word, v.bundle);
+  });
+  if (v && !obj.length && !infV && !passive && !pairs.some((x) => x.obligation && x.verb.tok === v.tok) && v.word.valency === 'transitive' && caseLanguage && !unplaced.length) issues.push({ severity: 'note', token: v.tok, message: `“${words(v)}” usually takes an object.` });
 
   // 3. Clause order: a soft or hard preference.
   const clauseRule = orderRule(syn, 'clause');
   const clauseSev = orderSeverity(clauseRule.strength);
   if (v && clauseSev && syn.wordOrder !== 'free' && caseLanguage) {
     const ownObj = obj.find((o) => ch.includes(o));
-    const pos: Record<string, number | undefined> = { S: subj[0]?.tok, O: ownObj?.tok, V: v.tok };
+    // a two-word verb stands where its helper stands (the participle may come first: "laudata mater est")
+    const pos: Record<string, number | undefined> = { S: subj[0]?.tok, O: ownObj?.tok, V: pairs.find((x) => x.verb.tok === v.tok)?.h.tok ?? v.tok };
     const present = syn.wordOrder.split('').filter((k) => pos[k] !== undefined);
     const actual = [...present].sort((a, b) => pos[a]! - pos[b]!);
     if (present.join('') !== actual.join('')) {
@@ -921,8 +1054,10 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     }
   }
 
+  if (unpairedHelper) penalty += 0.4;
   const hard = issues.reduce((t, x) => t + (x.severity === 'note' ? 0 : WEIGHT[x.severity]), 0) + penalty;
-  const score = hard + issues.filter((x) => x.severity === 'note').length * WEIGHT.note;
+  // where a form can be active or passive, active is the likelier reading
+  const score = hard + issues.filter((x) => x.severity === 'note').length * WEIGHT.note + (passive && !pairs.length ? WEIGHT.note * 1.01 : 0);
   return { ch, issues, roles, links, score, hard, meanings };
 }
 

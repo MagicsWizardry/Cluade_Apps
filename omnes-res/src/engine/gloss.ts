@@ -44,6 +44,8 @@ export function formIndex(lang: LanguageDoc): FormIndex {
     const lemma = effectiveLemma(w, ctx);
     const cells = paradigm(lang, w, ctx);
     for (const c of cells) {
+      // two-word forms ("amatus est") are read from their two words, not as one
+      if (c.helper) continue;
       if (c.form.missing) {
         if (c.form.gap && c.form.regular) gaps.push({ wordId: w.id, ipa: c.form.regular, bundle: c.bundle, key: c.key, morphemes: c.form.morphemes, gap: c.form.gap });
         continue;
