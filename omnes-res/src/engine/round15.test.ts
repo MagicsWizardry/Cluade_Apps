@@ -165,3 +165,40 @@ describe('practice sentences with the new pronouns', () => {
     expect(pairs.filter((p) => /pronoun/i.test(p.english))).toEqual([]);
   }, 120000);
 });
+
+describe('fixes after testing on Teles', () => {
+  const S = fixture();
+  S.words.push({ id: 'dik', lemma: 'dik', posId: 'v', classId: 'c1', valency: 'transitive', complement: { type: 'accInf' }, meanings: [{ gloss: 'say' }], tags: [], overrides: {}, stems: {}, origin: { type: 'root' }, created: 0, updated: 0 } as never);
+  const cases: [string, string][] = [
+    ['The good boy runs.', 'Kor bono gert.'],
+    ['The boy sees the good house.', 'Kor domm bonam put.'],
+    ['This good mother runs.', 'Mater ero bona gert.'],
+    ['The good mother who runs sees the boy.', 'Mater bona, wero gert, korm put.'],
+    ['The mother sees the boy and the father.', 'Mater korm ato paterm put.'],
+    ['The boy and the mother run.', 'Kor ato mater gert.'],
+    ['This and that run.', 'Ero ato aro gert.'],
+    ['The boy says that this mother runs.', 'Kor materm erus gerre dikt.'],
+    ['The boy says that that mother runs.', 'Kor materm arus gerre dikt.'],
+    ['If the boy runs, the mother sings.', 'Sid kor gert, Mater kakt.'],
+  ];
+  for (const [e, want] of cases)
+    it(e, () => {
+      const t = englishToConlang(S, e);
+      expect(t).toMatchObject({ text: want, missing: [] });
+      expect(renderEnglish(S, checkSentence(S, t.text)).replace(/,/g, '')).toBe(e.replace(/,/g, ''));
+    });
+  it('"This is the good house" keeps "good"', () => {
+    expect(englishToConlang(S, 'This is the good house.')).toMatchObject({ text: 'Ero dom bona rit.', missing: [] });
+  });
+  it('a verb not in the dictionary is listed, not an empty answer with nothing said', () => {
+    expect(englishToConlang(S, 'He zorped the mother.')).toMatchObject({ text: '', missing: ['zorped'] });
+  });
+  it('more English forms', () => {
+    expect(['undergo', 'repay', 'overlap', 'reset', 'input', 'output', 'offset', 'up', 'outrun'].map((v) => [englishPast(v), englishPastParticiple(v), englishIng(v)].join('/'))).toEqual([
+      'underwent/undergone/undergoing', 'repaid/repaid/repaying', 'overlapped/overlapped/overlapping', 'reset/reset/resetting', 'input/input/inputting',
+      'output/output/outputting', 'offset/offset/offsetting', 'upped/upped/upping', 'outran/outrun/outrunning',
+    ]);
+    expect(englishThird('undergo')).toBe('undergoes');
+    expect(['stomach', 'monarch', 'grandchild', 'housewife', 'bookshelf', 'werewolf', 'clothes', 'trousers', 'scissors'].map(englishPlural)).toEqual(['stomachs', 'monarchs', 'grandchildren', 'housewives', 'bookshelves', 'werewolves', 'clothes', 'trousers', 'scissors']);
+  });
+});

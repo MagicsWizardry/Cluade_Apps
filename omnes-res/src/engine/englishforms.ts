@@ -36,7 +36,7 @@ export const IRREGULAR_VERBS: Record<string, [string, string]> = Object.fromEntr
 const FINAL_STRESS = new Set(
   `admit commit submit permit omit emit transmit remit acquit outwit befit refit begin forget beget occur recur incur concur deter defer prefer refer confer infer transfer
   regret control patrol compel expel propel repel dispel excel rebel extol distil instil enrol annul abhor allot equip unwrap embed upset forbid imbed abet
-  repel outdo overrun underpin format kidnap`.split(/\s+/).filter(Boolean),
+  repel outdo overrun underpin format kidnap overlap`.split(/\s+/).filter(Boolean),
 );
 
 const vowelGroups = (w: string) => (w.match(/[aeiou]+|y(?![aeiou])/g) ?? []).length;
@@ -46,6 +46,7 @@ const PREFIXES = ['re', 'un', 'over', 'under', 'out', 'mis', 'pre', 'dis', 'co',
 export function doublesFinal(v: string): boolean {
   // "qu" sounds as a consonant: quit, quiz, equip
   const k = v.replace(/qu/g, 'kw');
+  if (/^[aeiou][bdgmnprt]$/.test(k)) return true; // up → upped
   if (!/[^aeiou][aeiou][bcdfgklmnprstvz]$/.test(k) || /(w|x|y)$/.test(k)) return false;
   if (vowelGroups(k) === 1) return true;
   // stressed at the end: admit, begin, and the same with a prefix (readmit, overcommit), not "vomit"
@@ -61,9 +62,18 @@ const ingBase = (v: string) => {
   return v + 'ing';
 };
 
+/** An irregular verb with a prefix: undergo (under + go), repay, reset, input, output, offset. */
+const VERB_PREFIXES = ['under', 'over', 'out', 'with', 'fore', 'mis', 're', 'up', 'in', 'off', 'by'];
+function prefixed(v: string): [string, string] | undefined {
+  for (const p of VERB_PREFIXES) if (v.startsWith(p) && v.length > p.length + 1 && IRREGULAR_VERBS[v.slice(p.length)]) return [p, v.slice(p.length)];
+  return undefined;
+}
+
 /** praise → praised; submit → submitted; visit → visited; panic → panicked; go → went. */
 export function englishPast(v: string): string {
   if (IRREGULAR_VERBS[v]) return IRREGULAR_VERBS[v][0];
+  const px = prefixed(v);
+  if (px) return px[0] + IRREGULAR_VERBS[px[1]][0];
   if (/ee$/.test(v)) return v + 'd';
   if (v.endsWith('e')) return v + 'd';
   if (/[^aeiou]y$/.test(v)) return v.slice(0, -1) + 'ied';
@@ -73,16 +83,22 @@ export function englishPast(v: string): string {
 }
 
 export function englishPastParticiple(v: string): string {
+  const px = !IRREGULAR_VERBS[v] ? prefixed(v) : undefined;
+  if (px) return px[0] + IRREGULAR_VERBS[px[1]][1];
   return IRREGULAR_VERBS[v]?.[1] ?? englishPast(v);
 }
 
 export function englishIng(v: string): string {
-  return ingBase(v);
+  // a prefixed verb doubles as its last part does: outrunning, upsetting, forgetting
+  const px = prefixed(v);
+  return px ? px[0] + ingBase(px[1]) : ingBase(v);
 }
 
 /** Verbs whose -s form adds -es after o: goes, does, echoes, vetoes (but radios, videos). */
 const O_ES = new Set(['go', 'do', 'echo', 'veto', 'torpedo', 'undo', 'redo', 'outdo', 'forgo', 'overdo', 'embargo']);
 export function englishThird(v: string): string {
+  const px = !IRREGULAR_VERBS[v] ? prefixed(v) : undefined;
+  if (px) return px[0] + englishThird(px[1]);
   if (v === 'be') return 'is';
   if (v === 'have') return 'has';
   if (v.endsWith('o')) return O_ES.has(v) ? v + 'es' : v + 's';
@@ -113,6 +129,13 @@ export const IRREGULAR_PLURALS: Record<string, string> = {
   vertex: 'vertices', larva: 'larvae', formula: 'formulae', antenna: 'antennae', genus: 'genera', corpus: 'corpora',
 };
 
+/** -ch said as "k": stomachs, monarchs. */
+const CH_K = new Set(['stomach', 'monarch', 'epoch', 'patriarch', 'matriarch', 'oligarch', 'eunuch', 'loch', 'tech', 'triptych', 'conch']);
+/** Already plural: clothes, trousers, scissors. */
+const PLURAL_ONLY = new Set(['clothes', 'trousers', 'scissors', 'pants', 'jeans', 'shorts', 'pliers', 'tongs', 'binoculars', 'goods', 'thanks', 'riches', 'remains', 'outskirts', 'surroundings', 'belongings', 'savings', 'tweezers', 'pajamas', 'pyjamas', 'spectacles', 'congratulations']);
+/** Irregular endings that also make compounds: grandchild → grandchildren, housewife → housewives. */
+const COMPOUND_ENDS = ['child', 'wife', 'shelf', 'wolf', 'knife', 'life', 'leaf', 'foot', 'tooth', 'mouse', 'goose', 'louse', 'thief', 'half', 'calf', 'loaf', 'self'];
+
 /** Words ending in -man whose plural is -mans (not -men). */
 const MANS = new Set(['human', 'german', 'roman', 'talisman', 'shaman', 'caiman', 'ottoman', 'cayman', 'walkman']);
 
@@ -123,7 +146,11 @@ export function englishPlural(noun: string): string {
   const lower = last.toLowerCase();
   const keepCase = (p: string) => (last[0] === last[0]?.toUpperCase() && last[0] !== last[0]?.toLowerCase() ? p[0].toUpperCase() + p.slice(1) : p);
   let p: string;
-  if (IRREGULAR_PLURALS[lower]) p = keepCase(IRREGULAR_PLURALS[lower]);
+  const compound = !IRREGULAR_PLURALS[lower] && COMPOUND_ENDS.find((e) => lower.endsWith(e) && lower.length > e.length + 2);
+  if (PLURAL_ONLY.has(lower)) p = last;
+  else if (IRREGULAR_PLURALS[lower]) p = keepCase(IRREGULAR_PLURALS[lower]);
+  else if (compound) p = last.slice(0, -compound.length) + IRREGULAR_PLURALS[compound];
+  else if (CH_K.has(lower)) p = last + 's';
   else if (/man$/.test(lower) && !MANS.has(lower)) p = last.slice(0, -3) + 'men';
   else if (/[^aeiou]is$/.test(lower) && lower.length > 4) p = last.slice(0, -2) + 'es'; // crisis → crises
   else if (/(s|x|z|ch|sh)$/.test(lower)) p = last + (/[^aeiou][aeiou]z$/.test(lower.replace(/qu/g, 'kw')) ? 'zes' : 'es');

@@ -159,6 +159,8 @@ export interface PhraseSpec {
   modifiers?: PhraseSpec[];
   /** a noun that owns this one ("the singer's house") */
   possessor?: PhraseSpec;
+  /** nouns joined to this one by "and" ("the boy and the man"), in the same case */
+  and?: PhraseSpec[];
 }
 
 export interface ClauseSpec {
@@ -270,6 +272,20 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
     let words = adjSide === 'before' ? [...mods(false), head] : [head, ...mods(false)];
     words = ptcpSide === 'before' ? [...mods(true), ...words] : [...words, ...mods(true)];
     if (poss) words = (spec.genitive ?? syn.genitive) === 'before' ? [...poss.words, ...words] : [...words, ...poss.words];
+    // "the boy and the man": the others in the same case, joined by the language's "and"
+    if (p.and?.length) {
+      const andW = syn.connectorWordIds.map((id) => ctx.byId.get(id)).find((x): x is Word => !!x && coordinates(x) && x.meanings.some((m) => /^and$/i.test(m.gloss.trim())));
+      for (const o of p.and) {
+        const ow = phrase({ ...o, bundle: { ...(o.bundle ?? {}) } }, role, marking);
+        if (!ow) continue;
+        if (!andW) errors.push('No word for “and” among the words that join clauses');
+        else if (andW.clitic === 'before') {
+          const last = buildWord(lang, ctx, andW, {}, 'particle', errors);
+          ow.words[0] = { ...ow.words[0], spelling: ow.words[0].spelling + last.spelling, ipa: ow.words[0].ipa + last.ipa, gloss: ow.words[0].gloss + '=' + last.gloss };
+        } else words = [...words, buildWord(lang, ctx, andW, {}, 'particle', errors)];
+        words = [...words, ...ow.words];
+      }
+    }
     return { words, bundle };
   };
 
@@ -303,6 +319,12 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
       const v = subj?.bundle[cat] ?? (subj ? syn.nounAgreement[cat] : undefined);
       if (v) vb[cat] = v;
     }
+    // "the boy and the girl run": two subjects make a plural verb
+    if (spec.subject?.and?.length)
+      for (const cat of syn.verbAgreesWith) {
+        const pl = lang.grammar.categories.find((c) => c.id === cat)?.values.find((v) => v.abbr.toUpperCase() === 'PL' || /^plural/i.test(v.name));
+        if (pl) vb[cat] = pl.id;
+      }
     if (mood === 'command') vb = { ...vb, ...(syn.command?.verbBundle ?? {}) };
     if (mood === 'question') vb = { ...vb, ...(syn.question?.verbBundle ?? {}) };
     if (spec.negative) vb = { ...vb, ...(syn.negation?.verbBundle ?? {}) };
@@ -607,6 +629,7 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   // A pronoun beside a noun that agrees with it in gender, number and case describes it: "erus taras" (this girl),
   // "dulaes pesaes" (his own house). Only pronouns with no person (this, that, own…); alone they stay pronouns.
   const pronIds = new Set(pronounPos(lang).map((p) => p.id));
+  const caseCatsP = [...new Set(Object.values(syn.roleMarking).flatMap((m) => Object.keys(m ?? {})))];
   const personCats = new Set(lang.grammar.categories.filter((c) => c.values.some((v) => /^[123]/.test(v.abbr) || /^(first|second|third)/i.test(v.name))).map((c) => c.id));
   const agreeCats = ['gender', 'number', 'case'].map((n) => lang.grammar.categories.find((c) => c.id === n || c.name.toLowerCase() === n)?.id).filter((x): x is ID => !!x);
   const pronMod = (c: Choice) => {
@@ -625,6 +648,8 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   };
   const fixedOf = (n: Choice) => fixedValues(lang, n.word, ctx);
   ch = ch.map((c) => (pronMod(c) ? { ...c, kind: 'adjective' as WordKind } : c));
+  // a pronoun left on its own beside a noun in its case is more likely that noun's "this" / "own": a preference
+  const loosePron = ch.some((c) => c.kind === 'noun' && pronIds.has(c.word.posId) && !c.word.special && !Object.keys(c.bundle).some((k) => personCats.has(k)) && ch.some((n) => n.kind === 'noun' && !pronIds.has(n.word.posId) && Math.abs(n.tok - c.tok) === 1 && caseCatsP.every((k) => n.bundle[k] === c.bundle[k])));
   const allVerbs = ch.filter((c) => c.kind === 'verb');
   const nouns = ch.filter((c) => c.kind === 'noun');
   // Verb frames: "say" + accusative + infinitive, "want" + infinitive. The infinitive belongs to the main verb.
@@ -1185,7 +1210,7 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   if (cc.quoteObject && obj.length && !v?.word.complement) penalty += 2;
   const hard = issues.reduce((t, x) => t + (x.severity === 'note' ? 0 : WEIGHT[x.severity]), 0) + penalty;
   // where a form can be active or passive, active is the likelier reading
-  const score = hard + issues.filter((x) => x.severity === 'note').length * WEIGHT.note + (passive && !pairs.length ? WEIGHT.note * 1.01 : 0) + (noSubject ? WEIGHT.note * 1.5 : 0);
+  const score = hard + issues.filter((x) => x.severity === 'note').length * WEIGHT.note + (passive && !pairs.length ? WEIGHT.note * 1.01 : 0) + (noSubject ? WEIGHT.note * 1.5 : 0) + (loosePron ? WEIGHT.note * 1.2 : 0);
   return { ch, issues, roles, links, score, hard, meanings };
 }
 
