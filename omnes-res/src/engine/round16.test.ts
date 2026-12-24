@@ -130,3 +130,67 @@ describe('practice sentences', () => {
     expect(pairs.filter((p) => checkSentence(L, p.conlang.replace(/[“”]/g, '')).issues.some((i) => i.severity === 'error'))).toEqual([]);
   }, 120000);
 });
+
+/** Set up like the live Teles grammar: a perfect passive participle (wording unset), "ler" for commands, pronouns by gender. */
+function liveLike(): LanguageDoc {
+  const L = pronouns();
+  const g = L.grammar;
+  const verb = (id: string, lemma: string, gloss: string, extra: object = {}) => L.words.push({ id, lemma, posId: 'v', classId: 'c1', valency: 'transitive', meanings: [{ gloss }], tags: [], overrides: {}, stems: {}, origin: { type: 'root' }, created: 0, updated: 0, ...extra } as never);
+  verb('tar', 'tar', 'can', { complement: { type: 'infinitive' } });
+  g.categories.find((c) => c.id === 'tense')!.values.push({ id: 'impf', name: 'Imperfect', abbr: 'IMPF' } as never);
+  for (const c of g.classes.filter((c) => c.posId === 'v')) c.slots[0].rules.push({ id: 'ti', when: { tense: ['impf'] }, op: { type: 'suffix', affix: 'ab' } } as never);
+  L.words.push({ id: 'saep', lemma: 'saep', posId: g.partsOfSpeech.find((p) => p.name === 'Adverb')!.id, meanings: [{ gloss: 'never' }], tags: [], overrides: {}, stems: {}, origin: { type: 'root' }, created: 0, updated: 0 } as never);
+  const v = g.partsOfSpeech.find((p) => p.id === 'v')!;
+  v.participles = v.participles!.filter((p) => p.id !== 'pp');
+  v.participles!.push({ id: 'ppf', name: 'perfect passive participle', abbr: 'PTCP.PEF.PAS', english: 'ed', op: { type: 'suffix', affix: 'it' }, declineAs: 'adj1' } as never);
+  g.syntax = { ...g.syntax!, negation: { particleWordId: 'le', position: 'after-verb', commandWordId: 'ler' } };
+  // pronoun gender endings: m -, f -u, n -ae
+  g.classes.find((c) => c.id === 'pr1')!.slots.push({ id: 'gen', name: 'gender', rules: [{ id: 'f', when: { gender: ['f'] }, op: { type: 'suffix', affix: 'u' } }, { id: 'n', when: { gender: ['n'] }, op: { type: 'suffix', affix: 'ae' } }] } as never);
+  return L;
+}
+
+describe('fixes after testing on the live Teles grammar', () => {
+  const T = liveLike();
+  const back = (s: string) => renderEnglish(T, checkSentence(T, s));
+  const pairs: [string, string][] = [
+    ['Be praised!', 'Larito ris!'],
+    ['Boy, be praised!', 'Kor, larito ris!'],
+    ['Do not be praised!', 'Larito ris ler!'],
+    ['Who is good?', 'Openo bono rit?'],
+    ['What is good?', 'Openoae bon rit?'],
+    ['Who is in the house?', 'Openo domeb rit?'],
+    ['If the boy did not come, I would sing.', 'Sid kor venabit le, e kakabio.'],
+    ['If the boy were good, the mother would run.', 'Sid kor bono riabit, mater gerabit.'],
+    ['The mother is praised by me.', 'Mater eins lartur.'],
+    ['The mother who is praised by the boy runs.', 'Mater, werou kore lartur, gert.'],
+    ['The mother praising the boy runs.', 'Mater korm anlara gert.'],
+    ['The boy sees the mother praising the father.', 'Kor materm paterm anlaram put.'],
+    ['The mother, having been praised, runs.', 'Mater larita gert.'],
+    ['What runs?', 'Openoae gert?'],
+    ['Something is good.', 'Eipoae bon rit.'],
+    ['There is a good boy in the house.', 'Rit domeb kor bono.'],
+    ['The boy can never run.', 'Kor gerre saep tart.'],
+    ['The boy never sees the mother.', 'Kor materm saep put.'],
+  ];
+  for (const [e, c] of pairs)
+    it(e, () => {
+      expect(englishToConlang(T, e)).toMatchObject({ text: c, missing: [] });
+      expect(back(c)).toBe(e);
+    });
+  it('“Be praised!” reads plainly, with no warning, whatever the wording', () => {
+    expect(back('larita ris!')).toBe('Be praised!');
+    expect(checkSentence(T, 'larita ris!').issues).toEqual([]);
+    expect(back('larito ris ler!')).toBe('Do not be praised!');
+  });
+  it('a passive participle’s doer', () => {
+    expect(englishToConlang(T, 'The mother praised by the boy runs.')).toMatchObject({ text: 'Mater kore larita gert.', missing: [] });
+    expect(back('mater kore larita gert.')).toBe('The mother, having been praised by the boy, runs.');
+  });
+  it('“by” with joined nouns keeps both', () => {
+    expect(englishToConlang(T, 'The house is praised by the boys and the mothers.').text).toMatch(/kore ato matere/);
+  });
+  it('neuter is a thing', () => {
+    expect(back('eipoae gert.')).toBe('Something runs.');
+    expect(back('openoae rit?')).toBe('What is?');
+  });
+});

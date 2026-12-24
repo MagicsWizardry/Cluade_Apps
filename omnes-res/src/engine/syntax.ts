@@ -161,6 +161,10 @@ export interface PhraseSpec {
   possessor?: PhraseSpec;
   /** nouns joined to this one by "and" ("the boy and the man"), in the same case */
   and?: PhraseSpec[];
+  /** a participle's own object ("praising the boy") */
+  object?: PhraseSpec;
+  /** a passive participle's doer ("praised by the boy") */
+  agent?: PhraseSpec;
 }
 
 export interface ClauseSpec {
@@ -188,6 +192,8 @@ export interface ClauseSpec {
   absolutes?: { case: Record<ID, ID>; noun: PhraseSpec }[];
   negative?: boolean;
   mood?: 'statement' | 'question' | 'command';
+  /** "not" as in a statement, even with a subjunctive (conditions) */
+  plainNot?: boolean;
   /** "There is a boy in the house": "to be" first, then what's said of where, then the subject */
   existential?: boolean;
   /** Use this order instead of the language's usual one (the generator varies it in freer languages). */
@@ -266,7 +272,23 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
     const mods = (ptcp: boolean) =>
       (p.modifiers ?? []).flatMap((m) => {
         const mw = get(m.wordId);
-        return mw && !!mw.participleOf === ptcp ? [buildWord(lang, ctx, mw, agreeWith(lang, mw, bundle, m.bundle), 'modifier', errors)] : [];
+        if (!mw || !!mw.participleOf !== ptcp) return [];
+        const pw = buildWord(lang, ctx, mw, agreeWith(lang, mw, bundle, m.bundle), 'modifier', errors);
+        // "praising the boy", "praised by the boy": the participle's own object or doer, on the side its verb would have it
+        const extra: BuiltWord[] = [];
+        if (m.object) extra.push(...(phrase(m.object, 'complement', syn.roleMarking.object ?? {})?.words ?? []));
+        if (m.agent) {
+          const ag = passiveAgent(lang, syn);
+          if (ag?.wordId) {
+            const aw = get(ag.wordId);
+            const np = phrase(m.agent, 'complement', {});
+            if (aw && np) {
+              const adp = buildWord(lang, ctx, aw, {}, 'adposition', errors);
+              extra.push(...(syn.adposition === 'post' ? [...np.words, adp] : [adp, ...np.words]));
+            }
+          } else extra.push(...(phrase(m.agent, 'complement', ag?.case ?? syn.roleMarking.instrument ?? {})?.words ?? []));
+        }
+        return vFinalOrder(spec, syn) ? [...extra, pw] : [pw, ...extra];
       });
     const poss = p.possessor ? phrase(p.possessor, 'possessor') : null;
     const adjSide = spec.adjective ?? syn.adjective;
@@ -339,7 +361,8 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
       verbWords = [buildWord(lang, ctx, pw, hc.participle.bundle, 'verb', errors), buildWord(lang, ctx, hw, hc.helper.bundle, 'verb', errors)];
     } else verbWords = [buildWord(lang, ctx, vw, vb, 'verb', errors)];
     // commands and wishes take their own word for "not" when the language has one (Latin nē)
-    const commandish = mood === 'command' || bundleWants(lang, vb, ['imperative', 'subjunctive']);
+    // a condition says "not" as a statement does, even in the subjunctive ("if the boy did not come")
+    const commandish = !spec.plainNot && (mood === 'command' || bundleWants(lang, vb, ['imperative', 'subjunctive']));
     const useCommand = commandish && !!syn.negation?.commandWordId;
     const negId = useCommand ? syn.negation!.commandWordId : syn.negation?.particleWordId;
     const neg = spec.negative && negId ? get(negId) : undefined;
@@ -1137,7 +1160,8 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     const ranked = [...pool].sort((x, y) => mismatches(x).length - mismatches(y).length || Number(sideOk(y)) - Number(sideOk(x)) || dist(x) - dist(y));
     const head = absolutes.find((x) => x.p === a)?.n ?? ranked[0];
     if (!head) {
-      issues.push({ severity: 'warning', token: a.tok, message: `“${words(a)}” describes something, but there's no noun here for it to go with.` });
+      // with "to be" and no subject said ("Lararo ris!" = be praised!) it's what's said of the one meant
+      if (!(v && isCopula(v.word))) issues.push({ severity: 'warning', token: a.tok, message: `“${words(a)}” describes something, but there's no noun here for it to go with.` });
       continue;
     }
     links.push({ from: a.tok, to: head.tok, type: 'modifier' });
@@ -1268,12 +1292,33 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   if (cc.quoteObject && obj.length && !v?.word.complement) penalty += 2;
   // "Tara tiris lararku gerin": with a verb that takes no object, the noun in the object case is the object of an
   // active participle beside it ("the girl praising the boy runs")
-  if (v && v.word.valency === 'intransitive' && obj.length === 1) {
+  // "mater kore larita gert" (the mother praised by the boy runs): beside a passive participle, the doer's case is its doer
+  {
+    const pp = ch.find((c) => c.kind === 'adjective' && c.word.participleOf && participleDef(lang, c.word)?.english === 'ed');
+    const ag = passiveAgent(lang, syn);
+    const vPassive = !!v && Object.entries(v.bundle).some(([cid, vid]) => {
+      const c = lang.grammar.categories.find((x) => x.id === cid);
+      return !!c && valueMeans(c, vid) === 'passive';
+    });
+    if (pp && ag?.case && !vPassive) {
+      const n = ch.find((c) => c.kind === 'noun' && Math.abs(c.tok - pp.tok) === 1 && matches(c.bundle, ag.case!));
+      const l = n && links.find((x) => x.from === n.tok && v && x.to === v.tok);
+      if (n && l) {
+        l.to = pp.tok;
+        l.type = 'agent';
+      }
+    }
+  }
+  // the same when the verb has an object of its own and there's a second one: the one nearest the participle is its own
+  // ("kor materm paterm anlaram put" = the boy sees the mother praising the father)
+  {
     const ptc = ch.find((c) => c.kind === 'adjective' && c.word.participleOf && participleDef(lang, c.word)?.english === 'ing' && ctx.byId.get(c.word.participleOf.verbId)?.valency !== 'intransitive');
-    const l = ptc && links.find((x) => x.from === obj[0].tok && x.to === v.tok && x.type === 'object');
-    if (ptc && l) {
+    const ptcHead = ptc && links.find((x) => x.from === ptc.tok && x.type === 'modifier')?.to;
+    const own = v && ptc && ((v.word.valency === 'intransitive' && obj.length === 1) || obj.length >= 2) ? [...obj].filter((o) => o.tok !== ptcHead).sort((a, b) => Math.abs(a.tok - ptc.tok) - Math.abs(b.tok - ptc.tok))[0] : undefined;
+    const l = own && links.find((x) => x.from === own.tok && x.to === v!.tok && x.type === 'object');
+    if (ptc && own && l) {
       l.to = ptc.tok;
-      for (let k = issues.length - 1; k >= 0; k--) if (issues[k].token === obj[0].tok && /taking no object/.test(issues[k].message)) issues.splice(k, 1);
+      for (let k = issues.length - 1; k >= 0; k--) if ((issues[k].token === own.tok && /taking no object|Two objects/.test(issues[k].message)) || /Two objects/.test(issues[k].message)) issues.splice(k, 1);
     }
   }
   const hard = issues.reduce((t, x) => t + (x.severity === 'note' ? 0 : WEIGHT[x.severity]), 0) + penalty;
