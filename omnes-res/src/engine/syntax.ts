@@ -1559,7 +1559,13 @@ export function checkSentence(lang: LanguageDoc, text: string, choices: Record<n
       return !!jw && !coordinates(jw);
     });
   };
-  const cost = (r: CheckResult) => r.issues.reduce((t, x) => t + WEIGHT[x.severity], 0) + 1.5 * verbless(r) + (onlySubordinate(r) ? 2 : 0);
+  // "Es gerise tarur?": a word that is "you" and also "and", first in the sentence, is "you" ("and" has nothing before it)
+  const leadingAnd = (r: CheckResult) => {
+    const j = r.clauses[0]?.joiner;
+    const jw = j !== undefined && j === r.tokens.findIndex((t) => t.text) ? ctx0.byId.get(r.tokens[j]?.wordId ?? '') : undefined;
+    return !!jw && coordinates(jw);
+  };
+  const cost = (r: CheckResult) => r.issues.reduce((t, x) => t + WEIGHT[x.severity], 0) + 1.5 * verbless(r) + (onlySubordinate(r) ? 2 : 0) + (leadingAnd(r) ? 0.6 : 0);
   let best: CheckResult | undefined;
   let bestCost = Infinity;
   for (let mask = 0; mask < 1 << both.length; mask++) {
@@ -1966,14 +1972,17 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
       // or one noun before a clause that has its own subject and verb ("Tara, tiri gerin" = Girl, the boy runs)
       const nextC = clauseList[clauseList.indexOf(clause) + 1];
       const subjCase0 = syn.roleMarking.subject ?? {};
-      const nextHasSubject = !!nextC && nextC.toks.some((k) => isVerbTok(k)) && nextC.toks.some((k) => !isVerbTok(k) && Object.keys(subjCase0).length > 0 && toks[k].readings.some((e) => e.bundle && Object.entries(subjCase0).every(([c, x]) => e.bundle![c] === x)));
+      // not a noun whose relative clause follows ("Tara, weru gerin": the girl who runs, with no main verb)
+      const ownRelative = clauseList.some((c) => c.kind === 'relative' && c.parent !== undefined && all[c.parent] === clause);
+      const nextHasSubject = !ownRelative && !!nextC && nextC.kind !== 'relative' && nextC.toks.some((k) => isVerbTok(k)) && nextC.toks.some((k) => !isVerbTok(k) && Object.keys(subjCase0).length > 0 && toks[k].readings.some((e) => e.bundle && Object.entries(subjCase0).every(([c, x]) => e.bundle![c] === x)));
       const calling = callNouns.length > 0 && ((callNouns.length === 1 && b.ch.length === 1 && nextHasSubject && clause.toks.length === 1) || callNouns.every(isVoc) || (otherCommand && b.ch.every((c) => c.kind === 'noun' || coordinates(c.word))));
       // "… quam collis" (than the hill), "et in ea tumulus" (and in it a mound: the verb is the one before), "nos, nos, …"
       const jw = clause.joiner?.word;
       const comparison = !!jw && jw.meanings.some((m) => /^(than|as)$/i.test(m.gloss.trim()));
       // "…, aliam Aquitani" (and the Aquitani another), "nihil …, nihil …, nihil … moverunt": a piece with no verb in a
       // sentence whose other clauses have one shares it
-      const sharesVerb = (!!jw && coordinates(jw) && clauseList.indexOf(clause) > 0) || (clauseList.length > 1 && clauseList.some((c) => c !== clause && !c.kind && c.toks.some((k) => isVerbTok(k))));
+      // (a lone noun isn't: "Tiri gerin, tara." is still warned)
+      const sharesVerb = (!!jw && coordinates(jw) && clauseList.indexOf(clause) > 0) || (clause.toks.length >= 2 && clauseList.length > 1 && clauseList.some((c) => c !== clause && !c.kind && c.toks.some((k) => isVerbTok(k))));
       const ci0 = clauseList.indexOf(clause);
       const repeated = clause.toks.length === 1 && !!clauseList[ci0 + 1] && toks[clauseList[ci0 + 1].toks[0]]?.text.toLowerCase() === toks[clause.toks[0]].text.toLowerCase();
       // "to be" left out: a noun with an adjective, or two nouns in the same case

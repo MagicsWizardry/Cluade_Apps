@@ -1326,7 +1326,9 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
     // the same when "is" was read as the dictionary's own "to be" ("that the son is good")
     const beRead = !!cur.verb && !cur.predicate && cur.verb.wordIds.length > 0 && cur.verb.wordIds.every((id) => beIds.includes(id));
     if ((!cur.verb && aux.some((a) => BE.includes(a))) || beRead) {
-      if (!beRead) cur.verb = { wordIds: beIds, text: aux.filter((a) => a !== 'not').join(' '), features: featuresFromEnglish(aux, 'base'), negative: aux.includes('not') };
+      // "has been good": the perfect of "to be" ("been" is its participle, not a passive)
+      const beenPerf = aux.includes('been') && aux.some((a) => ['has', 'have', 'had'].includes(a));
+      if (!beRead) cur.verb = { wordIds: beIds, text: aux.filter((a) => a !== 'not').join(' '), features: beenPerf ? featuresFromEnglish(aux.filter((a) => a !== 'been'), 'pp') : featuresFromEnglish(aux, 'base'), negative: aux.includes('not') };
       if (detAdjs.length && det) cur.predicate = { wordIds: detAdjs, text: det, kind: 'adj', ...(detCmp ? { comparative: true } : {}), ...(detSup ? { superlative: true } : {}) };
       else if (predStash) cur.predicate = { wordIds: predStash.ids, text: predStash.text, kind: 'adj', ...(predStash.cmp ? { comparative: true } : {}) };
       // a second noun before any verb: "the man is a king"
@@ -1513,6 +1515,14 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
         lastNoun = n;
         prep = undefined;
       }
+      continue;
+    }
+    // "the boy himself": right after its noun, "himself" is the emphatic one (Latin ipse), not the reflexive. It's said by
+    // a word meaning "himself" if the language has one; otherwise it's left out (and listed), and the noun stays
+    if (/^(himself|herself|itself|themselves)$/.test(w) && lastNoun && cur.nouns[cur.nouns.length - 1] === lastNoun && toks[i - 1]?.lex.some((l) => l.kind === 'noun') && !lastNoun.pronoun) {
+      const emph = lang.words.find((x) => wordKind(syn, x) !== 'verb' && x.meanings.some((m) => /^(himself|herself|itself|themselves)$/i.test(cleanGloss(m.gloss))));
+      // (with none, the final check lists it as not used)
+      if (emph) lastNoun.pronMods = [...(lastNoun.pronMods ?? []), emph.id];
       continue;
     }
     // himself, myself…: the reflexive; someone, something
@@ -2078,7 +2088,9 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
       work.push(inf);
     }
     const next = E[k + 1];
-    if (next && next.joiner === 'that' && vw?.complement?.type === 'accInf' && next.verb?.wordIds.length && !next.infinitive) {
+    // "sees the girl run": a verb of seeing or making takes the object and an infinitive, as "say" does with "that"
+    const seeMakeV = !!vw && !vw.complement && vw.meanings.some((m) => /^(to )?(see|hear|watch|feel|notice|make|let|observe)$/i.test(m.gloss.trim())) && !!next?.verb?.text && !/\b(is|are|was|were|has|had|have|will|\w+s|\w+ed)$/.test(next.verb.text);
+    if (next && next.joiner === 'that' && (vw?.complement?.type === 'accInf' || seeMakeV) && next.verb?.wordIds.length && !next.infinitive) {
       embeddedIn.set(next, ec);
       work.push(next);
       k++;
@@ -2109,6 +2121,7 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
     }
     return b;
   };
+  let prevSubject: EnglishNoun | undefined;
   for (const ec of work) {
     const joinWord = ec.joiner && lang.words.find((w) => syn.connectorWordIds.includes(w.id) && w.meanings.some((m) => m.gloss.trim().toLowerCase() === ec.joiner));
     const absSubj = ec.nouns.find((n) => n.rel === 'subject' && n.wordIds.length);
@@ -2154,8 +2167,11 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
       if (third !== saysThird && !subjE.pronWord) earlyNotes.push(`In “${english.trim()}”, “${ec.verb.text}” doesn't agree with “${subjE.text}”; it's read as if it did.`);
     }
     const isCommand = !subjE && !notCommandForm && !ec.joiner && !ec.letUs && !embeddedIn.has(ec) && !relOf.has(ec) && (vw.length === 1 || (vw[0] === 'do' && vw.length === 2) || (vw[0] === 'be' && vw.length === 2) || (vw[0] === 'do' && vw[1] === 'be' && vw.length === 3));
-    const person = ec.letUs ? 1 : (subjE?.pronoun?.person ?? (isCommand ? 2 : 3));
-    const plural = ec.letUs ? true : subjE ? (subjE.pronoun?.plural ?? subjE.plural) : false;
+    // "The girls run and see the boy": a verb after "and" with no subject of its own agrees with the one before
+    const sharedS = !subjE && !isCommand && ec.joiner && ['and', 'or', 'but'].includes(ec.joiner) ? prevSubject : undefined;
+    const person = ec.letUs ? 1 : (subjE?.pronoun?.person ?? sharedS?.pronoun?.person ?? (isCommand ? 2 : 3));
+    const plural = ec.letUs ? true : subjE ? (subjE.pronoun?.plural ?? subjE.plural) : sharedS ? (sharedS.pronoun?.plural ?? sharedS.plural) : false;
+    if (subjE && !embeddedIn.has(ec)) prevSubject = subjE;
     // "let's run": the present subjunctive, 1st person plural
     // "If the boy came, I would sing": both halves in the past (imperfect) subjunctive
     const unreal = E.some((c) => c.joiner === 'if') && E.some((c) => c.verb?.features.mood === 'conditional') && (ec.joiner === 'if' ? ec.verb.features.tense === 'past' : ec.verb.features.mood === 'conditional');
@@ -2178,8 +2194,10 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
       const pastBonus = pastPick && want.tense === 'past' && want.aspect === 'simple' && Object.entries(pastPick).every(([c, x]) => b[c] === x) ? 8 : 0;
       // "has seen", "had seen": with no perfect of its own the language's past (or perfect) stands in, never the present
       const perfectMiss = want.aspect === 'perfect' && f.tense === 'present' && f.aspect === 'simple' ? -6 : 0;
+      // "has seen" is not "had seen": a present perfect takes the perfect (or the past standing in), never the pluperfect
+      const pluMiss = want.aspect === 'perfect' && want.tense === 'present' && f.tense === 'past' && f.aspect === 'perfect' ? -5 : 0;
       const score =
-        depBonus + pastBonus + perfectMiss +
+        depBonus + pastBonus + perfectMiss + pluMiss +
         (f.tense === want.tense ? 4 : 0) + (f.aspect === want.aspect ? 3 : 0) + (f.mood === want.mood ? 3 : 0) + (f.voice === want.voice ? 2 : 0) + (f.person === undefined || f.person === want.person ? 1 : 0) + (f.plural === undefined || f.plural === want.plural ? 1 : 0);
       if (score > bestScore) {
         bestScore = score;
@@ -2604,7 +2622,9 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
       if (reflexive.test(word) || /^(someone|somebody|something|this|these|those|own)$/.test(word)) {
         const g = reflexive.test(word) ? 'self' : /^some(one|body)$/.test(word) ? 'someone' : word === 'something' ? 'something' : word === 'these' ? 'this' : word === 'those' ? 'that' : word;
         const pw = lang.words.find((x) => x.meanings.some((m) => cleanGloss(m.gloss).toLowerCase() === g));
-        if (!pw || !used.has(pw.id)) missing.push(word);
+        // "the king himself": a word meaning "himself" itself (Latin ipse) says it too
+        const emph = lang.words.find((x) => x.meanings.some((m) => cleanGloss(m.gloss).toLowerCase() === word));
+        if ((!pw || !used.has(pw.id)) && !(emph && used.has(emph.id))) missing.push(word);
         continue;
       }
       if (ls.length && !ls.some((l) => l.wordId && used.has(l.wordId))) missing.push(word);

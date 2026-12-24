@@ -88,3 +88,52 @@ describe('1.13.0 step 1: checks', () => {
     expect(notes(latinCases(), 'Cum puer cantaret, mater venit.').join(' ')).not.toMatch(/xyz/);
   });
 });
+
+describe('1.13.0 step 1, after the Teles test', () => {
+  /** a perfect whose "In English" is past, beside a pluperfect, as in Teles */
+  const telesTenses = () => {
+    const T = liveLike();
+    const tense = T.grammar.categories.find((c) => c.id === 'tense')!;
+    tense.values = tense.values.filter((v) => v.id !== 'pst');
+    (tense.values.find((v) => v.id === 'prf') as never as { english: object }).english = { means: 'past' };
+    tense.values.push({ id: 'plu', name: 'Pluperfect', abbr: 'PLU' } as never);
+    for (const c of T.grammar.classes.filter((c) => c.posId === 'v')) c.slots[0].rules.push({ id: 'tp', when: { tense: ['prf'] }, op: { type: 'suffix', affix: 'non' } } as never, { id: 'tl', when: { tense: ['plu'] }, op: { type: 'suffix', affix: 'mon' } } as never);
+    return T;
+  };
+  it('1. has seen builds the perfect, had seen the pluperfect, has been good the perfect of "to be"', () => {
+    const T = telesTenses();
+    expect(englishToConlang(T, 'The boy has seen the mother.').text).toBe('Kor materm punont.');
+    expect(englishToConlang(T, 'The boy had seen the mother.').text).toBe('Kor materm pumont.');
+    expect(englishToConlang(T, 'The boy has run.').text).toBe('Kor gernont.');
+    expect(englishToConlang(T, 'The boy has not run.').text).toBe('Kor gernont le.');
+    expect(englishToConlang(T, 'The boy has been good.').text).toBe('Kor bono rinont.');
+  });
+  it('2. sees the mother run, from English', () => {
+    expect(englishToConlang(telesTenses(), 'The boy sees the mother run.').text).toBe('Kor materm gerre put.');
+  });
+  it('3. a verb after "and" agrees with the subject before it', () => {
+    expect(englishToConlang(latinCases(), 'The girls sing and see the boy.').text).toBe('Puellae cantant, et puerum vident.');
+  });
+  it('4. a word that is "you" and "and", first in the sentence, is "you"', () => {
+    const L = liveLike();
+    const part = L.grammar.partsOfSpeech.find((p) => p.name === 'Particle')!.id;
+    L.words.push({ id: 'es_and', lemma: 'es', posId: part, meanings: [{ gloss: 'and' }], clitic: 'before', tags: [], overrides: {}, stems: {}, origin: { type: 'root' }, created: 0, updated: 0 } as never);
+    L.grammar.syntax!.connectorWordIds = [...(L.grammar.syntax!.connectorWordIds ?? []), 'es_and'];
+    expect(read(L, 'Es gerre tar?')).toBe('Can you run?');
+    expect(read(L, 'kor gert, es kakt.')).toBe('The boy runs and sings.');
+  });
+  it('5. "the boy himself" keeps the boy', () => {
+    expect(englishToConlang(liveLike(), 'The boy himself runs.')).toMatchObject({ text: 'Kor gert.', missing: ['himself'] });
+    expect(englishToConlang(latinCases(), 'The boy himself comes.').text).toBe('Puer venit.');
+  });
+  it('6. a lone noun after a clause is still warned', () => {
+    expect(issues(liveLike(), 'kor gert, mater.')).toContain('No verb in “mater”.');
+    expect(issues(liveLike(), 'kor materm put, mater korm.').filter((m) => /No verb/.test(m))).toEqual([]);
+  });
+  it('7. a noun with a relative clause is not a call', () => {
+    const T = liveLike();
+    T.grammar.categories.find((c) => c.id === 'case')!.values.push({ id: 'voc', name: 'Vocative', abbr: 'VOC' } as never);
+    T.grammar.classes.find((c) => c.id === 'n1')!.slots[0].rules.push({ id: 'voc', when: { case: ['voc'] }, op: { type: 'suffix', affix: 'ul' } } as never);
+    expect(notes(T, 'mater, wero gert.').filter((m) => /calls/.test(m))).toEqual([]);
+  });
+});
