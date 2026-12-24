@@ -738,7 +738,12 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
     let unrealIf = false;
     const ifClause = (c: typeof cl) => c.joiner !== undefined && /^if$/i.test(cleanGloss(toks[c.joiner].gloss));
     const unrealF = unrealForms(lang, syn);
-    const isUnreal = !!unrealF && Object.entries(ifClause(cl) ? unrealF.ifBundle : unrealF.mainBundle).every(([c, x]) => vt.bundle?.[c] === x);
+    // with a word for "would" (бы), only a clause that has it
+    const wouldTok = unrealF?.wordId ? cl.toks.find((k) => toks[k].wordId === unrealF.wordId) : undefined;
+    if (wouldTok !== undefined) used.add(wouldTok);
+    const isUnreal = !!unrealF && (!unrealF.wordId || wouldTok !== undefined) && Object.entries(ifClause(cl) ? unrealF.ifBundle : unrealF.mainBundle).every(([c, x]) => vt.bundle?.[c] === x);
+    // "Я бы пел" (I would sing): the word for "would" alone, with no "if"
+    if (isUnreal && wouldTok !== undefined && !r.clauses.some(ifClause)) Object.assign(f, { mood: 'conditional', aspect: 'simple', tense: 'present' });
     if (isUnreal && r.clauses.some(ifClause)) {
       if (ifClause(cl)) {
         Object.assign(f, { mood: 'indicative', aspect: 'simple', tense: 'past' });
@@ -771,9 +776,15 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
     const tail: string[] = [];
     // "let's": a present subjunctive, 1st person plural, as an exclamation
     const hort = hortativeForm(lang, syn);
-    const letUs = !embedded && !cl.kind && cl.joiner === undefined && !!hort && (!hort.needsExclaim || !!r.exclaim) && Object.entries(hort.bundle).every(([c, x]) => vt.bundle?.[c] === x);
+    // with a word for "let's" (давай), only a clause that has it
+    const hortTok = hort?.wordId ? cl.toks.find((k) => toks[k].wordId === hort.wordId) : undefined;
+    const letUs = !embedded && !cl.kind && cl.joiner === undefined && !!hort && (!hort.wordId || hortTok !== undefined) && (!hort.needsExclaim || !!r.exclaim) && Object.entries(hort.bundle).every(([c, x]) => vt.bundle?.[c] === x);
+    if (letUs && hortTok !== undefined) used.add(hortTok);
     // "there is": "to be" first in its clause, with a subject and nothing said of it
-    const firstTok = Math.min(...cl.toks.filter((k) => k !== cl.joiner));
+    // a word for "there" (set in the "There is" setting) before "to be" says it too
+    const thereTok = syn.thereWordId ? cl.toks.find((k) => toks[k].wordId === syn.thereWordId) : undefined;
+    if (thereTok !== undefined) used.add(thereTok);
+    const firstTok = Math.min(...cl.toks.filter((k) => k !== cl.joiner && k !== thereTok));
     const thereIs = existentialMode(syn) === 'beFirst' && !embedded && !!v && isCopula(v) && verbTok === firstTok && !!subjLink && !r.links.some((l) => l.to === subjLink.from && l.type === 'modifier' && asPredicate.has(l.from)) && !r.links.some((l) => l.to === verbTok && l.type === 'complement') && !cl.toks.some((k) => toks[k].kind === 'adjective' && !r.links.some((l) => l.from === k));
     let qText = '';
     if (qTok !== undefined && !qIsSubject) {
@@ -1011,6 +1022,8 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
   if (!s) return '';
   // a phrase set off by commas at the end of the sentence needs no closing comma
   s = s.replace(/,\s*,/g, ',').replace(/,\s*$/, '');
+  // "says that the child reads": no comma before "that"
+  s = s.replace(/, that /g, ' that ');
   return s[0].toUpperCase() + s.slice(1) + (question ? '?' : r.exclaim ? '!' : '.');
 }
 
@@ -2149,6 +2162,7 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
     return b;
   };
   let prevSubject: EnglishNoun | undefined;
+  let prevWasSubordinate = false;
   for (const ec of work) {
     const joinWord = ec.joiner && lang.words.find((w) => syn.connectorWordIds.includes(w.id) && w.meanings.some((m) => m.gloss.trim().toLowerCase() === ec.joiner));
     const absSubj = ec.nouns.find((n) => n.rel === 'subject' && n.wordIds.length);
@@ -2223,8 +2237,10 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
       const perfectMiss = want.aspect === 'perfect' && f.tense === 'present' && f.aspect === 'simple' ? -6 : 0;
       // "has seen" is not "had seen": a present perfect takes the perfect (or the past standing in), never the pluperfect
       const pluMiss = want.aspect === 'perfect' && want.tense === 'present' && f.tense === 'past' && f.aspect === 'perfect' ? -5 : 0;
+      // a value named "perfect" whose "In English" says past (Teles, German "hat gesehen") is still the one for "has seen"
+      const namedPerfect = want.aspect === 'perfect' && want.tense === 'present' && Object.entries(b).some(([cid, vid]) => { const c = lang.grammar.categories.find((x) => x.id === cid); const v = c?.values.find((x) => x.id === vid); return !!v && (/^perfect$/i.test(v.name) || /^(PRF|PERF)$/i.test(v.abbr)); }) ? 2 : 0;
       const score =
-        depBonus + pastBonus + perfectMiss + pluMiss +
+        depBonus + pastBonus + perfectMiss + pluMiss + namedPerfect +
         (f.tense === want.tense ? 4 : 0) + (f.aspect === want.aspect ? 3 : 0) + (f.mood === want.mood ? 3 : 0) + (f.voice === want.voice ? 2 : 0) + (f.person === undefined || f.person === want.person ? 1 : 0) + (f.plural === undefined || f.plural === want.plural ? 1 : 0);
       if (score > bestScore) {
         bestScore = score;
@@ -2240,12 +2256,20 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
       return {};
     })();
     // "let's" and unreal "if": the forms the language's settings name
-    const hortB = ec.letUs ? hortativeForm(lang, syn)?.bundle : undefined;
+    const hortF = ec.letUs ? hortativeForm(lang, syn) : undefined;
+    const hortB = hortF?.bundle;
     if (ec.letUs && !hortB) missing.push("let's");
     if (hortB) best = { ...best, ...hortB };
     const unrealB = unreal ? unrealForms(lang, syn) : undefined;
     if (unrealB) best = { ...best, ...(ec.joiner === 'if' ? unrealB.ifBundle : unrealB.mainBundle) };
     const spec: ClauseSpec = { verb: { wordId: vId, bundle: best }, adpositional: [], obliques: [], absolutes: pending };
+    // a clause after "that", "because", "if": verb-second languages put its verb last
+    if (ec.joiner && !['and', 'or', 'but', 'nor'].includes(ec.joiner)) spec.subordinate = true;
+    else if (prevWasSubordinate && !embeddedIn.has(ec) && !relOf.has(ec)) spec.afterSubordinate = true;
+    prevWasSubordinate = !!spec.subordinate && !embeddedIn.has(ec) && !relOf.has(ec);
+    // "давай играть", "читал бы": a word for "let's" before the verb, for "would" after it
+    if (hortF?.wordId) spec.preVerb = [hortF.wordId];
+    if (unrealB?.wordId) spec.postVerb = [unrealB.wordId];
     // conditions say "not" as statements do
     if (unreal || ec.joiner === 'if') spec.plainNot = true;
     // a command: "Don't praise the mother!" (no subject, the plain verb, "do not" / "don't")
@@ -2272,6 +2296,12 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
     }
     if (ec.there && existentialMode(syn) === 'beFirst') spec.existential = true;
     if (ec.adverbs?.length) spec.adverbs = ec.adverbs.map((id) => ({ wordId: id }));
+    // "Today the boy sees …": an adverb first in the sentence
+    if (ec === E[0] && ec.adverbs?.length) {
+      const first = english.trim().split(/\s+/)[0]?.toLowerCase().replace(/[^a-z']/g, '');
+      const fa = ec.adverbs.find((id) => ctx.byId.get(id)?.meanings.some((m) => cleanGloss(m.gloss).toLowerCase() === first));
+      if (fa) spec.frontAdverb = fa;
+    }
     // "not": the language's own negation; with none set up, say "not" is missing rather than give the positive sentence
     if (ec.verb.negative) {
       const neg = syn.negation;

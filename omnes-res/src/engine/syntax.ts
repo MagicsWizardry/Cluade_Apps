@@ -223,6 +223,15 @@ export interface ClauseSpec {
   plainNot?: boolean;
   /** "There is a boy in the house": "to be" first, then what's said of where, then the subject */
   existential?: boolean;
+  /** in a clause after a joining word like "that", "because" (verb-second languages put the verb last there) */
+  subordinate?: boolean;
+  /** right after such a clause (verb-second languages start with the verb) */
+  afterSubordinate?: boolean;
+  /** an adverb the English puts first ("Today the boy …") */
+  frontAdverb?: ID;
+  /** words right before / after the verb (a word for "let's", for "would") */
+  preVerb?: ID[];
+  postVerb?: ID[];
   /** Use this order instead of the language's usual one (the generator varies it in freer languages). */
   order?: 'SOV' | 'SVO' | 'VSO' | 'VOS' | 'OVS' | 'OSV';
   adjective?: 'before' | 'after';
@@ -405,7 +414,12 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
     if (hc) {
       const pw = ctx.byId.get(hc.participle.wordId)!;
       const hw = ctx.byId.get(hc.helper.wordId)!;
-      verbWords = [buildWord(lang, ctx, pw, hc.participle.bundle, 'verb', errors), buildWord(lang, ctx, hw, hc.helper.bundle, 'verb', errors)];
+      // the helper first where the verb comes before its object ("has seen", "wird sehen"), last where it comes after ("amata est")
+      const ord0 = spec.order ?? (syn.wordOrder === 'free' ? 'SOV' : syn.wordOrder);
+      const helperFirst = !!syn.verbSecond || ord0.indexOf('V') < ord0.indexOf('O');
+      const pwB = buildWord(lang, ctx, pw, hc.participle.bundle, 'verb', errors);
+      const hwB = buildWord(lang, ctx, hw, hc.helper.bundle, 'verb', errors);
+      verbWords = helperFirst ? [hwB, pwB] : [pwB, hwB];
     } else verbWords = [buildWord(lang, ctx, vw, vb, 'verb', errors)];
     // "to be" left out ("tiri peni" = the boy is good): in a statement with something said of the subject
     const drop = syn.copulaDrop ?? 'never';
@@ -432,6 +446,14 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
       // with a helper first ("does not run"), "not" after the helper
       verbWords = pos === 'after-verb' ? (verbWords.length === 2 && doW && verbWords[0].wordId === doW.id ? [verbWords[0], nw, verbWords[1]] : [...verbWords, nw]) : [nw, ...verbWords];
     }
+  }
+  for (const id of spec.preVerb ?? []) {
+    const w = get(id);
+    if (w) verbWords = [buildWord(lang, ctx, w, {}, 'particle', errors), ...verbWords];
+  }
+  for (const id of spec.postVerb ?? []) {
+    const w = get(id);
+    if (w) verbWords = [...verbWords, buildWord(lang, ctx, w, {}, 'particle', errors)];
   }
   const advs = (spec.adverbs ?? []).flatMap((a) => {
     const w = get(a.wordId);
@@ -481,8 +503,31 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
   const objGroup = [...(ind?.words ?? []), ...(obj?.words ?? []), ...objCompl, ...infWords];
   const parts: Record<string, BuiltWord[]> = { S: subj?.words ?? [], O: objGroup, V: verbGroup };
   let words = spec.existential ? [...parts.V, ...parts.S, ...parts.O] : order.split('').flatMap((k) => parts[k]);
+  // "There is a boy …": the language's word for "there" first
+  const thereW = spec.existential && syn.thereWordId ? get(syn.thereWordId) : undefined;
+  if (thereW) words = [buildWord(lang, ctx, thereW, {}, 'particle', errors), ...words];
   if (!vFinal && !spec.existential) words = [...words, ...obliqueWords];
 
+  // verb second: the verb that carries person second in its clause, the rest of the verb at the end ("Der Junge hat das
+  // Buch gelesen", "Heute sieht der Junge die Frau"); after a joining word like "dass", "weil" all of it at the end
+  if (syn.verbSecond && verbWords.length && mood !== 'command') {
+    const verbSet = new Set(verbWords);
+    const verbOnly = verbWords.filter((x) => x.role === 'verb');
+    const finite = verbOnly[0];
+    const rest = verbWords.filter((x) => x !== finite && x.role === 'verb');
+    const others = words.filter((x) => !verbSet.has(x) || (x.role !== 'verb' && x !== finite));
+    const finiteGroup = verbWords.filter((x) => x === finite || x.role !== 'verb');
+    if (spec.subordinate) words = [...others.filter((x) => !finiteGroup.includes(x)), ...rest, ...finiteGroup];
+    else {
+      let body = others.filter((x) => !finiteGroup.includes(x));
+      // "Heute sieht der Junge …": an adverb put first in the English stays first
+      const fa = spec.frontAdverb ? body.find((x) => x.wordId === spec.frontAdverb && x.role === 'adverb') : undefined;
+      if (fa) body = [fa, ...body.filter((x) => x !== fa)];
+      // after a clause of its own ("Wenn der König kommt, laufen die Kinder") that clause is first, so the verb starts this one
+      const firstLen = spec.afterSubordinate ? 0 : fa ? 1 : subj && body[0] === subj.words[0] ? subj.words.length : 1;
+      words = [...body.slice(0, firstLen), ...finiteGroup, ...body.slice(firstLen), ...rest];
+    }
+  }
   // "Does the boy see the girl?": a question turns round: the first verb word before the subject
   if (mood === 'question' && syn.question?.invert && subj && verbWords.length) {
     const first = verbWords[0];
@@ -633,18 +678,47 @@ export function passiveAgent(lang: LanguageDoc, syn: Syntax): { case?: Record<ID
 }
 
 /** "Let's …": the verb form. Unset: the present subjunctive, 1st person plural. Undefined: the language has no such form. */
-export function hortativeForm(lang: LanguageDoc, syn: Syntax): { bundle: Record<ID, ID>; needsExclaim: boolean } | undefined {
+/** A word with this meaning, among the small words (particles, adverbs, conjunctions). */
+function smallWordFor(lang: LanguageDoc, re: RegExp): Word | undefined {
+  return lang.words.find((w) => !/^(noun|verb|adjective)$/i.test(lang.grammar.partsOfSpeech.find((p) => p.id === w.posId)?.name ?? '') && w.meanings.some((m) => re.test(m.gloss.trim())));
+}
+
+/** The word for "let's" (Russian давай), when the language makes "let's" with a word. */
+export function hortativeWord(lang: LanguageDoc, syn: Syntax): Word | undefined {
+  const id = syn.hortative?.wordId;
+  if (id === 'none') return undefined;
+  return id ? lang.words.find((w) => w.id === id) : smallWordFor(lang, /^(let's|let us)$/i);
+}
+
+/** The word for "would" (Russian бы), when the language says it with a word. */
+export function wouldWord(lang: LanguageDoc, syn: Syntax): Word | undefined {
+  const id = syn.unreal?.wordId;
+  if (id === 'none') return undefined;
+  return id ? lang.words.find((w) => w.id === id) : smallWordFor(lang, /^would$/i);
+}
+
+export function hortativeForm(lang: LanguageDoc, syn: Syntax): { bundle: Record<ID, ID>; needsExclaim: boolean; wordId?: ID } | undefined {
   if (syn.hortative?.off) return undefined;
-  if (syn.hortative?.verbBundle && Object.keys(syn.hortative.verbBundle).length) return { bundle: syn.hortative.verbBundle, needsExclaim: syn.hortative.needsExclaim ?? true };
+  const hw = hortativeWord(lang, syn);
+  const plainForm = { ...byMeaning(lang, 'present'), ...personValue(lang, 1), ...pluralValue(lang) };
+  if (syn.hortative?.verbBundle && Object.keys(syn.hortative.verbBundle).length) return { bundle: syn.hortative.verbBundle, needsExclaim: syn.hortative.needsExclaim ?? true, ...(hw ? { wordId: hw.id } : {}) };
+  // with a word for "let's", the verb is the plain 1st plural ("давай играем" / "давайте играть" by setting)
+  if (hw) return { bundle: plainForm, needsExclaim: syn.hortative?.needsExclaim ?? false, wordId: hw.id };
   const sbj = byMeaning(lang, 'subjunctive');
   if (!Object.keys(sbj).length) return undefined;
-  return { bundle: { ...sbj, ...byMeaning(lang, 'present'), ...personValue(lang, 1), ...pluralValue(lang) }, needsExclaim: syn.hortative?.needsExclaim ?? true };
+  return { bundle: { ...sbj, ...plainForm }, needsExclaim: syn.hortative?.needsExclaim ?? true };
 }
 
 /** "If … came, … would …": the verb form of each half. Unset: the imperfect (else past) subjunctive in both. */
-export function unrealForms(lang: LanguageDoc, syn: Syntax): { ifBundle: Record<ID, ID>; mainBundle: Record<ID, ID> } | undefined {
+export function unrealForms(lang: LanguageDoc, syn: Syntax): { ifBundle: Record<ID, ID>; mainBundle: Record<ID, ID>; wordId?: ID } | undefined {
   if (syn.unreal?.off) return undefined;
-  if (syn.unreal?.ifBundle || syn.unreal?.mainBundle) return { ifBundle: syn.unreal.ifBundle ?? {}, mainBundle: syn.unreal.mainBundle ?? syn.unreal.ifBundle ?? {} };
+  const ww = wouldWord(lang, syn);
+  if (syn.unreal?.ifBundle || syn.unreal?.mainBundle) return { ifBundle: syn.unreal.ifBundle ?? {}, mainBundle: syn.unreal.mainBundle ?? syn.unreal.ifBundle ?? {}, ...(ww ? { wordId: ww.id } : {}) };
+  // with a word for "would" (бы), the verb is the past in both halves
+  if (ww && !Object.keys(byMeaning(lang, 'subjunctive')).length) {
+    const past = byMeaning(lang, 'past');
+    if (Object.keys(past).length) return { ifBundle: past, mainBundle: past, wordId: ww.id };
+  }
   const sbj = byMeaning(lang, 'subjunctive');
   if (!Object.keys(sbj).length) return undefined;
   const t = Object.keys(byMeaning(lang, 'imperfect')).length ? byMeaning(lang, 'imperfect') : byMeaning(lang, 'past');
@@ -780,6 +854,8 @@ type ClauseContext = {
   question?: boolean;
   /** the sentence ends in "!" */
   exclaim?: boolean;
+  /** a relative clause (its relative word belongs there) */
+  relative?: boolean;
 };
 
 /** The infinitive's marking: the syntax setting, or a category value named "infinitive". */
@@ -1252,7 +1328,8 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   // 3. Clause order: a soft or hard preference.
   const clauseRule = orderRule(syn, 'clause');
   const clauseSev = orderSeverity(clauseRule.strength);
-  if (v && clauseSev && syn.wordOrder !== 'free' && caseLanguage) {
+  // verb second: the verb is second (or last after a joining word), whatever stands first
+  if (v && clauseSev && syn.wordOrder !== 'free' && caseLanguage && !syn.verbSecond) {
     // "rin dulaeb tiri" (there is a boy in the house): "to be" first, with a subject and nothing said of it, is no unusual order
     const thereIs = existentialMode(syn) === 'beFirst' && isCopula(v.word) && v.tok === Math.min(...ch.map((x) => x.tok)) && subj.length === 1 && !ch.some((c) => c.kind === 'adjective' && links.some((l) => l.from === c.tok && l.to === subj[0].tok)) && !links.some((l) => l.type === 'complement' && l.to === v.tok);
     // a relative or question word stands at the start of its clause wherever its role would put it ("werus riri pumin")
@@ -1489,6 +1566,9 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   if (cc.exclaim && !v && ch.length > 1 && ch.some((c) => c.kind === 'noun')) penalty += 0.6;
   // "Veni, vidi, vici.": with no "!", a form that is also a statement is read as one
   if (v && !cc.exclaim && bundleWants(lang, v.bundle, ['imperative'])) penalty += 0.4;
+  // "dass das Kind liest": a relative word outside a relative clause (not starting the sentence, as in "Qui cantat, …")
+  // is the rarer reading: here it's the article
+  if (!cc.relative) for (const c of ch.filter((x) => x.word.special === 'relative')) if (c.tok > 0 || ch.some((x) => x.tok === c.tok + 1 && (x.kind === 'noun' || x.kind === 'adjective'))) penalty += 0.8;
   // "Quem puella amat?": in a question, "quem" is the question word, not the relative one
   if (cc.question && ch.some((c) => c.word.special === 'relative')) penalty += 1;
   // "altior … quam collis": after a comparative, the word for "than" is read as that, not another word spelt the same ("how")
@@ -1964,7 +2044,7 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
     const clause = clauseList[ci];
     // "and" between two clauses: the second may share the first one's subject and object.
     const endsQ0 = /\?/.test([...toks].reverse().find((t) => t.text)?.trail ?? '');
-    const cc: ClauseContext = { coord, quoteObject: !clause.kind && clauseList.some((c) => c.kind === 'quote'), question: endsQ0 && !clause.kind, exclaim: /!/.test([...toks].reverse().find((t) => t.text)?.trail ?? '') };
+    const cc: ClauseContext = { coord, quoteObject: !clause.kind && clauseList.some((c) => c.kind === 'quote'), question: endsQ0 && !clause.kind, relative: clause.kind === 'relative', exclaim: /!/.test([...toks].reverse().find((t) => t.text)?.trail ?? '') };
     if (clause.joiner && coordinates(clause.joiner.word)) {
       const prev = [...clauseList.slice(0, ci)].reverse().find((c) => !c.kind && results.has(c));
       const pp = prev && results.get(prev);

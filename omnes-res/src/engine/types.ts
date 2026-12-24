@@ -357,6 +357,9 @@ export interface Syntax {
   joinerPosition?: 'start' | 'end';
   /** How "than" is marked in comparisons. */
   comparison?: ComparisonRule;
+  /** Verb second (German): the verb that carries person second in a main clause, the rest of the verb at the end;
+   * after a joining word like "that" or "because" all of the verb at the end. */
+  verbSecond?: boolean;
   /** The helper verb for "not" and questions ("does not run", "Does he see?"): a word id, or 'none'. Unset: a verb
    * meaning "do", when questions turn round. */
   doSupport?: ID | 'none';
@@ -371,9 +374,11 @@ export interface Syntax {
   /** Who does it in a passive ("by the boy"): a case, or a word for "by". Unset: a word meaning "by", else the instrumental. */
   passiveAgent?: { case?: Record<ID, ID>; wordId?: ID };
   /** "Let's run!": the verb form, and whether it needs "!". Unset: the present subjunctive, 1st person plural, with "!". */
-  hortative?: { verbBundle?: Record<ID, ID>; needsExclaim?: boolean; off?: boolean };
+  hortative?: { verbBundle?: Record<ID, ID>; needsExclaim?: boolean; off?: boolean; /** a word for "let's" before the verb (Russian давай); unset: a word meaning "let's", if any */ wordId?: ID | 'none' };
   /** "If the boy came, I would sing": the verb form of each half. Unset: the imperfect (else past) subjunctive in both. */
-  unreal?: { ifBundle?: Record<ID, ID>; mainBundle?: Record<ID, ID>; off?: boolean };
+  unreal?: { ifBundle?: Record<ID, ID>; mainBundle?: Record<ID, ID>; off?: boolean; /** a word for "would" after the verb (Russian бы); unset: a word meaning "would", if any */ wordId?: ID | 'none' };
+  /** "There is a boy": a word for "there" put first (English "there", French "y"); never guessed */
+  thereWordId?: ID;
   /** Words that join two clauses ("and", "but", "because"), for the sentence generator. */
   connectorWordIds?: ID[];
   /** How questions and commands are formed: a particle word id, a bundle on the verb, or word order. */
