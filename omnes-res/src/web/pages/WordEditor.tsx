@@ -11,7 +11,7 @@ import { confirmDialog, Field, Modal, TextInput } from '../components/ui';
 import { PlayButton, Recordings, ScriptText, SoundInput, WordPicker } from '../components/lang';
 import { ParadigmTable } from '../components/Paradigm';
 import { newDerivedWord } from './WordBuilding';
-import { ancestry, automaticEnglish, markHandSet, type LanguageDoc, autoClassId, defaultClassId, fixedInfo, infinitiveBundle, reflexes, resolveSyntax, syllableCount, wordClass, type Word as W } from '../../engine';
+import { ancestry, automaticEnglish, linkingOf, markHandSet, type LanguageDoc, autoClassId, defaultClassId, fixedInfo, infinitiveBundle, reflexes, resolveSyntax, syllableCount, wordClass, type Word as W } from '../../engine';
 import { useFamilyDocs, useProjectLanguages } from '../family';
 import { MeaningFields } from '../components/Meanings';
 import { autoCategorize } from '../autocat';
@@ -601,6 +601,29 @@ export function WordEditor({ word, onBack }: { word: Word; onBack?: () => void }
                 <option value="intransitive">no (“sleep”)</option>
                 <option value="ditransitive">two (“give someone something”)</option>
               </select>
+            </Field>
+          )}
+          {word.posId === resolveSyntax(lang).posMap.verb && (
+            <Field
+              label="Takes a second noun that says something of…"
+              hint={`“Remain”, “become” say something of the subject (Marcus remains king); “make”, “call” of the object (made Marcus consul). Found from the meaning: now ${(({ subject: 'its subject', object: 'its object' }) as Record<string, string>)[linkingOf({ ...word, linking: undefined }) ?? ''] ?? 'neither'}.`}
+            >
+              <label className="row tight">
+                <input
+                  type="checkbox"
+                  aria-label="Set by hand"
+                  checked={!!word.linking}
+                  onChange={(e) => edit((w) => void (w.linking = e.target.checked ? (linkingOf({ ...w, linking: undefined }) ?? 'none') : undefined))}
+                />{' '}
+                set by hand
+              </label>
+              {word.linking && (
+                <select className="input" aria-label="Says something of" value={word.linking} onChange={(e) => edit((w) => void (w.linking = e.target.value as W['linking']))}>
+                  <option value="subject">its subject (“remain”: Marcus remains king)</option>
+                  <option value="object">its object (“make”: made Marcus consul)</option>
+                  <option value="none">neither</option>
+                </select>
+              )}
             </Field>
           )}
           {word.posId === resolveSyntax(lang).posMap.verb && <VerbKinds lang={lang} word={word} edit={edit} />}

@@ -20,13 +20,15 @@ interface WordSpec {
   /** "form: cat=value,cat=value" … every cell a test reads or builds */
   forms?: [string, string][];
   governs?: Record<string, string>;
+  /** anything else a word carries (complement, case frame, special) */
+  extra?: Partial<Word>;
 }
 
 function build(o: {
   name: string;
   letters: string;
   cats: CatSpec[];
-  pos: { id: string; name: string; abbr: string; cats: string[]; fixed?: string[] }[];
+  pos: { id: string; name: string; abbr: string; cats: string[]; fixed?: string[]; switchOffs?: { when: Record<string, string[]>; off: string[] }[] }[];
   syntax: Partial<Syntax>;
   words: WordSpec[];
 }): LanguageDoc {
@@ -39,7 +41,14 @@ function build(o: {
   }
   const g = L.grammar;
   g.categories = o.cats.map(([id, name, vs]) => ({ id, name, values: vs.map(([vid, vname, abbr]) => ({ id: vid, name: vname, abbr })) }));
-  g.partsOfSpeech = o.pos.map((p) => ({ id: p.id, name: p.name, abbr: p.abbr, categoryIds: p.cats, ...(p.fixed ? { fixed: p.fixed.map((c) => ({ categoryId: c })) } : {}) }));
+  g.partsOfSpeech = o.pos.map((p) => ({
+    id: p.id,
+    name: p.name,
+    abbr: p.abbr,
+    categoryIds: p.cats,
+    ...(p.fixed ? { fixed: p.fixed.map((c) => ({ categoryId: c })) } : {}),
+    ...(p.switchOffs ? { switchOffs: p.switchOffs.map((x, k) => ({ id: 'so' + k, ...x })) } : {}),
+  }));
   // one class per part of speech with no endings of its own: every form is written out (irregular, as in a grammar book)
   g.classes = o.pos.map((p) => ({ id: 'c_' + p.id, name: p.name + 's', posId: p.id, stems: [], boundaryRules: [], slots: [] }));
   L.words = o.words.map((w) => {
@@ -61,6 +70,7 @@ function build(o: {
       ...(w.fixed ? { fixed: w.fixed } : {}),
       ...(w.valency ? { valency: w.valency } : {}),
       ...(w.kinds ? { kinds: w.kinds } : {}),
+      ...(w.extra ?? {}),
     };
   });
   g.syntax = {
@@ -267,4 +277,149 @@ export function english(): LanguageDoc {
       { id: 'in', lemma: 'in', pos: 'prep', gloss: 'in' },
     ],
   });
+}
+
+// ------------------------------------------------------- Latin, five cases
+
+/** every case × number of a noun, five cases: [nom gen dat acc abl] sg, then pl */
+const five = (f: string) => nounCells(['nom', 'gen', 'dat', 'acc', 'abl'], f.split(' '));
+const adj5 = (m: string, f: string, nt?: string) => [
+  ...five(m).map(([x, c]) => [x, c + ',gender=m'] as [string, string]),
+  ...five(f).map(([x, c]) => [x, c + ',gender=f'] as [string, string]),
+  ...(nt ? five(nt).map(([x, c]) => [x, c + ',gender=n'] as [string, string]) : []),
+];
+const v3 = (rows: [string, string][]) => rows.map(([f, c]) => [f, c.replace('ind,', 'mood=ind,').replace('inf', 'mood=inf')] as [string, string]);
+
+/**
+ * Latin with all five cases, so one form can fit two (puellae: genitive or dative; gladiis: dative or ablative),
+ * and the words of the Caesar and Cicero sentences: et / aut / neque / sed, non, is / ea / id, qui / quae / quod,
+ * cum and ex, "putare" (accusative + infinitive), "dare" (dative), "manere" / "facere" (says something of
+ * its subject / object).
+ */
+export function latinCases(): LanguageDoc {
+  const L = build({
+    name: 'Latin (five cases)',
+    letters: 'abcdefghilmnopqrstuvx',
+    cats: [
+      ['case', 'Case', [['nom', 'Nominative', 'NOM'], ['gen', 'Genitive', 'GEN'], ['dat', 'Dative', 'DAT'], ['acc', 'Accusative', 'ACC'], ['abl', 'Ablative', 'ABL']]],
+      ['number', 'Number', [['sg', 'Singular', 'SG'], ['pl', 'Plural', 'PL']]],
+      ['gender', 'Gender', [['m', 'Masculine', 'M'], ['f', 'Feminine', 'F'], ['n', 'Neuter', 'N']]],
+      ['mood', 'Mood', [['ind', 'Indicative', 'IND'], ['sbj', 'Subjunctive', 'SBJV'], ['inf', 'Infinitive', 'INF']]],
+      ['tense', 'Tense', [['prs', 'Present', 'PRS'], ['impf', 'Imperfect', 'IMPF'], ['perf', 'Perfect', 'PRF'], ['plpf', 'Pluperfect', 'PLPF']]],
+      ['voice', 'Voice', [['act', 'Active', 'ACT'], ['pas', 'Passive', 'PASS']]],
+      ['person', 'Person', [['1', '1st', '1'], ['2', '2nd', '2'], ['3', '3rd', '3']]],
+    ],
+    pos: [
+      { id: 'n', name: 'Noun', abbr: 'n', cats: ['case', 'number', 'gender'], fixed: ['gender'] },
+      { id: 'v', name: 'Verb', abbr: 'v', cats: ['mood', 'tense', 'voice', 'person', 'number'], switchOffs: [{ when: { mood: ['inf'] }, off: ['person', 'number'] }] },
+      { id: 'a', name: 'Adjective', abbr: 'adj', cats: ['case', 'number', 'gender'] },
+      { id: 'pron', name: 'Pronoun', abbr: 'pron', cats: ['case', 'number', 'gender'] },
+      { id: 'prep', name: 'Preposition', abbr: 'prep', cats: [] },
+      { id: 'conj', name: 'Conjunction', abbr: 'conj', cats: [] },
+      { id: 'part', name: 'Particle', abbr: 'part', cats: [] },
+    ],
+    syntax: {
+      wordOrder: 'free',
+      adjective: 'after',
+      adposition: 'pre',
+      roleMarking: { subject: { case: 'nom' }, object: { case: 'acc' }, indirect: { case: 'dat' }, possessor: { case: 'gen' }, instrument: { case: 'abl' } },
+      connectorWordIds: ['et', 'aut', 'neque', 'sed', 'cum_c'],
+      negation: { particleWordId: 'non', position: 'before-verb' },
+      passiveAgent: { wordId: 'a' },
+    },
+    words: [
+      { id: 'puer', lemma: 'puer', pos: 'n', gloss: 'boy', fixed: { gender: 'm' }, kinds: ['person'], forms: five('puer pueri puero puerum puero pueri puerorum pueris pueros pueris') },
+      { id: 'puella', lemma: 'puella', pos: 'n', gloss: 'girl', fixed: { gender: 'f' }, kinds: ['person'], forms: five('puella puellae puellae puellam puella puellae puellarum puellis puellas puellis') },
+      { id: 'mater', lemma: 'mater', pos: 'n', gloss: 'mother', fixed: { gender: 'f' }, kinds: ['person'], forms: five('mater matris matri matrem matre matres matrum matribus matres matribus') },
+      { id: 'filius', lemma: 'filius', pos: 'n', gloss: 'son', fixed: { gender: 'm' }, kinds: ['person'], forms: five('filius filii filio filium filio filii filiorum filiis filios filiis') },
+      { id: 'amicus', lemma: 'amicus', pos: 'n', gloss: 'friend', fixed: { gender: 'm' }, kinds: ['person'], forms: five('amicus amici amico amicum amico amici amicorum amicis amicos amicis') },
+      { id: 'miles', lemma: 'miles', pos: 'n', gloss: 'soldier', fixed: { gender: 'm' }, kinds: ['person'], forms: five('miles militis militi militem milite milites militum militibus milites militibus') },
+      { id: 'rex', lemma: 'rex', pos: 'n', gloss: 'king', fixed: { gender: 'm' }, kinds: ['person'], forms: five('rex regis regi regem rege reges regum regibus reges regibus') },
+      { id: 'consul', lemma: 'consul', pos: 'n', gloss: 'consul', fixed: { gender: 'm' }, kinds: ['person'], forms: five('consul consulis consuli consulem consule consules consulum consulibus consules consulibus') },
+      { id: 'marcus', lemma: 'marcus', pos: 'n', gloss: 'Marcus', fixed: { gender: 'm' }, kinds: ['person'], forms: five('marcus marci marco marcum marco marci marcorum marcis marcos marcis') },
+      { id: 'romanus', lemma: 'romanus', pos: 'n', gloss: 'Roman', fixed: { gender: 'm' }, kinds: ['person'], forms: five('romanus romani romano romanum romano romani romanorum romanis romanos romanis') },
+      { id: 'belga', lemma: 'belga', pos: 'n', gloss: 'Belgian', fixed: { gender: 'm' }, kinds: ['person'], forms: five('belga belgae belgae belgam belga belgae belgarum belgis belgas belgis') },
+      { id: 'gladius', lemma: 'gladius', pos: 'n', gloss: 'sword', fixed: { gender: 'm' }, kinds: ['object'], forms: five('gladius gladii gladio gladium gladio gladii gladiorum gladiis gladios gladiis') },
+      { id: 'liber', lemma: 'liber', pos: 'n', gloss: 'book', fixed: { gender: 'm' }, kinds: ['object'], forms: five('liber libri libro librum libro libri librorum libris libros libris') },
+      { id: 'epistula', lemma: 'epistula', pos: 'n', gloss: 'letter', fixed: { gender: 'f' }, kinds: ['object'], forms: five('epistula epistulae epistulae epistulam epistula epistulae epistularum epistulis epistulas epistulis') },
+      { id: 'oppidum', lemma: 'oppidum', pos: 'n', gloss: 'town', fixed: { gender: 'n' }, kinds: ['place'], forms: five('oppidum oppidi oppido oppidum oppido oppida oppidorum oppidis oppida oppidis') },
+      { id: 'pars', lemma: 'pars', pos: 'n', gloss: 'part', fixed: { gender: 'f' }, forms: five('pars partis parti partem parte partes partium partibus partes partibus') },
+      { id: 'lingua', lemma: 'lingua', pos: 'n', gloss: 'language', fixed: { gender: 'f' }, forms: five('lingua linguae linguae linguam lingua linguae linguarum linguis linguas linguis') },
+      { id: 'institutum', lemma: 'institutum', pos: 'n', gloss: 'custom', fixed: { gender: 'n' }, forms: five('institutum instituti instituto institutum instituto instituta institutorum institutis instituta institutis') },
+      { id: 'lex', lemma: 'lex', pos: 'n', gloss: 'law', fixed: { gender: 'f' }, forms: five('lex legis legi legem lege leges legum legibus leges legibus') },
+      { id: 'bonus', lemma: 'bonus', pos: 'a', gloss: 'good', forms: adj5('bonus boni bono bonum bono boni bonorum bonis bonos bonis', 'bona bonae bonae bonam bona bonae bonarum bonis bonas bonis', 'bonum boni bono bonum bono bona bonorum bonis bona bonis') },
+      { id: 'unus', lemma: 'unus', pos: 'a', gloss: 'one', forms: adj5('unus unius uni unum uno uni unorum unis unos unis', 'una unius uni unam una unae unarum unis unas unis') },
+      { id: 'is', lemma: 'is', pos: 'pron', gloss: 'that', forms: adj5('is eius ei eum eo ei eorum eis eos eis', 'ea eius ei eam ea eae earum eis eas eis', 'id eius ei id eo ea eorum eis ea eis') },
+      { id: 'qui', lemma: 'qui', pos: 'pron', gloss: ['who', 'which'], extra: { special: 'relative' }, forms: adj5('qui cuius cui quem quo qui quorum quibus quos quibus', 'quae cuius cui quam qua quae quarum quibus quas quibus', 'quod cuius cui quod quo quae quorum quibus quae quibus') },
+      {
+        id: 'canto', lemma: 'cantare', pos: 'v', gloss: 'sing', valency: 'intransitive',
+        forms: v3([['cantat', 'ind,tense=prs,voice=act,person=3,number=sg'], ['cantant', 'ind,tense=prs,voice=act,person=3,number=pl'], ['cantare', 'inf,tense=prs,voice=act']]),
+      },
+      {
+        id: 'pugno', lemma: 'pugnare', pos: 'v', gloss: 'fight', valency: 'intransitive',
+        forms: v3([['pugnat', 'ind,tense=prs,voice=act,person=3,number=sg'], ['pugnant', 'ind,tense=prs,voice=act,person=3,number=pl']]),
+      },
+      {
+        id: 'ambulo', lemma: 'ambulare', pos: 'v', gloss: 'walk', valency: 'intransitive',
+        forms: v3([['ambulo', 'ind,tense=prs,voice=act,person=1,number=sg'], ['ambulat', 'ind,tense=prs,voice=act,person=3,number=sg']]),
+      },
+      {
+        id: 'venio', lemma: 'venire', pos: 'v', gloss: 'come', valency: 'intransitive',
+        forms: v3([['venit', 'ind,tense=prs,voice=act,person=3,number=sg'], ['veniunt', 'ind,tense=prs,voice=act,person=3,number=pl']]),
+      },
+      {
+        id: 'do', lemma: 'dare', pos: 'v', gloss: 'give', valency: 'ditransitive',
+        forms: v3([['dat', 'ind,tense=prs,voice=act,person=3,number=sg'], ['dant', 'ind,tense=prs,voice=act,person=3,number=pl']]),
+      },
+      {
+        id: 'video', lemma: 'videre', pos: 'v', gloss: 'see', valency: 'transitive',
+        forms: v3([['videt', 'ind,tense=prs,voice=act,person=3,number=sg'], ['vident', 'ind,tense=prs,voice=act,person=3,number=pl'], ['videtis', 'ind,tense=prs,voice=act,person=2,number=pl']]),
+      },
+      {
+        id: 'incolo', lemma: 'incolere', pos: 'v', gloss: 'inhabit', valency: 'transitive',
+        forms: v3([['incolit', 'ind,tense=prs,voice=act,person=3,number=sg'], ['incolunt', 'ind,tense=prs,voice=act,person=3,number=pl']]),
+      },
+      {
+        id: 'scribo', lemma: 'scribere', pos: 'v', gloss: 'write', valency: 'transitive',
+        forms: v3([['scribit', 'ind,tense=prs,voice=act,person=3,number=sg']]),
+      },
+      {
+        id: 'puto', lemma: 'putare', pos: 'v', gloss: 'think', valency: 'transitive', extra: { complement: { type: 'accInf' } },
+        forms: v3([['putat', 'ind,tense=prs,voice=act,person=3,number=sg']]),
+      },
+      {
+        id: 'dico', lemma: 'dicere', pos: 'v', gloss: 'say', valency: 'transitive', extra: { complement: { type: 'accInf' } },
+        forms: v3([['dicit', 'ind,tense=prs,voice=act,person=3,number=sg']]),
+      },
+      {
+        id: 'differo', lemma: 'differre', pos: 'v', gloss: 'differ', valency: 'intransitive',
+        forms: v3([['differt', 'ind,tense=prs,voice=act,person=3,number=sg'], ['differunt', 'ind,tense=prs,voice=act,person=3,number=pl']]),
+      },
+      {
+        id: 'maneo', lemma: 'manere', pos: 'v', gloss: 'remain', valency: 'intransitive',
+        forms: v3([['manet', 'ind,tense=prs,voice=act,person=3,number=sg']]),
+      },
+      {
+        id: 'facio', lemma: 'facere', pos: 'v', gloss: 'make', valency: 'transitive',
+        forms: v3([['facit', 'ind,tense=prs,voice=act,person=3,number=sg'], ['fecerunt', 'ind,tense=perf,voice=act,person=3,number=pl']]),
+      },
+      {
+        id: 'sum', lemma: 'esse', pos: 'v', gloss: 'be', valency: 'intransitive',
+        forms: v3([
+          ['sum', 'ind,tense=prs,voice=act,person=1,number=sg'], ['est', 'ind,tense=prs,voice=act,person=3,number=sg'], ['sunt', 'ind,tense=prs,voice=act,person=3,number=pl'],
+          ['eram', 'ind,tense=impf,voice=act,person=1,number=sg'], ['erat', 'ind,tense=impf,voice=act,person=3,number=sg'], ['esse', 'inf,tense=prs,voice=act'],
+        ]),
+      },
+      { id: 'scriptus', lemma: 'scriptus', pos: 'a', gloss: 'written', forms: adj5('scriptus scripti scripto scriptum scripto scripti scriptorum scriptis scriptos scriptis', 'scripta scriptae scriptae scriptam scripta scriptae scriptarum scriptis scriptas scriptis') },
+      { id: 'a', lemma: 'a', pos: 'prep', gloss: 'by', governs: { case: 'abl' } },
+      { id: 'cum', lemma: 'cum', pos: 'prep', gloss: 'with', governs: { case: 'abl' } },
+      { id: 'ex', lemma: 'ex', pos: 'prep', gloss: 'from', governs: { case: 'abl' } },
+      { id: 'et', lemma: 'et', pos: 'conj', gloss: 'and' },
+      { id: 'aut', lemma: 'aut', pos: 'conj', gloss: 'or' },
+      { id: 'neque', lemma: 'neque', pos: 'conj', gloss: 'nor' },
+      { id: 'sed', lemma: 'sed', pos: 'conj', gloss: 'but' },
+      { id: 'non', lemma: 'non', pos: 'part', gloss: 'not' },
+    ],
+  });
+  return L;
 }

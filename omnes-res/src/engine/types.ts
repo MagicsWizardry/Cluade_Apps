@@ -482,6 +482,9 @@ export interface Word {
   valency?: 'intransitive' | 'transitive' | 'ditransitive' | 'either';
   /** Verbs: which case each argument takes, when it differs from the language's usual marking ("help": object = dative). */
   caseFrame?: Partial<Record<'subject' | 'object' | 'indirect', Record<ID, ID>>>;
+  /** Verbs: says something of its subject ("remain", "become": Marcus remains king) or of its object ("make", "call":
+   * made Marcus consul), so it takes a second noun in the same case. Unset: told from the English meaning. */
+  linking?: 'subject' | 'object' | 'none';
   /** Verbs: a clause it takes as its object: accusative + infinitive ("say", "think"), an indirect question ("ask"), or an infinitive ("want to run"). */
   complement?: VerbComplement;
   /** English forms the built-in irregular table doesn't know ("sing": past "sang", past participle "sung"; "person": plural "people"). */
