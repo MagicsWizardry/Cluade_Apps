@@ -921,7 +921,7 @@ function SpecialForms({ lang, syn, edit }: { lang: LanguageDoc; syn: ReturnType<
   const describeAgent = agent?.wordId ? `the word “${spell(lang.words.find((w) => w.id === agent.wordId)?.lemma ?? '', lang.orthography)}”` : agent?.case ? `the ${bundleLabel(lang, agent.case)} case` : 'not marked';
   return (
     <details className="stack tight">
-      <summary className="label">Special sentences: there is, by, let’s, unreal if</summary>
+      <summary className="label">Special sentences: there is, “to be” left out, by, let’s, unreal if</summary>
       <span className="hint">Left on “as the grammar suggests”, each follows your word order and the “In English” meanings of your categories.</span>
       <div className="grid">
         <Field label="“There is a boy in the house”" hint={`Now: ${existentialMode(syn) === 'beFirst' ? '“to be” first' : 'not marked'}. A language whose usual order starts with the verb doesn’t use “to be” first for this.`}>
@@ -929,6 +929,13 @@ function SpecialForms({ lang, syn, edit }: { lang: LanguageDoc; syn: ReturnType<
             <option value="">as the grammar suggests</option>
             <option value="beFirst">“to be” first in its clause</option>
             <option value="none">not marked</option>
+          </select>
+        </Field>
+        <Field label="“To be” left out (“the boy good” = the boy is good)" hint="When it’s left out, a noun with an adjective or a second noun, and no verb, reads as “… is …”, with no “No verb” warning.">
+          <select className="input sm" aria-label="To be left out" value={syn.copulaDrop ?? 'never'} onChange={(e) => edit((s) => void (s.copulaDrop = e.target.value === 'never' ? undefined : (e.target.value as Syntax['copulaDrop'])))}>
+            <option value="never">never: always said</option>
+            <option value="present">in the present</option>
+            <option value="always">always</option>
           </select>
         </Field>
         <Field label="Who does it in a passive (“by the boy”)" hint={`Now: ${describeAgent}.`}>

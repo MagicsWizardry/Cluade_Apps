@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { AlertTriangle, Check, Languages, Undo2 } from 'lucide-react';
-import { checkEnglish, settleWithEnglish, checkSentence, englishToConlang, intentionKey, renderEnglish, type EnglishIssue, type Text } from '../../engine';
+import { checkEnglish, settleWithEnglish, checkSentence, englishToConlang, intentionKey, renderEnglish, type EnglishDifferences, type EnglishIssue, type Text } from '../../engine';
 import { useLang } from '../store';
 import { useDebounced } from './ui';
 
@@ -93,14 +93,18 @@ export function TranslationField({ text, edit }: { text: Text; edit: Edit }) {
 const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, '').replace(/\s+/g, ' ').trim();
 
 /** A conlang sentence built from the English, shown when the English is filled and the conlang isn't. */
-export function useConlangSuggestion(text: Text): { text: string; missing: string[]; notes: string[] } | null {
+export function useConlangSuggestion(text: Text): { text: string; missing: string[]; notes: string[]; differences: { sentence: string; readBack: string; d: EnglishDifferences }[] } | null {
   const lang = useLang();
   const tr = useDebounced(text.translation, 300);
   return useMemo(() => {
     if (text.body.trim() || !tr.trim()) return null;
     const built = sentenceSpans(tr).map((s) => englishToConlang(lang, s.text));
     const out = built.map((b) => b.text).filter(Boolean).join(' ');
-    return out ? { text: out, missing: [...new Set(built.flatMap((b) => b.missing))], notes: [...new Set(built.flatMap((b) => b.notes ?? []))] } : null;
+    const missing = [...new Set(built.flatMap((b) => b.missing))];
+    // nothing built: still say what's missing and why, rather than nothing at all
+    if (!out && !missing.length) return null;
+    const differences = built.flatMap((b, i) => (b.differences && b.readBack ? [{ sentence: sentenceSpans(tr)[i]?.text ?? '', readBack: b.readBack, d: b.differences }] : []));
+    return { text: out, missing, notes: [...new Set(built.flatMap((b) => b.notes ?? []))], differences };
   }, [lang, tr, text.body]);
 }
 
@@ -110,9 +114,22 @@ export function ConlangSuggestion({ text, edit }: { text: Text; edit: Edit }) {
   if (!s) return null;
   return (
     <div className="stack tight">
-      <button className="ghost-line lang" onClick={() => edit((t) => void (t.body = s.text))} title="Use this as the text">
-        <Languages /> <span>{s.text}</span> <span className="use">Use</span>
-      </button>
+      {s.text ? (
+        <button className="ghost-line lang" onClick={() => edit((t) => void (t.body = s.text))} title="Use this as the text">
+          <Languages /> <span>{s.text}</span> <span className="use">Use</span>
+        </button>
+      ) : (
+        <span className="hint">Nothing could be built from this English yet.</span>
+      )}
+      {/* read back: shown only when it lost or changed something */}
+      {s.differences.map((x) => (
+        <span key={x.sentence} className="hint" style={{ color: 'var(--warn)' }}>
+          Reads back as “{x.readBack}”
+          {x.d.lost.length > 0 && <> · lost: {x.d.lost.map((w) => `“${w}”`).join(', ')}</>}
+          {x.d.changed.length > 0 && <> · changed: {x.d.changed.map(([a, b]) => `“${a}” → “${b}”`).join(', ')}</>}
+          {x.d.added.length > 0 && <> · added: {x.d.added.map((w) => `“${w}”`).join(', ')}</>}
+        </span>
+      ))}
       {s.notes.map((n) => (
         <span key={n} className="hint">
           {n}

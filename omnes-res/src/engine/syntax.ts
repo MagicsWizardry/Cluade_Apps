@@ -360,6 +360,9 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
       const hw = ctx.byId.get(hc.helper.wordId)!;
       verbWords = [buildWord(lang, ctx, pw, hc.participle.bundle, 'verb', errors), buildWord(lang, ctx, hw, hc.helper.bundle, 'verb', errors)];
     } else verbWords = [buildWord(lang, ctx, vw, vb, 'verb', errors)];
+    // "to be" left out ("tiri peni" = the boy is good): in a statement with something said of the subject
+    const drop = syn.copulaDrop ?? 'never';
+    if (drop !== 'never' && isCopula(vw) && spec.predicate && !spec.negative && mood === 'statement' && !spec.existential && (drop === 'always' || !bundleWants(lang, vb, ['past', 'future', 'perfect', 'imperative', 'subjunctive', 'infinitive']))) verbWords = [];
     // commands and wishes take their own word for "not" when the language has one (Latin nē)
     // a condition says "not" as a statement does, even in the subjunctive ("if the boy did not come")
     const commandish = !spec.plainNot && (mood === 'command' || bundleWants(lang, vb, ['imperative', 'subjunctive']));
@@ -1694,6 +1697,31 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
     if (distinct.length > 1) ambiguities.push({ clause: ci, options: distinct.slice(0, 6).map((d) => ({ summary: describeParse(lang, toks, d) })), chosen: pick });
     results.set(clause, b);
     issues.push(...b.issues);
+    // a clause with no verb, or with no subject from anywhere: say so (not for calling someone, a short exclamation or a title)
+    {
+      const roles = [...b.roles.values()];
+      const hasVerb = roles.includes('verb') || b.ch.some((c) => c.kind === 'verb');
+      const words = clauses.flat().filter((k) => toks[k].text).length;
+      const lastT = [...toks].reverse().find((t) => t.text);
+      const ends = /[.!?]/.test(lastT?.trail ?? '');
+      const exclaim = /!/.test(lastT?.trail ?? '');
+      const otherCommand = [...results.entries()].some(([c, p]) => c !== clause && p.ch.some((x) => x.kind === 'verb' && bundleWants(lang, x.bundle, ['imperative']))) || clauseList.some((c) => c !== clause && c.toks.some((k) => toks[k].readings.some((e) => e.bundle && Object.entries(e.bundle).some(([cid, vid]) => { const cc = lang.grammar.categories.find((x) => x.id === cid); return !!cc && valueMeans(cc, vid) === 'imperative'; }))));
+      const calling = b.ch.length === 1 && b.ch[0].kind === 'noun' && otherCommand;
+      // "to be" left out: a noun with an adjective, or two nouns in the same case
+      const caseIds = Object.keys(syn.roleMarking.subject ?? {});
+      const nouns = b.ch.filter((c) => c.kind === 'noun');
+      const dropBe = (syn.copulaDrop ?? 'never') !== 'never' && (b.ch.some((c) => c.kind === 'adjective') || (nouns.length === 2 && caseIds.every((c) => nouns[0].bundle[c] === nouns[1].bundle[c])));
+      const absolute = b.ch.some((c) => c.word.participleOf) || clause.toks.some((k) => links.some((l) => l.from === k && l.type === 'absolute'));
+      const fine = !clause.toks.length || clause.kind === 'absolute' || absolute || calling || dropBe || !ends || (exclaim && words <= 2) || b.ch.every((c) => c.kind !== 'noun');
+      if (!hasVerb && !fine) issues.push({ severity: 'warning', token: clause.toks[0], message: `No verb in “${clause.toks.map((k) => toks[k].text).join(' ')}”.` });
+      const v0 = b.ch.find((c) => b.roles.get(c.tok) === 'verb');
+      if (v0 && !clause.kind) {
+        const hasSubj = b.links.some((l) => l.to === v0.tok && l.type === 'subject');
+        const personInVerb = Object.keys(v0.bundle).some((cid) => lang.grammar.categories.find((x) => x.id === cid)?.values.some((x) => /^[123]$/.test(x.abbr) || /^(first|second|third)/i.test(x.name)));
+        const noNeed = personInVerb || v0.word.impersonal || bundleWants(lang, v0.bundle, ['imperative', 'infinitive']) || !!cc.shared?.subject;
+        if (!hasSubj && !noNeed) issues.push({ severity: 'warning', token: v0.tok, message: `“${clause.toks.map((k) => toks[k].text).join(' ')}” has no subject, and the verb doesn't say who.` });
+      }
+    }
     links.push(...b.links);
     for (const c of b.ch) {
       chosen.set(c.tok, c);

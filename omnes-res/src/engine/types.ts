@@ -355,6 +355,8 @@ export interface Syntax {
   joinerPosition?: 'start' | 'end';
   /** How "than" is marked in comparisons. */
   comparison?: ComparisonRule;
+  /** "To be" left out: never (default), in the present ("tiri peni" = the boy is good), or always. */
+  copulaDrop?: 'never' | 'present' | 'always';
   /** "There is a boy in the house": "to be" first in its clause (beFirst), or not marked (none).
    * Unset: beFirst, unless the usual order starts with the verb. */
   existential?: 'beFirst' | 'none';

@@ -509,6 +509,26 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
     const verbTok = cl.toks.find((i) => toks[i].role === 'verb');
     const words: string[] = [];
     if (verbTok === undefined) {
+      // "to be" left out ("tiri peni" = the boy is good): the noun and what's said of it
+      if ((syn.copulaDrop ?? 'never') !== 'never') {
+        const ns = cl.toks.filter((k) => toks[k].kind === 'noun' && !linkFrom(k));
+        if (ns.length) {
+          const head = ns[0];
+          const adjs = linksTo(head, 'modifier').filter((l) => !isPronoun(wordAt(l.from)));
+          // a second noun completes it only in the same case ("kor materm" isn't "the boy is a mother")
+          const caseIds = Object.keys(syn.roleMarking.subject ?? {});
+          const second = ns.length > 1 && caseIds.every((c) => toks[ns[1]].bundle?.[c] === toks[head].bundle?.[c]) ? ns[1] : undefined;
+          if (adjs.length || second !== undefined) {
+            const adjWords = adjs.map((l) => adjText(l.from));
+            for (const l of adjs) used.add(l.from);
+            const plural = nounNumber(lang, toks[head].bundle);
+            const subjText = adjs.length ? np(head).replace(new RegExp(`\\b(${adjWords.join('|')}) `, 'g'), '') : np(head);
+            const p2 = second !== undefined ? np(second) : '';
+            const pred = adjs.length ? adjWords.join(' and ') : p2.replace(/^the /, /^the [aeiou]/i.test(p2) ? 'an ' : 'a ');
+            return `${subjText} ${plural ? 'are' : 'is'} ${pred}`;
+          }
+        }
+      }
       // no verb: just the phrases. Beside a command it's who is called: "Tir, geris!" = "Boy, run!"
       const calling = r.clauses.some((c) => c !== cl && c.toks.some((k) => toks[k].role === 'verb' && verbFeatures(lang, toks[k].bundle ?? {}).mood === 'imperative'));
       for (const i of cl.toks) if (!used.has(i) && toks[i].kind === 'noun' && !linkFrom(i)) words.push(calling ? np(i).replace(/^the /, '') : np(i));
@@ -1706,7 +1726,60 @@ export const intentionKey = (sentence: string, english: string, code: string) =>
 // ------------------------------------------------------------ English → conlang
 
 /** A sentence in the language for plain English, built by the sentence builder; empty when the English can't be read. */
-export function englishToConlang(lang: LanguageDoc, english: string): { text: string; gloss: string; missing: string[]; notes?: string[] } {
+export interface EnglishDifferences {
+  /** words typed that the result doesn't say */
+  lost: string[];
+  /** words said differently: typed → read back */
+  changed: [string, string][];
+  /** words the reading adds */
+  added: string[];
+}
+
+/** Little words a reading may add or drop without changing what's said. */
+const SAME_ANYWAY = new Set(['the', 'a', 'an', 'that', 'which', 'who', 'whom', 'it']);
+const CONTRACT: [RegExp, string][] = [[/\bcan't\b/g, 'can not'], [/\bcannot\b/g, 'can not'], [/\bwon't\b/g, 'will not'], [/n't\b/g, ' not'], [/'re\b/g, ' are'], [/'m\b/g, ' am'], [/'ve\b/g, ' have'], [/'ll\b/g, ' will'], [/\blet's\b/g, 'let us']];
+
+/**
+ * What a reading back changes from the English typed: words lost, said differently ("sees" → "saw") or added.
+ * Wording alone doesn't count: a / the, contractions, who / which / that, the order of clauses.
+ */
+export function compareEnglish(typed: string, readBack: string): EnglishDifferences {
+  const words = (x: string) => {
+    let t = x.toLowerCase().replace(/[’]/g, "'");
+    for (const [re, to] of CONTRACT) t = t.replace(re, to);
+    return (t.match(/[a-z']+/g) ?? []).filter((w) => !SAME_ANYWAY.has(w)).map((w) => ({ w, base: englishBases(w)[1] ?? englishBases(w)[0] ?? w }));
+  };
+  const a = words(typed);
+  const b = words(readBack);
+  const left = [...b];
+  const lost: string[] = [];
+  const changed: [string, string][] = [];
+  const pending: { w: string; base: string }[] = [];
+  for (const x of a) {
+    const k = left.findIndex((y) => y.w === x.w);
+    if (k >= 0) left.splice(k, 1);
+    else pending.push(x);
+  }
+  for (const x of pending) {
+    const k = left.findIndex((y) => y.base === x.base || englishBases(y.w).includes(x.base) || englishBases(x.w).includes(y.base));
+    if (k >= 0) {
+      changed.push([x.w, left[k].w]);
+      left.splice(k, 1);
+    } else lost.push(x.w);
+  }
+  return { lost, changed, added: left.map((y) => y.w) };
+}
+
+export function englishToConlang(lang: LanguageDoc, english: string): { text: string; gloss: string; missing: string[]; notes?: string[]; readBack?: string; differences?: EnglishDifferences } {
+  const r = englishToConlangQuoted(lang, english);
+  if (!r.text) return r;
+  // read the result back and say what it lost or changed (nothing, when it only words it differently)
+  const readBack = renderEnglish(lang, checkSentence(lang, r.text));
+  const d = compareEnglish(english, readBack);
+  return { ...r, readBack, ...(d.lost.length || d.changed.length || d.added.length ? { differences: d } : {}) };
+}
+
+function englishToConlangQuoted(lang: LanguageDoc, english: string): { text: string; gloss: string; missing: string[]; notes?: string[] } {
   // direct speech: the quotation and the words around it are translated apart, then put back with the marks as typed
   const q = english.match(/^\s*([“"«„])([^”"»]+?)([.,!?]?)([”"»])\s*(.*)$/) ?? undefined;
   const qEnd = !q ? english.match(/^(.*?)[,:]?\s*([“"«„])([^”"»]+?)([.,!?]?)([”"»])\s*$/) : undefined;
@@ -1728,6 +1801,8 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
   const syn = resolveSyntax(lang);
   const ctx = lemmaContext(lang);
   const E = readEnglish(lang, english);
+  // notes on the English itself (no subject, a verb that doesn't agree), given with the result
+  const earlyNotes: string[] = [];
   const verbPos = lang.grammar.partsOfSpeech.find((p) => p.id === syn.posMap.verb);
   const caseCats = new Set(Object.values(syn.roleMarking).flatMap((m) => Object.keys(m ?? {})));
   const numberFor = (w: Word, plural: boolean): Bundle => {
@@ -1854,7 +1929,18 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
     const subjE = ec.nouns.find((n) => n.rel === 'subject');
     // a command: no subject and the plain verb ("Sing!", "Don't praise the mother!", "Be praised!"), spoken to "you"
     const vw = ec.verb.text.split(' ');
-    const isCommand = !subjE && !ec.joiner && !ec.letUs && !embeddedIn.has(ec) && !relOf.has(ec) && (vw.length === 1 || (vw[0] === 'do' && vw.length === 2) || (vw[0] === 'be' && vw.length === 2) || (vw[0] === 'do' && vw[1] === 'be' && vw.length === 3));
+    // "Sees the boy.": a verb with -s or in the past isn't a command; the subject is just not said
+    const notCommandForm = vw.length === 1 && (ec.verb.features.person === 3 || ec.verb.features.tense === 'past');
+    if (!subjE && notCommandForm && !ec.joiner && !embeddedIn.has(ec) && !relOf.has(ec) && ec === E[0]) earlyNotes.push(`“${english.trim()}” has no subject; it's read as “it …”.`);
+    // "The boy see the girl", "The boys sees …": the verb doesn't agree with its subject (built as if it did)
+    if (subjE && vw.length === 1 && ec.verb.features.tense === 'present' && ec.verb.features.mood === 'indicative') {
+      const sp = subjE.pronoun;
+      const third = (sp ? sp.person === 3 && !sp.plural : !subjE.plural) && !ec.nouns.some((n) => n.joined && n.rel === 'subject');
+      const be = ({ is: true, are: false, am: false } as Record<string, boolean>)[vw[0]];
+      const saysThird = be ?? ec.verb.features.person === 3;
+      if (third !== saysThird && !subjE.pronWord) earlyNotes.push(`In “${english.trim()}”, “${ec.verb.text}” doesn't agree with “${subjE.text}”; it's read as if it did.`);
+    }
+    const isCommand = !subjE && !notCommandForm && !ec.joiner && !ec.letUs && !embeddedIn.has(ec) && !relOf.has(ec) && (vw.length === 1 || (vw[0] === 'do' && vw.length === 2) || (vw[0] === 'be' && vw.length === 2) || (vw[0] === 'do' && vw[1] === 'be' && vw.length === 3));
     const person = ec.letUs ? 1 : (subjE?.pronoun?.person ?? (isCommand ? 2 : 3));
     const plural = ec.letUs ? true : subjE ? (subjE.pronoun?.plural ?? subjE.plural) : false;
     // "let's run": the present subjunctive, 1st person plural
@@ -2232,7 +2318,7 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
     for (const l of lexAll) if (l.words.length === 1) byWord.set(l.words[0], [...(byWord.get(l.words[0]) ?? []), l]);
     // a participle counts for its verb ("having been praised" uses "praise")
     const used = new Set([...usedIds, ...usedIds.filter((x) => x.includes('~')).map((x) => x.split('~')[0])]);
-    const LITTLE = new Set(['having', 'been', 'being', 'about', 'the', 'a', 'an', 'of', 'to', 'not', 'that', 'than', 'and', 'or', 'but', 'my', 'your', 'his', 'her', 'its', 'our', 'their', 'whose', 'who', 'whom', 'which', 'what', ...AUX, ...PREPS, ...Object.keys(PRON)]);
+    const LITTLE = new Set(['having', 'been', 'being', 'about', 'there', "let's", 'let', 'if', 'the', 'a', 'an', 'of', 'to', 'not', "don't", "doesn't", "didn't", "isn't", "aren't", "wasn't", "weren't", "can't", 'cannot', "won't", 'that', 'than', 'and', 'my', 'your', 'his', 'her', 'its', 'our', 'their', 'whose', 'who', 'whom', 'which', 'what', ...AUX, ...PREPS, ...Object.keys(PRON)]);
     const reflexive = /^(myself|yourself|himself|herself|itself|ourselves|yourselves|themselves|oneself)$/;
     for (const word of english.toLowerCase().replace(/[“”"«»„]/g, ' ').match(/[a-z']+/g) ?? []) {
       if (LITTLE.has(word) || missing.includes(word) || missing.some((m) => m.split(/\s+/).includes(word))) continue;
@@ -2244,11 +2330,13 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
         continue;
       }
       if (ls.length && !ls.some((l) => l.wordId && used.has(l.wordId))) missing.push(word);
+      // a word with no entry at all ("when", "because", "all") isn't dropped without a word either
+      else if (!ls.length && !lexAll.some((l) => l.words.includes(word))) missing.push(word);
     }
   }
   // a word kept out of translation was the only one for its meaning
   const kept = [...new Set(usedIds)].map((id) => ctx.byId.get(id)).filter((w): w is Word => !!w && notForTranslation(lang, w));
   const notes = kept.map((w) => `Only “${spell(w.lemma, lang.orthography)}” means “${primaryGloss(w)}”, and it’s tagged ${w.tags.map((id) => lang.tags.find((x) => x.id === id && x.noTranslate)?.name).filter(Boolean).join(', ')}.`);
-  notes.push(...E.flatMap((c) => (c.tenseNote ? [c.tenseNote] : [])));
+  notes.push(...E.flatMap((c) => (c.tenseNote ? [c.tenseNote] : [])), ...earlyNotes);
   return { text: t[0].toUpperCase() + t.slice(1) + (/\?\s*$/.test(english) ? '?' : /!\s*$/.test(english) ? '!' : '.'), gloss: glosses.join(' '), missing: [...new Set(missing)], ...(notes.length ? { notes } : {}) };
 }
