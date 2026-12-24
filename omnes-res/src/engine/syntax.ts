@@ -873,7 +873,17 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
       taken.add(n.tok);
       standards.push({ n, than: t });
     }
-  } else if (cmp?.marking === 'case' && cmp.case && comparatives.length) {
+  }
+  // "Filia matre pulchrior est": with no word for "than", a noun in the instrument's case right beside the comparative
+  // is what it's compared with (the Latin ablative of comparison), when the language marks "than" with a word
+  if (cmp?.marking === 'word' && comparatives.length && !standards.length && syn.roleMarking.instrument) {
+    const n = nouns.find((x) => !taken.has(x.tok) && matches(x.bundle, syn.roleMarking.instrument!) && comparatives.some((c) => Math.abs(c.tok - x.tok) === 1));
+    if (n) {
+      taken.add(n.tok);
+      standards.push({ n });
+    }
+  }
+  if (cmp?.marking === 'case' && cmp.case && comparatives.length) {
     const n = nouns.find((x) => !taken.has(x.tok) && matches(x.bundle, cmp.case));
     if (n) {
       taken.add(n.tok);
@@ -1321,7 +1331,8 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   for (const { n, than } of standards) {
     const c = comparatives[0];
     links.push({ from: n.tok, to: (c ?? than)!.tok, type: 'comparison' });
-    if (cmp?.marking !== 'word') continue;
+    // by case alone (no word for "than"): nothing more to check
+    if (cmp?.marking !== 'word' || !than) continue;
     if (cmp.case && Object.keys(cmp.case).length) {
       if (!matches(n.bundle, cmp.case)) {
         const fixed = inflect(lang, n.word, { ...n.bundle, ...cmp.case }, ctx);

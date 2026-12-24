@@ -2588,7 +2588,7 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
     for (const l of lexAll) if (l.words.length === 1) byWord.set(l.words[0], [...(byWord.get(l.words[0]) ?? []), l]);
     // a participle counts for its verb ("having been praised" uses "praise")
     const used = new Set([...usedIds, ...usedIds.filter((x) => x.includes('~')).map((x) => x.split('~')[0])]);
-    const LITTLE = new Set(['having', 'been', 'being', 'about', 'able', 'there', "let's", 'let', 'if', 'the', 'a', 'an', 'of', 'to', 'not', "don't", "doesn't", "didn't", "isn't", "aren't", "wasn't", "weren't", "can't", 'cannot', "won't", 'that', 'than', 'and', 'my', 'your', 'his', 'her', 'its', 'our', 'their', 'whose', 'who', 'whom', 'which', 'what', ...AUX, ...PREPS, ...Object.keys(PRON)]);
+    const LITTLE = new Set(['having', 'been', 'being', 'about', 'able', 'more', 'most', 'there', "let's", 'let', 'if', 'the', 'a', 'an', 'of', 'to', 'not', "don't", "doesn't", "didn't", "isn't", "aren't", "wasn't", "weren't", "can't", 'cannot', "won't", 'that', 'than', 'and', 'my', 'your', 'his', 'her', 'its', 'our', 'their', 'whose', 'who', 'whom', 'which', 'what', ...AUX, ...PREPS, ...Object.keys(PRON)]);
     const reflexive = /^(myself|yourself|himself|herself|itself|ourselves|yourselves|themselves|oneself)$/;
     for (const word of english.toLowerCase().replace(/[“”"«»„]/g, ' ').match(/[a-z']+/g) ?? []) {
       if (LITTLE.has(word) || missing.includes(word) || missing.some((m) => m.split(/\s+/).includes(word))) continue;
