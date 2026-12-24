@@ -100,7 +100,9 @@ export type EnglishMeans =
   | 'infinitive'
   | 'passive'
   | 'active'
-  | 'indicative';
+  | 'indicative'
+  | 'comparative'
+  | 'superlative';
 
 export interface Category {
   id: ID;

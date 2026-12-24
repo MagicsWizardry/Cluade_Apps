@@ -1,23 +1,37 @@
 import { useMemo, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { alreadyInDictionary, defaultClassId, dictionaryEntries, generateWords, seededRng, spell, uid, validate, type LanguageDoc, type Word } from '../../engine';
+import { alreadyInDictionary, defaultClassId, dictionaryEntries, generateWords, learnWords, seededRng, spell, uid, validate, type LanguageDoc, type Word } from '../../engine';
 import { toast, update, useLang } from '../store';
 import { Modal } from './ui';
 import { PlayButton, SoundInput } from './lang';
 import { autoCategorize } from '../autocat';
 
 /** A row of generated words for a part of speech; tap one to use it. */
+/** Below this many words of a part of speech, suggestions come from the syllable patterns instead. */
+const LEARN_FROM = 30;
+
 function Candidates({ lang, posId, onPick, current }: { lang: LanguageDoc; posId: string; onPick: (ipa: string) => void; current: string }) {
   const [seed, setSeed] = useState(() => Math.floor(Math.random() * 1e6));
   const pos = lang.grammar.partsOfSpeech.find((p) => p.id === posId);
+  // suggestions learned from the dictionary's own words of this part of speech; with too few of them, the patterns
+  const sameKind = lang.words.filter((w) => w.posId === posId).length;
+  const learned = sameKind >= LEARN_FROM;
   const words = useMemo(() => {
     const avoid = new Set([...dictionaryEntries(lang).map((e) => e.lemma), ...lang.generatorLocked]);
+    if (learned) {
+      const r = learnWords(lang, { count: 16, posId, rng: seededRng(seed) });
+      const fresh = r.words.filter((x) => !x.existsAs && !avoid.has(x.ipa)).map((x) => x.ipa);
+      if (fresh.length) return [...new Set(fresh)].slice(0, 8);
+    }
     return generateWords(lang, { count: 8, rng: seededRng(seed), profile: pos?.generator, avoid });
-  }, [lang.phonology, lang.phonotactics, lang.words, seed, pos]);
+  }, [lang.phonology, lang.phonotactics, lang.words, seed, pos, posId, learned]);
   if (!words.length) return <p className="hint">Add syllable patterns on the Word generator page to get suggestions.</p>;
   return (
     <div className="row wrap tight candidates">
+      <span className="tiny muted" style={{ width: '100%' }}>
+        {learned ? `Learned from your ${sameKind} ${pos?.name.toLowerCase() ?? 'word'}s` : `From your syllable patterns (fewer than ${LEARN_FROM} ${pos?.name.toLowerCase() ?? 'word'}s to learn from)`}
+      </span>
       {words.map((w) => (
         <span key={w} className={'chip-pick' + (w === current ? ' on' : '')}>
           <button className="btn sm" onClick={() => onPick(w)} title={'/' + w + '/'}>

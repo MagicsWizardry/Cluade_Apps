@@ -88,11 +88,11 @@ describe('fixes from the Teles test', () => {
     expect(englishToConlang(L, 'You are good.').text).toBe('Es bono ri.');
   });
   it('commands are built with the command form, spoken to “you”', () => {
-    expect(englishToConlang(L, 'Praise!').text).toBe('Lars.');
-    expect(englishToConlang(L, 'Praise the mother!').text).toBe('Materm lars.');
+    expect(englishToConlang(L, 'Praise!').text).toBe('Lars!');
+    expect(englishToConlang(L, 'Praise the mother!').text).toBe('Materm lars!');
     const N = fixture();
     N.grammar.syntax = { ...N.grammar.syntax!, negation: { particleWordId: 'le', commandWordId: 'ler', commandPosition: 'after-verb' } };
-    expect(englishToConlang(N, 'Do not praise!').text).toBe('Lars ler.');
+    expect(englishToConlang(N, 'Do not praise!').text).toBe('Lars ler!');
     expect(englishToConlang(N, 'The boy does not praise.').text).toBe('Kor le lart.');
   });
 });

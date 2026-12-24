@@ -37,6 +37,8 @@ const MEANS: { value: EnglishMeans; label: string }[] = [
   { value: 'perfect', label: 'perfect (has walked)' },
   { value: 'pluperfect', label: 'pluperfect (had walked)' },
   { value: 'futurePerfect', label: 'future perfect (will have walked)' },
+  { value: 'comparative', label: 'comparative (better, bigger)' },
+  { value: 'superlative', label: 'superlative (the best, the biggest)' },
   { value: 'indicative', label: 'statement' },
   { value: 'subjunctive', label: 'subjunctive (may walk / that … walk)' },
   { value: 'conditional', label: 'conditional (would walk)' },

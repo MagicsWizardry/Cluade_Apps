@@ -94,7 +94,7 @@ function DerivationCard({ r, i }: { r: DerivationRule; i: number }) {
           <span className="label">Examples</span>
           <div className="chips">
             {samples.map((s) => {
-              const out = deriveLemma(r, effectiveLemma(s, ctx), lang, inv).ipa;
+              const out = deriveLemma(r, effectiveLemma(s, ctx), lang, inv, s).ipa;
               const bad = validate(out, lang, inv).length > 0;
               return (
                 <span key={s.id} className={'chip' + (bad ? ' warn' : '')}>
@@ -186,7 +186,7 @@ function Builder() {
   const pat = g.compounds.find((c) => c.id === patId);
 
   let preview = '';
-  if (mode === 'derive' && rule && src) preview = deriveLemma(rule, effectiveLemma(src, ctx), lang, inv).ipa;
+  if (mode === 'derive' && rule && src) preview = deriveLemma(rule, effectiveLemma(src, ctx), lang, inv, src).ipa;
   if (mode === 'compound' && pat && parts.length >= 2) preview = compoundLemma(pat.linker, parts.map((p) => effectiveLemma(p, ctx)), lang, inv);
 
   const create = () => {

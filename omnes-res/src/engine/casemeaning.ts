@@ -35,6 +35,8 @@ const MEANS_GUESS: [RegExp, EnglishMeans][] = [
   [/^(PASS|PAS)$|^passive/i, 'passive'],
   [/^(ACT)$|^active/i, 'active'],
   [/^(IND)$|^indicative/i, 'indicative'],
+  [/^(CMPR|COMP|CMP)$|^comparative/i, 'comparative'],
+  [/^(SUP|SUPL|SPRL)$|^superlative/i, 'superlative'],
 ];
 
 /** A case value's English preposition: the author's setting, else a guess from its name. */

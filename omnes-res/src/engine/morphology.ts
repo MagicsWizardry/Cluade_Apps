@@ -415,9 +415,13 @@ export function participleDef(lang: LanguageDoc, w: Word): ParticipleDef | undef
 }
 
 /** Morphemes of a derived lemma from its source, using a derivation rule. */
-export function deriveLemma(rule: DerivationRule, sourceIpa: string, lang: LanguageDoc, inv: Inventory): { ipa: string; morphs: Morpheme[] } {
+export function deriveLemma(rule: DerivationRule, sourceIpa: string, lang: LanguageDoc, inv: Inventory, source?: Word): { ipa: string; morphs: Morpheme[] } {
   const morphs: Morpheme[] = [{ segs: segment(sourceIpa, inv), gloss: '', kind: 'stem' }];
-  applyOperation(rule.op, morphs, rule.gloss, lang, inv);
+  // {V} (the word's own vowel) and {X} (its class vowel) fill in as they do in inflections: rer + {V}z → rerez
+  const ph: Placeholders = { V: baseVowel(sourceIpa, inv) };
+  const cls = source ? wordClass(lang, source, inv) : undefined;
+  if (cls?.vowel) ph.X = cls.vowel;
+  applyOperation(rule.op, morphs, rule.gloss, lang, inv, ph);
   const b = runBoundary(lang.grammar.sandhi, morphs, lang, inv);
   return { ipa: join(flatten(b.morphs)), morphs: b.morphs };
 }
@@ -443,7 +447,7 @@ export function effectiveLemma(w: Word, ctx: LemmaContext, depth = 0): string {
   if (o.type === 'derived') {
     const src = ctx.byId.get(o.sourceId);
     const rule = ctx.lang.grammar.derivations.find((d) => d.id === o.ruleId);
-    if (src && rule) out = deriveLemma(rule, effectiveLemma(src, ctx, depth + 1), ctx.lang, ctx.inv).ipa;
+    if (src && rule) out = deriveLemma(rule, effectiveLemma(src, ctx, depth + 1), ctx.lang, ctx.inv, src).ipa;
   } else if (o.type === 'compound') {
     const pat = ctx.lang.grammar.compounds.find((c) => c.id === o.patternId);
     const parts = o.sourceIds.map((id) => ctx.byId.get(id));

@@ -479,6 +479,8 @@ export interface CheckResult {
   clauses: CheckedClause[];
   /** the sentence ends in "?" (outside any quotation) */
   question?: boolean;
+  /** the sentence ends in "!" (outside any quotation) */
+  exclaim?: boolean;
 }
 
 export interface CheckedClause {
@@ -1001,6 +1003,8 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   const clauseRule = orderRule(syn, 'clause');
   const clauseSev = orderSeverity(clauseRule.strength);
   if (v && clauseSev && syn.wordOrder !== 'free' && caseLanguage) {
+    // "rin dulaeb tiri" (there is a boy in the house): "to be" first, with a subject and nothing said of it, is no unusual order
+    const thereIs = isCopula(v.word) && v.tok === Math.min(...ch.map((x) => x.tok)) && subj.length === 1 && !ch.some((c) => c.kind === 'adjective' && links.some((l) => l.from === c.tok && l.to === subj[0].tok)) && !links.some((l) => l.type === 'complement' && l.to === v.tok);
     // a relative or question word stands at the start of its clause wherever its role would put it ("werus riri pumin")
     const fronted = (c?: Choice) => !!c && (c.word.special === 'relative' || c.word.special === 'question') && c.tok === Math.min(...ch.map((x) => x.tok));
     const ownObj = obj.find((o) => ch.includes(o) && !fronted(o));
@@ -1008,7 +1012,7 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     const pos: Record<string, number | undefined> = { S: fronted(subj[0]) ? undefined : subj[0]?.tok, O: ownObj?.tok, V: pairs.find((x) => x.verb.tok === v.tok)?.h.tok ?? v.tok };
     const present = syn.wordOrder.split('').filter((k) => pos[k] !== undefined);
     const actual = [...present].sort((a, b) => pos[a]! - pos[b]!);
-    if (present.join('') !== actual.join('')) {
+    if (present.join('') !== actual.join('') && !thereIs) {
       const names: Record<string, string> = { S: 'subject', O: 'object', V: 'verb' };
       issues.push({
         severity: clauseSev,
@@ -1741,7 +1745,8 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
   // a question: "?" at the end, after any closing quotation mark of a quotation that isn't the last thing
   const lastT = [...toks].reverse().find((t) => t.text || t.trail.trim());
   const endsQ = !!lastT && /\?\s*$/.test(lastT.trail.replace(/[”"»\s]+$/, '')) && !/[”"»]\s*$/.test(lastT.trail);
-  return { ok: !issues.some((x) => x.severity === 'error'), tokens, issues, gloss: glossParts.join(' '), links, ambiguities, clauses: clausesOut, ...(endsQ ? { question: true } : {}) };
+  const endsX = !!lastT && /!\s*$/.test(lastT.trail.replace(/[”"»\s]+$/, '')) && !/[”"»]\s*$/.test(lastT.trail);
+  return { ok: !issues.some((x) => x.severity === 'error'), tokens, issues, gloss: glossParts.join(' '), links, ambiguities, clauses: clausesOut, ...(endsQ ? { question: true } : {}), ...(endsX ? { exclaim: true } : {}) };
 }
 
 // --------------------------------------------------------------- summaries
