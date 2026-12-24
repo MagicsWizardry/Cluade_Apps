@@ -453,7 +453,8 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
     const l = r.links.find((x) => x.from === i && (x.type === 'subject' || x.type === 'object'));
     const vw = l ? wordAt(l.to) : undefined;
     const req = vw ? (l!.type === 'subject' ? vw.subjectKinds : vw.objectKinds) : undefined;
-    return req?.length && !req.includes('person') ? thingG : personG;
+    // only a verb done by (or to) things alone makes it "what": one that living things or agents do is "who"
+    return req?.length && !req.some((k) => ['person', 'living', 'agent', 'animal'].includes(k)) ? thingG : personG;
   };
   /** A pronoun with no person of its own, said in English: this / these, that / those, himself, his own… */
   const pronounWord = (i: number, asObject: boolean, asModifier = false): string => {
@@ -543,8 +544,12 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
       const text = adjText(l.from);
       if (/\s/.test(text) || pobj.length || pag.length) after.push([text, ...pobj.map((o) => np(o.from, true)), ...pag.map((o) => 'by ' + np(o.from, true))].join(' '));
     }
-    const otherMods = mods.filter((m) => !pronMods.includes(m) && !after.some((a) => a === m || a.startsWith(m + ' ')));
-    let s = [det ?? (pronMods.length ? pronMods.join(' ') : proper ? '' : 'the'), ...otherMods, noun].filter(Boolean).join(' ');
+    // "the king himself": an intensive pronoun follows its noun; "all the enemies": "all" and "both" come before "the"
+    const selfMods = pronMods.filter((m) => /self$|selves$/.test(m));
+    const detMods = pronMods.filter((m) => !selfMods.includes(m));
+    const quant = mods.filter((m) => /^(all|both|half)$/.test(m));
+    const otherMods = mods.filter((m) => !pronMods.includes(m) && !quant.includes(m) && !after.some((a) => a === m || a.startsWith(m + ' ')));
+    let s = [...quant, det ?? (detMods.length ? detMods.join(' ') : proper ? '' : 'the'), ...otherMods, noun, ...selfMods].filter(Boolean).join(' ');
     if (after.length) s += after.some((a) => /^(having|about)\b/.test(a)) ? `, ${after.join(', ')},` : ` ${after.join(' ')}`;
     if (owners.length) s += ' of ' + owners.join(' and ');
     // A relative clause follows its noun: "the mother whom the father praises".
@@ -687,8 +692,8 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
     const qOwned = qTok0 !== undefined ? r.links.find((l) => l.from === qTok0 && l.type === 'possessor')?.to : undefined;
     const qTok = qOwned ?? qTok0;
     const qIsSubject = qTok !== undefined && subjLink?.from === qTok;
-    const mainQuestion = isQ && !embedded && (!cl.kind || cl.kind === 'quote') && !cl.joiner && !qIsSubject;
-    const vp = englishVerb(v ? primaryGloss(v) : `[${vt.text}]`, { ...f, negative: negIdx >= 0 && cl.toks.includes(negIdx), question: mainQuestion, subordinate: !!cl.kind || (!!cl.joiner && !coordinates(wordAt(cl.joiner)!)) }, v);
+    const mainQuestion = isQ && !embedded && (!cl.kind || cl.kind === 'quote') && cl.joiner === undefined && !qIsSubject;
+    const vp = englishVerb(v ? primaryGloss(v) : `[${vt.text}]`, { ...f, negative: negIdx >= 0 && cl.toks.includes(negIdx), question: mainQuestion, subordinate: !!cl.kind || (cl.joiner !== undefined && !coordinates(wordAt(cl.joiner)!)) }, v);
     // "if the boy were good": "to be" in an unreal condition is "were"
     if (unrealIf && v && isCopula(v)) vp.words = vp.words.map((x) => (x === 'was' ? 'were' : x));
     // "must run", "could run", "has to run": a modal verb with an infinitive is English's own helper
@@ -704,7 +709,7 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
     const tail: string[] = [];
     // "let's": a present subjunctive, 1st person plural, as an exclamation
     const hort = hortativeForm(lang, syn);
-    const letUs = !embedded && !cl.kind && !cl.joiner && !!hort && (!hort.needsExclaim || !!r.exclaim) && Object.entries(hort.bundle).every(([c, x]) => vt.bundle?.[c] === x);
+    const letUs = !embedded && !cl.kind && cl.joiner === undefined && !!hort && (!hort.needsExclaim || !!r.exclaim) && Object.entries(hort.bundle).every(([c, x]) => vt.bundle?.[c] === x);
     // "there is": "to be" first in its clause, with a subject and nothing said of it
     const firstTok = Math.min(...cl.toks.filter((k) => k !== cl.joiner));
     const thereIs = existentialMode(syn) === 'beFirst' && !embedded && !!v && isCopula(v) && verbTok === firstTok && !!subjLink && !r.links.some((l) => l.to === subjLink.from && l.type === 'modifier' && asPredicate.has(l.from)) && !r.links.some((l) => l.to === verbTok && l.type === 'complement') && !cl.toks.some((k) => toks[k].kind === 'adjective' && !r.links.some((l) => l.from === k));
@@ -727,6 +732,14 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
       // An intransitive verb's "object" is a place it goes to: "walking to the building".
       if (intransitive) tail.push(pp(l.from, prepOfBundle(lang, syn, toks[l.from].bundle).prep));
       else tail.push(np(l.from, true));
+    }
+    // "for three years", "on that day", "in the third year": a time with no preposition
+    for (const l of r.links.filter((x) => x.to === verbTok && x.type === 'time')) {
+      const tb = toks[l.from].bundle ?? {};
+      const objCase = syn.roleMarking.object ?? {};
+      const howLong = Object.keys(objCase).length > 0 && Object.entries(objCase).every(([c, x]) => tb[c] === x);
+      const g = cleanGloss(primaryGloss(wordAt(l.from)!)).toLowerCase();
+      tail.push(pp(l.from, howLong ? 'for' : /^(day|night|morning|evening|monday|tuesday|wednesday|thursday|friday|saturday|sunday)$/.test(g) ? 'on' : 'in'));
     }
     for (const l of r.links.filter((x) => x.to === verbTok && ['indirect', 'location', 'instrument', 'oblique'].includes(x.type))) {
       if (l.from === relHead || (l.from === qTok && !qIsSubject) || joinedTok(l.from)) continue;
@@ -1308,6 +1321,12 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
     return null;
   };
   const isJoin = (i: number): [string, number] | null => {
+    // "for three years", "since that day": a word that can also be a preposition is one when no verb follows it
+    if (['for', 'since', 'before', 'after', 'until'].includes(toks[i].text) && PREPS.includes(toks[i].text)) {
+      let k = i + 1;
+      while (k < toks.length && !toks[k].punct && !toks[k].lex.some((l) => l.kind === 'verb' && l.form !== 'ing') && !AUX.has(toks[k].text)) k++;
+      if (k >= toks.length || toks[k].punct) return null;
+    }
     for (const n of [2, 1]) {
       const s = toks.slice(i, i + n).map((t) => t.text).join(' ');
       if (JOIN.includes(s) || toks[i].lex.some((l) => l.kind === 'joiner' && l.words.join(' ') === s)) return [s, n];
@@ -2344,8 +2363,11 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
       else if (n.rel === 'than' && syn.comparison && (syn.comparison.wordId || syn.comparison.case)) spec.comparison = p;
       else {
         // a preposition word with this meaning, else a case that means it
-        const adp = lang.words.find((w) => wordKind(syn, w) === 'adposition' && w.meanings.some((m) => m.gloss.trim().toLowerCase() === n.rel));
-        const cs = caseFor(n.rel);
+        // "for three years", "on that day": a time takes the object's or the instrument's case, with no word for it
+        const timeN = n.wordIds.some((id) => ctx.byId.get(id)?.kinds?.includes('time'));
+        const timeCase = timeN ? (n.rel === 'for' ? syn.roleMarking.object : ['on', 'in', 'at', 'during'].includes(n.rel) ? syn.roleMarking.instrument : undefined) : undefined;
+        const adp = timeCase && Object.keys(timeCase).length ? undefined : lang.words.find((w) => wordKind(syn, w) === 'adposition' && w.meanings.some((m) => m.gloss.trim().toLowerCase() === n.rel));
+        const cs = timeCase && Object.keys(timeCase).length ? timeCase : caseFor(n.rel);
         if (adp) spec.adpositional!.push({ wordId: adp.id, meaning: adp.meanings.findIndex((m) => m.gloss.trim().toLowerCase() === n.rel), noun: p });
         else if (cs) spec.obliques!.push({ case: cs, noun: p });
         else missing.push(n.text);

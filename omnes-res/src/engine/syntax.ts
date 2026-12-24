@@ -332,8 +332,10 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
 
   const mood = spec.mood ?? 'statement';
   const subj = mood === 'command' && syn.command?.dropSubject !== false ? null : phrase(spec.subject, 'subject');
-  const obj = phrase(spec.object, 'object');
-  const ind = phrase(spec.indirect, 'indirect');
+  // a verb that takes its object (or recipient) in another case: "utor gladio" (I use the sword), "credo amico"
+  const vFrame = ctx.byId.get(spec.verb.wordId)?.caseFrame;
+  const obj = phrase(spec.object, 'object', vFrame?.object && Object.keys(vFrame.object).length ? vFrame.object : undefined);
+  const ind = phrase(spec.indirect, 'indirect', vFrame?.indirect && Object.keys(vFrame.indirect).length ? vFrame.indirect : undefined);
   const loc = phrase(spec.location, 'location');
   const ins = phrase(spec.instrument, 'instrument');
   // Prepositional phrases: the noun takes the case of the chosen meaning.
@@ -513,7 +515,7 @@ export interface CheckedToken {
 export interface ParseLink {
   from: number;
   to: number;
-  type: ClauseRole | 'modifier' | 'adposition' | 'clause' | 'comparison' | 'complement' | 'relative' | 'and' | 'oblique' | 'absolute' | 'auxiliary' | 'agent';
+  type: ClauseRole | 'modifier' | 'adposition' | 'clause' | 'comparison' | 'complement' | 'relative' | 'and' | 'oblique' | 'absolute' | 'auxiliary' | 'agent' | 'time';
   /** an argument shared with the clause before ("wrote the paper and submitted [it]") */
   shared?: boolean;
 }
@@ -709,6 +711,8 @@ type ClauseContext = {
   noAbsolute?: boolean;
   /** a quotation next to this clause is what its verb says: it takes the object's place */
   quoteObject?: boolean;
+  /** a main clause of a sentence ending in "?": a word that can be the question word is read as one */
+  question?: boolean;
 };
 
 /** The infinitive's marking: the syntax setting, or a category value named "infinitive". */
@@ -977,6 +981,20 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
       links.push({ from: ag.tok, to: v.tok, type: 'agent' });
     }
   }
+  // "tres annos" (for three years), "eo die" (on that day): a word for a time in the object's or the instrument's case,
+  // with no preposition, says when or how long
+  if (v)
+    for (const n of heads) {
+      if (taken.has(n.tok) || !n.word.kinds?.includes('time')) continue;
+      const asObj = matches(n.bundle, syn.roleMarking.object ?? { '-': '-' });
+      const asIns = matches(n.bundle, syn.roleMarking.instrument ?? { '-': '-' });
+      const otherObj = heads.some((x) => x !== n && !taken.has(x.tok) && !x.word.kinds?.includes('time') && matches(x.bundle, syn.roleMarking.object ?? { '-': '-' }));
+      if ((asObj && (otherObj || v.word.valency === 'intransitive')) || asIns) {
+        taken.add(n.tok);
+        roles.set(n.tok, 'location');
+        links.push({ from: n.tok, to: v.tok, type: 'time' });
+      }
+    }
   for (const n of heads) {
     if (taken.has(n.tok)) continue;
     const r = (['subject', 'object', 'indirect', 'location', 'instrument'] as ClauseRole[]).find((role) => matches(n.bundle, frame[role]));
@@ -1370,6 +1388,8 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     }
   }
   if (unpairedHelper) penalty += 0.4;
+  // "Quem puella amat?": in a question, "quem" is the question word, not the relative one
+  if (cc.question && ch.some((c) => c.word.special === 'relative')) penalty += 1;
   // "altior … quam collis": after a comparative, the word for "than" is read as that, not another word spelt the same ("how")
   if (cmp?.marking === 'word' && cmp.wordId && comparatives.length && !standards.some((x) => x.than)) penalty += 0.8;
   // "Puella puerum vident": a person in the bare instrumental beside an active verb ("by the girl") is the rarer reading
@@ -1377,9 +1397,18 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     const instr = syn.roleMarking.instrument;
     const vPass = !!v && Object.entries(v.bundle).some(([cid, vid]) => { const c = lang.grammar.categories.find((x) => x.id === cid); return !!c && valueMeans(c, vid) === 'passive'; });
     if (instr && Object.keys(instr).length && v && !vPass && !v.word.deponent)
-      for (const n of nouns) if (n.word.kinds?.includes('person') && matches(n.bundle, instr) && links.some((l) => l.from === n.tok && l.to === v.tok && l.type === 'instrument')) penalty += 1.5;
+      for (const n of nouns) {
+        if (!n.word.kinds?.includes('person') || !matches(n.bundle, instr) || subj.length || cc.shared?.subject || !links.some((l) => l.from === n.tok && l.to === v.tok && l.type === 'instrument')) continue;
+        // only when the same form could be the missing subject ("puella": nominative or ablative)
+        const subjCase = syn.roleMarking.subject ?? {};
+        if (Object.keys(subjCase).length && inflect(lang, n.word, { ...n.bundle, ...subjCase }, ctx).ipa === inflect(lang, n.word, n.bundle, ctx).ipa) penalty += 1.5;
+      }
     // "Epistula a puella scripta est": a passive verb with no subject reads the bare noun beside it as the subject
-    if (v && vPass && !subj.length && !cc.shared?.subject && links.some((l) => l.to === v.tok && l.type === 'instrument' && !links.some((x) => x.to === l.from && x.type === 'adposition'))) penalty += 1.2;
+    {
+      const sc = syn.roleMarking.subject ?? {};
+      const couldBeSubject = (n: Choice) => Object.keys(sc).length > 0 && inflect(lang, n.word, { ...n.bundle, ...sc }, ctx).ipa === inflect(lang, n.word, n.bundle, ctx).ipa;
+      if (v && vPass && !subj.length && !cc.shared?.subject && links.some((l) => l.to === v.tok && l.type === 'instrument' && !links.some((x) => x.to === l.from && x.type === 'adposition') && nouns.some((n) => n.tok === l.from && couldBeSubject(n)))) penalty += 1.2;
+    }
     // "Corpora militum iacent": a verb that takes no object, with no subject, reads its noun as the subject
     if (v && v.word.valency === 'intransitive' && obj.length && !subj.length && !cc.shared?.subject) penalty += 1.5;
   }
@@ -1801,7 +1830,8 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
   clauses.forEach((cl, ci) => {
     const clause = clauseList[ci];
     // "and" between two clauses: the second may share the first one's subject and object.
-    const cc: ClauseContext = { coord, quoteObject: !clause.kind && clauseList.some((c) => c.kind === 'quote') };
+    const endsQ0 = /\?/.test([...toks].reverse().find((t) => t.text)?.trail ?? '');
+    const cc: ClauseContext = { coord, quoteObject: !clause.kind && clauseList.some((c) => c.kind === 'quote'), question: endsQ0 && !clause.kind };
     if (clause.joiner && coordinates(clause.joiner.word)) {
       const prev = [...clauseList.slice(0, ci)].reverse().find((c) => !c.kind && results.has(c));
       const pp = prev && results.get(prev);
