@@ -526,10 +526,12 @@ type HelperPair = { p: Choice; h: Choice; verb: Choice; obligation: boolean };
 
 function pairHelpers(lang: LanguageDoc, ctx: LemmaContext, ch: Choice[]): HelperPair[] {
   const defs = lang.grammar.partsOfSpeech.flatMap((p) => p.helperForms ?? []);
-  if (!defs.length) return [];
+  // "to be" pairs with a gerundive ("has to be praised") even with no helper forms set up
+  const hasGerundive = ch.some((c) => c.word.participleOf && participleDef(lang, c.word)?.kind === 'gerundive');
+  if (!defs.length && !hasGerundive) return [];
   const helperIds = new Set(defs.map((d) => d.helperWordId));
   const out: HelperPair[] = [];
-  for (const h of ch.filter((c) => c.kind === 'verb' && helperIds.has(c.word.id))) {
+  for (const h of ch.filter((c) => c.kind === 'verb' && (helperIds.has(c.word.id) || (hasGerundive && isCopula(c.word))))) {
     const cands = ch
       .filter((c) => c.kind === 'adjective' && c.word.participleOf && !out.some((x) => x.p === c))
       .sort((a, b) => Math.abs(a.tok - h.tok) - Math.abs(b.tok - h.tok));
@@ -781,7 +783,7 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     links.push({ from: g.tok, to: head.tok, type: 'possessor' });
     const sev = orderSeverity(genRule.strength);
     // "whose" stands at the start of its clause, before what it owns
-    if (!preferred.length && sev && g.word.special !== 'relative') issues.push({ severity: sev, kind: 'order', token: g.tok, message: `In ${name}, possessors ${genRule.strength === 'always' ? 'come' : 'usually come'} ${syn.genitive} the noun they belong to.` });
+    if (!preferred.length && sev && g.word.special !== 'relative' && g.word.special !== 'question') issues.push({ severity: sev, kind: 'order', token: g.tok, message: `In ${name}, possessors ${genRule.strength === 'always' ? 'come' : 'usually come'} ${syn.genitive} the noun they belong to.` });
   }
 
   // 2. Arguments of the verb, by case (or, without case marking, by position).
@@ -1212,6 +1214,16 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   const noSubject = !!v && !subj.length && !sharedSubject && !v.word.impersonal && !bundleWants(lang, v.bundle, ['imperative', 'infinitive']);
   // "“…,” is dalnon": the quotation is what's said, so "is" is the one saying it (he), not an object (him)
   if (cc.quoteObject && obj.length && !v?.word.complement) penalty += 2;
+  // "Tara tiris lararku gerin": with a verb that takes no object, the noun in the object case is the object of an
+  // active participle beside it ("the girl praising the boy runs")
+  if (v && v.word.valency === 'intransitive' && obj.length === 1) {
+    const ptc = ch.find((c) => c.kind === 'adjective' && c.word.participleOf && participleDef(lang, c.word)?.english === 'ing' && ctx.byId.get(c.word.participleOf.verbId)?.valency !== 'intransitive');
+    const l = ptc && links.find((x) => x.from === obj[0].tok && x.to === v.tok && x.type === 'object');
+    if (ptc && l) {
+      l.to = ptc.tok;
+      for (let k = issues.length - 1; k >= 0; k--) if (issues[k].token === obj[0].tok && /taking no object/.test(issues[k].message)) issues.splice(k, 1);
+    }
+  }
   const hard = issues.reduce((t, x) => t + (x.severity === 'note' ? 0 : WEIGHT[x.severity]), 0) + penalty;
   // where a form can be active or passive, active is the likelier reading
   const score = hard + issues.filter((x) => x.severity === 'note').length * WEIGHT.note + (passive && !pairs.length ? WEIGHT.note * 1.01 : 0) + (noSubject ? WEIGHT.note * 1.5 : 0) + (loosePron ? WEIGHT.note * 1.2 : 0);

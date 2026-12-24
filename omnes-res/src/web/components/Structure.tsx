@@ -182,12 +182,12 @@ export function StructureView({ lang, result, onChoose, compact }: { lang: Langu
                 <b className="lang">{t.text}</b> is read as <b>{mine}</b> but could also be:
               </span>
               {alts.slice(0, 8).map((a) =>
-                onChoose ? (
-                  <button key={a.reading} className="btn ghost sm" style={{ padding: '0 6px', minHeight: 22 }} onClick={() => onChoose(-(i + 1), a.reading)} title="Read it this way (it stays picked)">
+                onChoose && a.reading >= 0 ? (
+                  <button key={a.text} className="btn ghost sm" style={{ padding: '0 6px', minHeight: 22 }} onClick={() => onChoose(-(i + 1), a.reading)} title="Read it this way (it stays picked)">
                     {a.text}
                   </button>
                 ) : (
-                  <span key={a.reading}>{a.text}</span>
+                  <span key={a.text}>{a.text}</span>
                 ),
               )}
             </div>

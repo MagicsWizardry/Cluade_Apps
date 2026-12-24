@@ -177,6 +177,9 @@ export interface ParticipleDef {
   abbr: string;
   /** English: "praising" (active: describes who does it) or "praised" (passive: what it's done to) */
   english: 'ing' | 'ed';
+  /** how it's said: plain ("praising" / "praised"), "having …" (having praised / having been praised), "about to …".
+   * Unset: perfect participles say "having …", future ones "about to …", the rest plain. */
+  wording?: 'plain' | 'having' | 'aboutTo';
   op: Operation;
   /** start from this named stem of the verb's class instead of the dictionary form */
   stem?: ID;

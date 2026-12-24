@@ -50,11 +50,26 @@ export const PAST_PARTICIPLE: Record<string, string> = Object.fromEntries(Object
 const pastOf = englishPast;
 const thirdOf = englishThird;
 
-/** "to praise" → "praising" (ing) or "praised" (ed); keeps particles: "look at" → "looked at". */
-export function englishParticiple(gloss: string, kind: 'ing' | 'ed'): string {
+/**
+ * "to praise" → "praising" (ing) or "praised" (ed); keeps particles: "look at" → "looked at". With a wording:
+ * "having praised", "having been praised", "about to praise", "about to be praised".
+ */
+export function englishParticiple(gloss: string, kind: 'ing' | 'ed', wording: 'plain' | 'having' | 'aboutTo' = 'plain'): string {
   const { head: v, rest } = splitVerb(gloss);
-  const out = kind === 'ed' ? englishPastParticiple(v) : englishIng(v);
+  let out: string;
+  if (wording === 'having') out = kind === 'ed' ? `having been ${englishPastParticiple(v)}` : `having ${englishPastParticiple(v)}`;
+  else if (wording === 'aboutTo') out = kind === 'ed' ? `about to be ${englishPastParticiple(v)}` : `about to ${v}`;
+  else out = kind === 'ed' ? englishPastParticiple(v) : englishIng(v);
   return rest ? `${out} ${rest}` : out;
+}
+
+/** A participle's wording: as set, else by its name (perfect → "having …", future → "about to …"). */
+export function participleWording(def: { wording?: 'plain' | 'having' | 'aboutTo'; name: string; abbr: string }): 'plain' | 'having' | 'aboutTo' {
+  if (def.wording) return def.wording;
+  const t = `${def.name} ${def.abbr}`;
+  if (/perfect|\bPRF\b|\bPERF\b/i.test(t)) return 'having';
+  if (/future|\bFUT\b/i.test(t)) return 'aboutTo';
+  return 'plain';
 }
 
 /** "to see" → "see"; keeps particles: "look at" → head "look", rest "at". */

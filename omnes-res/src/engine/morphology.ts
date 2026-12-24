@@ -11,7 +11,7 @@ import { isVowel } from './ipa';
 import { syllabify } from './phonotactics';
 import { applyRules, splitRules } from './rules';
 import { BASE_VOWEL, GENDERED_VOWEL } from './types';
-import { englishParticiple } from './english';
+import { englishParticiple, participleWording } from './english';
 import type {
   HelperForm,
   Bundle,
@@ -385,7 +385,7 @@ export function participleWord(lang: LanguageDoc, verb: Word, def: ParticipleDef
     lemma: st.ipa,
     posId: cls.posId,
     classId: cls.id,
-    meanings: [{ gloss: englishParticiple(primaryGloss(verb), def.english) }],
+    meanings: [{ gloss: englishParticiple(primaryGloss(verb), def.english, participleWording(def)) }],
     tags: verb.tags,
     overrides,
     stems: {},

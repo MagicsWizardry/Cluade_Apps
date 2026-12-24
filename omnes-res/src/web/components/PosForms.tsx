@@ -1,7 +1,7 @@
 // Grammar → Parts of speech: where each category goes in the Forms tables, and a verb's participles.
 import type { Draft } from 'immer';
 import { Plus, Trash2 } from 'lucide-react';
-import { autoPlace, formLayout, posCategories, spell, uid, type Grammar, type HelperForm, type LanguageDoc, type LayoutPlace, type Operation, type ParticipleDef, type VerbalKind } from '../../engine';
+import { autoPlace, formLayout, participleWording, posCategories, spell, uid, type Grammar, type HelperForm, type LanguageDoc, type LayoutPlace, type Operation, type ParticipleDef, type VerbalKind } from '../../engine';
 import { Field, TextInput } from './ui';
 import { OpEditor } from './OpEditor';
 
@@ -118,6 +118,21 @@ export function Participles({ p, pi, g, edit, isVerb }: { p: Pos; pi: number; g:
                   <option value="ed">-ed (“praised”: the one it’s done to)</option>
                 </select>
               </Field>
+              {(d.kind ?? 'participle') === 'participle' && (
+                <Field label="Wording">
+                  <select
+                    className="input sm"
+                    value={d.wording ?? ''}
+                    aria-label="Wording in English"
+                    onChange={(e) => set(i, (x) => void (x.wording = (e.target.value || undefined) as typeof x.wording))}
+                  >
+                    <option value="">by its name ({participleWording(d) === 'having' ? (d.english === 'ed' ? 'having been praised' : 'having praised') : participleWording(d) === 'aboutTo' ? (d.english === 'ed' ? 'about to be praised' : 'about to praise') : d.english === 'ed' ? 'praised' : 'praising'})</option>
+                    <option value="plain">{d.english === 'ed' ? '“praised”' : '“praising”'}</option>
+                    <option value="having">{d.english === 'ed' ? '“having been praised”' : '“having praised”'}</option>
+                    <option value="aboutTo">{d.english === 'ed' ? '“about to be praised”' : '“about to praise”'}</option>
+                  </select>
+                </Field>
+              )}
               <Field label="Declined like">
                 <select className="input sm" value={d.declineAs ?? ''} aria-label="Declined like" onChange={(e) => set(i, (x) => void (x.declineAs = e.target.value || undefined))}>
                   <option value="">pick an adjective class</option>
