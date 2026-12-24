@@ -331,7 +331,11 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
   const pronPos = new Set(pronounPos(lang).map((p) => p.id));
   const isPronoun = (w?: Word) => !!w && pronPos.has(w.posId);
   const used = new Set<number>();
-  const question = !!r.question || toks.some((t) => t.wordId && t.wordId === syn.question?.particleWordId) || /\?\s*$/.test(toks.map((t) => t.text).join(' '));
+  // the question word (or one meaning "(question)", written on its own or onto another word) only makes it a question
+  const isQWord = (k: number) => !!toks[k].wordId && (toks[k].wordId === syn.question?.particleWordId || /^\(?(question|\?)\)?$/i.test(cleanGloss(primaryGloss(wordAt(k)!) ?? '').trim()));
+  const qWordToks = toks.map((_, k) => k).filter((k) => toks[k].wordId && isQWord(k));
+  for (const k of qWordToks) used.add(k);
+  const question = !!r.question || qWordToks.length > 0 || /\?\s*$/.test(toks.map((t) => t.text).join(' '));
   // the word joining two nouns, by its English meaning ("aut" = or, "neque" = nor, "sed" = but), and a word for
   // the pair before the first ("neque puer neque puella" = neither the boy nor the girl, "non puer sed puella")
   const negAt = (k: number) => !!toks[k]?.wordId && (toks[k].wordId === syn.negation?.particleWordId || toks[k].wordId === syn.negation?.commandWordId);

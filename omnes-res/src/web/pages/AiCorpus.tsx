@@ -101,7 +101,8 @@ export function SyntaxCard() {
   // particles, adverbs and conjunctions (and any word already chosen) for the question, negation and "than" words
   const chosenIds = new Set([syn.question?.particleWordId, syn.negation?.particleWordId, syn.negation?.commandWordId].filter(Boolean));
   const smallPos = new Set(lang.grammar.partsOfSpeech.filter((p) => p.id === syn.posMap.particle || p.id === syn.posMap.adverb || /conj|particle|adverb/i.test(p.name)).map((p) => p.id));
-  const particles = lang.words.filter((w) => smallPos.has(w.posId) || chosenIds.has(w.id));
+  // a word written onto another (a clitic like Teles "yo"), or one meaning "(question)", is pickable too, whatever its part of speech
+  const particles = lang.words.filter((w) => smallPos.has(w.posId) || chosenIds.has(w.id) || !!w.clitic || w.meanings.some((m) => /^\(?(question|\?)\)?$/i.test(m.gloss.trim())));
   const wordSelect = (value: string | undefined, onChange: (v: string | undefined) => void, label: string) => (
     <select className="input sm" value={value ?? ''} onChange={(e) => onChange(e.target.value || undefined)} aria-label={label}>
       <option value="">none</option>
