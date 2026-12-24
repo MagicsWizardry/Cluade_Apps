@@ -209,3 +209,22 @@ describe('1.13.0 step 2', () => {
     expect(issues(W, 'Gwelodd y bachgen y tŷ.')).toEqual([]);
   });
 });
+
+describe('1.13.0 step 2, after testing', () => {
+  it('an article after "and" or a preposition, and before a relative clause', () => {
+    const T = liveLike();
+    T.grammar.partsOfSpeech.push({ id: 'art', name: 'Article', abbr: 'art', categoryIds: [] });
+    T.grammar.classes.push({ id: 'c_art', name: 'Articles', posId: 'art', stems: [], boundaryRules: [], slots: [] } as never);
+    for (const [id, g] of [['sul', 'the'], ['on', 'a']]) T.words.push({ id, lemma: id, posId: 'art', classId: 'c_art', meanings: [{ gloss: g }], tags: [], overrides: {}, stems: {}, origin: { type: 'root' }, created: 0, updated: 0 } as never);
+    expect(read(T, 'sul kor ato sul mater gert.')).toBe('The boy and the mother run.');
+    expect(issues(T, 'sul kor ato sul mater gert.')).toEqual([]);
+    expect(englishToConlang(T, 'A boy runs with the mother.').text).toBe('On kor sul matere ti gert.');
+    expect(englishToConlang(T, 'The boy who runs sees the mother.').text).toBe('Sul kor, wero gert, sul materm put.');
+  });
+  it('a verb that looks like the infinitive is the verb, and checked', async () => {
+    const { englishDo } = await import('./reallangs.fixture');
+    const E = englishDo();
+    expect(read(E, 'The boys see the girl.')).toBe('The boys see the girl.');
+    expect(issues(E, 'The boy see the girl.').join(' ')).toMatch(/agree with its subject/);
+  });
+});

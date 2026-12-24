@@ -1168,8 +1168,10 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   if (!caseLanguage && v) {
     // No case: read subject and object from the clause order.
     const order = (syn.wordOrder === 'free' ? 'SVO' : syn.wordOrder).replace('V', '');
-    const before = unplaced.filter((n) => n.tok < v.tok);
-    const after = unplaced.filter((n) => n.tok > v.tok);
+    // nouns joined by "and" take the role of the one they're joined to, not a place of their own
+    const free = unplaced.filter((n) => !cc.coord?.has(n.tok));
+    const before = free.filter((n) => n.tok < v.tok);
+    const after = free.filter((n) => n.tok > v.tok);
     const vPos = (syn.wordOrder === 'free' ? 'SVO' : syn.wordOrder).indexOf('V');
     let seq = vPos === 0 ? after : vPos === 2 ? before : [...before, ...after];
     // "What do you see?": a question word put first, before another noun, is the object
@@ -1179,6 +1181,15 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
       byRole.set(role, [...(byRole.get(role) ?? []), n]);
     });
     unplaced.splice(0, unplaced.length, ...unplaced.filter((n) => !seq.slice(0, 2).includes(n)));
+    // a noun joined by "and" shares the role of the one it's joined to ("the king and the queen come")
+    for (const n of [...unplaced]) {
+      const partner = cc.coord?.get(n.tok);
+      if (partner === undefined) continue;
+      const role = [...byRole.entries()].find(([, ns]) => ns.some((x) => x.tok === partner))?.[0];
+      if (!role) continue;
+      byRole.set(role, [...(byRole.get(role) ?? []), n]);
+      unplaced.splice(unplaced.indexOf(n), 1);
+    }
     // "gives the child an apple": with no cases, two nouns after a verb of giving are the recipient, then the object
     const giving = v.word.valency === 'ditransitive' || v.word.meanings.some((m) => /^(to )?(give|show|tell|send|offer|bring|teach|hand|lend|pay|sell)$/i.test(m.gloss.trim()));
     const after2 = unplaced.find((n) => n.tok > v.tok);
@@ -1575,6 +1586,8 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     }
   }
   if (unpairedHelper) penalty += 0.4;
+  // "The king and the queen come": a form that is also the infinitive, with no verb to take an infinitive, is the verb itself
+  if (v && isInf(v) && allVerbs.length === 1 && !cc.relative) penalty += 3.5;
   // "does not see": "do" beside another verb is its helper; a reading where the other verb isn't its infinitive comes second
   if (allVerbs.length >= 2 && allVerbs.some((c) => c.word.meanings.some((m) => /^(to )?do$/i.test(m.gloss.trim()))) && !pairs.length) penalty += 1;
   // "tres annos regnum tenet": a time is rarely the object when another noun can be ("for three years")
@@ -1669,6 +1682,8 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
       for (let k = issues.length - 1; k >= 0; k--) if ((issues[k].token === own.tok && /taking no object|Two objects/.test(issues[k].message)) || /Two objects/.test(issues[k].message)) issues.splice(k, 1);
     }
   }
+  // "The king and the queen come": no verb, but a participle that is also the verb's form, is the verb
+  if (!v && ch.some((c) => c.word.participleOf && !links.some((l) => l.from === c.tok && l.type === 'absolute')) && !links.some((l) => l.type === 'absolute')) penalty += 1.5;
   const hard = issues.reduce((t, x) => t + (x.severity === 'note' ? 0 : WEIGHT[x.severity]), 0) + penalty;
   // where a form can be active or passive, active is the likelier reading
   const score = hard + issues.filter((x) => x.severity === 'note').length * WEIGHT.note + (passive && !pairs.length ? WEIGHT.note * 1.01 : 0) + (noSubject ? WEIGHT.note * 1.5 : 0) + (loosePron ? WEIGHT.note * 1.2 : 0);
@@ -1901,9 +1916,11 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
         rel = { parent: lastRel.parent ?? 0, verbSeen: false, clause: c };
       } else if (cw) {
         // Nouns joined by "and" (puer et puella, puer puellaque) fill one role: no new clause.
-        const r = t.clitic === 'before' ? near(i, -1) : near(i, 1);
-        const isAdjTok = (k: number) => k >= 0 && !nounCases(k).size && wordsAt(k).some((w) => wordKind(syn, w) === 'adjective');
+        let r = t.clitic === 'before' ? near(i, -1) : near(i, 1);
+        const isAdjTok = (k: number) => k >= 0 && ((!nounCases(k).size && wordsAt(k).some((w) => wordKind(syn, w) === 'adjective')) || (toks[k].readings.some((e) => isArticle(syn, ctx.byId.get(e.wordId))) && near(k, 1) >= 0 && wordsAt(near(k, 1)).some((w) => wordKind(syn, w) === 'noun' || wordKind(syn, w) === 'adjective')));
         let l = t.clitic === 'before' ? near(r, -1) : near(i, -1);
+        // "der König und der Soldat": past an article (or adjectives) after "and" to the noun
+        if (t.clitic !== 'before') while (isAdjTok(r) && near(r, 1) >= 0 && !isVerbTok(near(r, 1)) && !/[,.;:!?]/.test(toks[r].trail)) r = near(r, 1);
         // "taras penas ato dulaes" (the good girl and the house): past the adjectives to their noun
         while (isAdjTok(l) && near(l, -1) >= 0 && !isVerbTok(near(l, -1))) l = near(l, -1);
         const lc = l >= 0 ? nounCases(l) : new Set<string>();

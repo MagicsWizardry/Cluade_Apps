@@ -2390,7 +2390,8 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
       if (n.pronMods?.length) p.modifiers = n.pronMods.map((id) => ({ wordId: id }));
       // "the boy", "a dog": the language's own article, when it has them (a name or a pronoun takes none)
       if (syn.posMap.article && !n.pronoun && !n.pronWord && !pronounPos(lang).some((pp) => pp.id === w.posId) && !/^[A-Z]/.test(primaryGloss(w))) {
-        const det = n.text.match(/^(the|a|an)\b/i)?.[1]?.toLowerCase();
+        // "the garden", "in the garden": the first article in the phrase
+        const det = n.text.match(/(?:^|\s)(the|a|an)\s/i)?.[1]?.toLowerCase();
         const g = det === 'an' ? 'a' : det;
         const arts = g ? lang.words.filter((x) => x.posId === syn.posMap.article && x.meanings.some((m) => cleanGloss(m.gloss).toLowerCase() === g)) : [];
         // two words for "a" (English a / an): the one written as the English has it
@@ -2650,7 +2651,8 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
         }
         if (k < 0) continue;
         // the words describing it, not what's said of it ("kor, wero gerre tart, bono rit": the boy who can run is good)
-        while (b.words[k + 1]?.role === 'modifier' && !(spec.predicate && b.words[k + 1].wordId === spec.predicate.wordId && b.words.slice(k + 2).every((x) => x.role === 'verb' || x.role === 'particle'))) k++;
+        // (not the next noun's article: "Sul tiri, wero gerin, sul taras pumin")
+        while (b.words[k + 1]?.role === 'modifier' && !isArticle(syn, ctx.byId.get(b.words[k + 1].wordId)) && !(spec.predicate && b.words[k + 1].wordId === spec.predicate.wordId && b.words.slice(k + 2).every((x) => x.role === 'verb' || x.role === 'particle'))) k++;
         parts[k] = `${parts[k]}, ${relText.get(n)}${k === parts.length - 1 ? '' : ','}`;
       }
       const sp = parts.join(' ');
