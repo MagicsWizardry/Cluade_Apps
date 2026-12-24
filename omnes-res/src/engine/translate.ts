@@ -561,13 +561,32 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
     return absolutes.length ? `${absolutes.join(', ')}, ${main}` : main;
   };
 
-  const parts: string[] = [];
+  const parts: { text: string; quote?: NonNullable<CheckResult['clauses'][number]['marks']> }[] = [];
   r.clauses.forEach((c, k) => {
+    if (c.kind === 'quote') {
+      parts.push({ text: clause(k), quote: c.marks ?? { open: '“', close: '”', punct: '' } });
+      return;
+    }
     if (c.kind) return; // relative and question clauses go inside the clause they belong to
-    parts.push(clause(k));
+    parts.push({ text: clause(k) });
   });
+  const cap = (x: string) => (x ? x[0].toUpperCase() + x.slice(1) : x);
+  // quotations keep their marks: “I like to run,” he said. / He said, “I like to run.”
+  if (parts.some((p) => p.quote)) {
+    const out: string[] = [];
+    parts.forEach((p, k) => {
+      const t = p.text.replace(/\s+/g, ' ').trim();
+      if (!t) return;
+      if (p.quote) {
+        const last = k === parts.length - 1;
+        const inner = p.quote.punct && p.quote.punct !== ',' ? p.quote.punct : last ? '.' : ',';
+        out.push(`${k > 0 ? ', ' : ''}${p.quote.open}${cap(t)}${inner}${p.quote.close}`);
+      } else out.push(`${k > 0 ? ' ' : ''}${k > 0 ? t : cap(t)}${k === parts.length - 1 ? (question ? '?' : '.') : ''}`);
+    });
+    return out.join('').replace(/^, /, '').replace(/\s+/g, ' ').trim();
+  }
   // "and" between clauses written as a coordinating word already sits at the start of the clause
-  let s = parts.filter(Boolean).join(', ').replace(/, (and|or|but) /g, ' $1 ');
+  let s = parts.map((p) => p.text).filter(Boolean).join(', ').replace(/, (and|or|but) /g, ' $1 ');
   s = s.replace(/\s+/g, ' ').trim();
   if (!s) return '';
   return s[0].toUpperCase() + s.slice(1) + (question ? '?' : '.');
@@ -1179,6 +1198,24 @@ export const intentionKey = (sentence: string, english: string, code: string) =>
 
 /** A sentence in the language for plain English, built by the sentence builder; empty when the English can't be read. */
 export function englishToConlang(lang: LanguageDoc, english: string): { text: string; gloss: string; missing: string[]; notes?: string[] } {
+  // direct speech: the quotation and the words around it are translated apart, then put back with the marks as typed
+  const q = english.match(/^\s*([“"«„])([^”"»]+?)([.,!?]?)([”"»])\s*(.*)$/) ?? undefined;
+  const qEnd = !q ? english.match(/^(.*?)[,:]?\s*([“"«„])([^”"»]+?)([.,!?]?)([”"»])\s*$/) : undefined;
+  if (q || qEnd) {
+    const [open, inner, punct, close, outer] = q ? [q[1], q[2], q[3], q[4], q[5]] : [qEnd![2], qEnd![3], qEnd![4], qEnd![5], qEnd![1]];
+    const a = englishToConlangPlain(lang, inner);
+    const b = outer.trim() ? englishToConlangPlain(lang, outer) : undefined;
+    const body = (x: string) => x.replace(/[.!?]$/, '');
+    const quote = (last: boolean) => `${open}${body(a.text)}${punct && punct !== ',' ? punct : last ? '.' : ','}${close}`;
+    // the words after a quotation keep English's own capitals: “…,” he said → “…,” is dalnon
+    const lowerStart = (x: string) => (/^[a-z]/.test(outer.trim()) ? x[0].toLowerCase() + x.slice(1) : x);
+    const text = !b?.text ? quote(true) : q ? `${quote(false)} ${lowerStart(b.text)}` : `${body(b.text)}, ${quote(true)}`;
+    return { text, gloss: [a.gloss, b?.gloss].filter(Boolean).join(' '), missing: [...new Set([...a.missing, ...(b?.missing ?? [])])], ...(a.notes || b?.notes ? { notes: [...(a.notes ?? []), ...(b?.notes ?? [])] } : {}) };
+  }
+  return englishToConlangPlain(lang, english);
+}
+
+function englishToConlangPlain(lang: LanguageDoc, english: string): { text: string; gloss: string; missing: string[]; notes?: string[] } {
   const syn = resolveSyntax(lang);
   const ctx = lemmaContext(lang);
   const E = readEnglish(lang, english);

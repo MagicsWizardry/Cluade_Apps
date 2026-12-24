@@ -460,7 +460,9 @@ export interface CheckResult {
 export interface CheckedClause {
   toks: number[];
   joiner?: number;
-  kind?: 'relative' | 'question' | 'absolute';
+  kind?: 'relative' | 'question' | 'absolute' | 'quote';
+  /** a quotation's marks as typed, and the punctuation inside them */
+  marks?: { open: string; close: string; punct: string };
   /** the relative pronoun or question word */
   head?: number;
   /** index (in `clauses`) of the clause it belongs to */
@@ -560,6 +562,8 @@ type ClauseContext = {
   coord?: Map<number, number>;
   /** read a noun and participle in the absolute case as ordinary words (the other reading of an absolute) */
   noAbsolute?: boolean;
+  /** a quotation next to this clause is what its verb says: it takes the object's place */
+  quoteObject?: boolean;
 };
 
 /** The infinitive's marking: the syntax setting, or a category value named "infinitive". */
@@ -940,7 +944,7 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     const c = lang.grammar.categories.find((x) => x.id === cid);
     return !!c && valueMeans(c, vid) === 'passive' && !deponentIn(lang, v.word, v.bundle);
   });
-  if (v && !obj.length && !infV && !passive && !pairs.some((x) => x.obligation && x.verb.tok === v.tok) && v.word.valency === 'transitive' && caseLanguage && !unplaced.length) issues.push({ severity: 'note', token: v.tok, message: `“${words(v)}” usually takes an object.` });
+  if (v && !obj.length && !infV && !passive && !cc.quoteObject && !pairs.some((x) => x.obligation && x.verb.tok === v.tok) && v.word.valency === 'transitive' && caseLanguage && !unplaced.length) issues.push({ severity: 'note', token: v.tok, message: `“${words(v)}” usually takes an object.` });
 
   // 3. Clause order: a soft or hard preference.
   const clauseRule = orderRule(syn, 'clause');
@@ -1145,9 +1149,15 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   }
   if (unpairedHelper) penalty += 0.4;
   if (copulaObject) penalty += 2;
+  // "is kakonan le": a pronoun that can be the subject is read as one ("he did not sing"), rather than the
+  // subject being left to the verb's ending with the pronoun as its object; impersonal verbs and commands have none
+  // (a preference, not a fault: the other reading stays offered)
+  const noSubject = !!v && !subj.length && !sharedSubject && !v.word.impersonal && !bundleWants(lang, v.bundle, ['imperative', 'infinitive']);
+  // "“…,” is dalnon": the quotation is what's said, so "is" is the one saying it (he), not an object (him)
+  if (cc.quoteObject && obj.length && !v?.word.complement) penalty += 2;
   const hard = issues.reduce((t, x) => t + (x.severity === 'note' ? 0 : WEIGHT[x.severity]), 0) + penalty;
   // where a form can be active or passive, active is the likelier reading
-  const score = hard + issues.filter((x) => x.severity === 'note').length * WEIGHT.note + (passive && !pairs.length ? WEIGHT.note * 1.01 : 0);
+  const score = hard + issues.filter((x) => x.severity === 'note').length * WEIGHT.note + (passive && !pairs.length ? WEIGHT.note * 1.01 : 0) + (noSubject ? WEIGHT.note * 1.5 : 0);
   return { ch, issues, roles, links, score, hard, meanings };
 }
 
@@ -1242,7 +1252,20 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
   // introduces the clause after it (or, when joining words come last, the one before it).
   // A relative pronoun starts a clause inside the one it's in; a question word after a verb
   // like "ask" starts an indirect question.
-  type Clause = { toks: number[]; joiner?: Joiner; kind?: 'relative' | 'question' | 'absolute'; head?: number; parent?: number };
+  type Clause = { toks: number[]; joiner?: Joiner; kind?: 'relative' | 'question' | 'absolute' | 'quote'; head?: number; parent?: number };
+  // Quotations: the words between “ and ” (or " and "), told from the marks after each word.
+  const quoted: boolean[] = [];
+  {
+    let inQ = false;
+    toks.forEach((t, i) => {
+      quoted[i] = inQ && !!t.text;
+      for (const ch of t.trail) {
+        if (ch === '“' || ch === '«' || ch === '„') inQ = true;
+        else if (ch === '”' || ch === '»') inQ = false;
+        else if (ch === '"') inQ = !inQ;
+      }
+    });
+  }
   const all: Clause[] = [{ toks: [] }];
   let at = 0;
   let rel: { parent: number; verbSeen: boolean } | undefined;
@@ -1324,6 +1347,18 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
           }
         }
       } else all[at].toks.push(i);
+      if (quoted[i]) all[at].kind ??= 'quote';
+    }
+    // a quotation is a clause of its own, beginning and ending at its marks
+    const nq = near(i, 1);
+    if (t.text && nq >= 0 && quoted[i] !== quoted[nq] && !/[.!?;,:]/.test(t.trail)) {
+      rel = undefined;
+      openClause();
+      return;
+    }
+    if (!t.text && nq >= 0 && quoted[nq] && all[at].toks.length) {
+      openClause();
+      return;
     }
     if (/[.!?;,:]/.test(t.trail)) {
       const comma = !/[.!?;:]/.test(t.trail);
@@ -1341,6 +1376,18 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
     }
   });
   const clauseList = all.filter((c) => c.toks.length);
+  // the marks of a quotation as typed: “ ” or " ", and the punctuation inside it
+  const quoteMarks = (ts: number[]) => {
+    const first = ts[0];
+    const last = ts[ts.length - 1];
+    let k = first - 1;
+    while (k >= 0 && !/[“"«„]/.test(toks[k].trail)) k--;
+    const open = k >= 0 ? (toks[k].trail.match(/[“"«„]/)?.[0] ?? '“') : '“';
+    const tail = toks[last]?.trail ?? '';
+    const close = tail.match(/[”"»]/)?.[0] ?? (open === '"' ? '"' : open === '«' ? '»' : '”');
+    const punct = tail.split(/[”"»]/)[0].match(/[.,!?;:]/)?.[0] ?? '';
+    return { open, close, punct };
+  };
   const clauses = clauseList.map((c) => c.toks);
   /**
    * Readings worth trying: a form that doesn't exist only when the word has no real reading; the same word
@@ -1371,7 +1418,7 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
   clauses.forEach((cl, ci) => {
     const clause = clauseList[ci];
     // "and" between two clauses: the second may share the first one's subject and object.
-    const cc: ClauseContext = { coord };
+    const cc: ClauseContext = { coord, quoteObject: !clause.kind && clauseList.some((c) => c.kind === 'quote') };
     if (clause.joiner && coordinates(clause.joiner.word)) {
       const prev = [...clauseList.slice(0, ci)].reverse().find((c) => !c.kind && results.has(c));
       const pp = prev && results.get(prev);
@@ -1584,6 +1631,7 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
     ...(c.joiner ? { joiner: c.joiner.tok } : {}),
     ...(c.kind ? { kind: c.kind, head: c.head } : {}),
     ...(c.parent !== undefined && clauseList.includes(all[c.parent]) ? { parent: clauseList.indexOf(all[c.parent]) } : {}),
+    ...(c.kind === 'quote' ? { marks: quoteMarks(c.toks) } : {}),
   }));
   return { ok: !issues.some((x) => x.severity === 'error'), tokens, issues, gloss: glossParts.join(' '), links, ambiguities, clauses: clausesOut };
 }
