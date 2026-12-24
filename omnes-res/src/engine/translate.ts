@@ -2236,7 +2236,7 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
       // "has seen", "had seen": with no perfect of its own the language's past (or perfect) stands in, never the present
       const perfectMiss = want.aspect === 'perfect' && f.tense === 'present' && f.aspect === 'simple' ? -6 : 0;
       // "has seen" is not "had seen": a present perfect takes the perfect (or the past standing in), never the pluperfect
-      const pluMiss = want.aspect === 'perfect' && want.tense === 'present' && f.tense === 'past' && f.aspect === 'perfect' ? -5 : 0;
+      const pluMiss = (want.aspect === 'perfect' && want.tense === 'present' && f.tense === 'past' && f.aspect === 'perfect' ? -5 : 0) + (want.tense !== 'future' && f.tense === 'future' ? -5 : 0);
       // a value named "perfect" whose "In English" says past (Teles, German "hat gesehen") is still the one for "has seen"
       const namedPerfect = want.aspect === 'perfect' && want.tense === 'present' && Object.entries(b).some(([cid, vid]) => { const c = lang.grammar.categories.find((x) => x.id === cid); const v = c?.values.find((x) => x.id === vid); return !!v && (/^perfect$/i.test(v.name) || /^(PRF|PERF)$/i.test(v.abbr)); }) ? 2 : 0;
       const score =

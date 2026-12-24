@@ -108,6 +108,17 @@ describe('1.13.0 step 1, after the Teles test', () => {
     expect(englishToConlang(T, 'The boy has not run.').text).toBe('Kor gernont le.');
     expect(englishToConlang(T, 'The boy has been good.').text).toBe('Kor bono rinont.');
   });
+  it('1b. with all six tenses (as Teles), has seen is the perfect, not the future perfect', () => {
+    const T = telesTenses();
+    const tense = T.grammar.categories.find((c) => c.id === 'tense')!;
+    tense.values.push({ id: 'fut', name: 'Future', abbr: 'FUT' } as never, { id: 'fpf', name: 'Future perfect', abbr: 'FPRF' } as never);
+    for (const c of T.grammar.classes.filter((c) => c.posId === 'v')) c.slots[0].rules.push({ id: 'tf', when: { tense: ['fut'] }, op: { type: 'suffix', affix: 'ro' } } as never, { id: 'tff', when: { tense: ['fpf'] }, op: { type: 'suffix', affix: 'ron' } } as never);
+    expect(englishToConlang(T, 'The boy has seen the mother.').text).toBe('Kor materm punont.');
+    expect(englishToConlang(T, 'The boy has run.').text).toBe('Kor gernont.');
+    expect(englishToConlang(T, 'The boy has been good.').text).toBe('Kor bono rinont.');
+    expect(englishToConlang(T, 'The boy will have seen the mother.').text).toBe('Kor materm puront.');
+    expect(englishToConlang(T, 'The boy had seen the mother.').text).toBe('Kor materm pumont.');
+  });
   it('2. sees the mother run, from English', () => {
     expect(englishToConlang(telesTenses(), 'The boy sees the mother run.').text).toBe('Kor materm gerre put.');
   });
