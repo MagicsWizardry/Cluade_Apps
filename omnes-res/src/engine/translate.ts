@@ -427,6 +427,8 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
     const prev = r.clauses[ci - 1];
     if (!prev || cl.kind || prev.kind || f.mood === 'imperative' || f.mood === 'infinitive') return false;
     if (cl.joiner !== undefined && !coordinates(wordAt(cl.joiner)!)) return false;
+    // not after a clause of its own kind ("since that had been announced, [he] hastens")
+    if (prev.joiner !== undefined && !coordinates(wordAt(prev.joiner)!)) return false;
     if (cl.toks.some((k) => toks[k].kind === 'noun' && r.links.some((l) => l.from === k && l.type === 'subject'))) return false;
     const pv = prev.toks.find((k) => toks[k].role === 'verb');
     if (pv === undefined) return false;
@@ -851,7 +853,7 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
         const ipred = iw && isCopula(iw) ? r.links.filter((x) => x.to === isubj.from && x.type === 'modifier' && asPredicate.has(x.from)) : [];
         for (const x of ipred) used.add(x.from);
         // "sees the girl run": after a verb of seeing or making, the plain verb, with no "that"
-        const seeMake = !!v && !before && !after && v.meanings.some((m) => /^(to )?(see|hear|watch|feel|notice|make|let|have|help|observe)$/i.test(m.gloss.trim()));
+        const seeMake = !!v && !before && !after && v.meanings.some((m) => /^(to )?(see|hear|watch|feel|notice|make|let|observe)$/i.test(m.gloss.trim()));
         // "orders the boy to read", "wants the girl to come"
         const toVerb = !!v && !before && !after && v.meanings.some((m) => /^(to )?(order|command|tell|want|wish|force|compel|allow|permit|forbid|urge|ask|persuade|teach)$/i.test(m.gloss.trim()));
         if (seeMake) tail.push([np(isubj.from, true), head(g).head, head(g).rest, ...iobj.map((o) => np(o.from, true))].filter(Boolean).join(' '));
@@ -868,7 +870,14 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
       if (toks[i].role !== 'adposition') continue;
       used.add(i);
       const n = r.links.find((l) => l.to === i && l.type === 'adposition');
-      if (n && !used.has(n.from)) tail.push(pp(n.from, cleanGloss(toks[i].gloss)));
+      // a preposition meaning both "by" and "from" ("ab urbe"): "by" only beside a passive verb
+      let pg = cleanGloss(toks[i].gloss);
+      const aw = wordAt(i);
+      if (aw && /^by$/i.test(pg) && f.voice !== 'passive') {
+        const other = aw.meanings.map((m) => cleanGloss(m.gloss)).find((g) => !/^by$/i.test(g));
+        if (other) pg = other;
+      }
+      if (n && !used.has(n.from)) tail.push(pp(n.from, pg));
     }
     // indirect questions after "ask"
     r.clauses.forEach((c, k) => {

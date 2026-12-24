@@ -782,7 +782,7 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   const isInf = (c: Choice) => !!inf && matches(c.bundle, inf);
   const v = allVerbs.find((c) => !isInf(c)) ?? allVerbs[0];
   // "sees the girl run", "made him go": a verb of seeing, hearing, making or letting takes an object and a plain verb
-  const SEE_MAKE = /^(to )?(see|hear|watch|feel|notice|make|let|have|help|observe)$/i;
+  const SEE_MAKE = /^(to )?(see|hear|watch|feel|notice|make|let|observe)$/i;
   const comp = v?.word.complement ?? (v && v.word.meanings.some((m) => SEE_MAKE.test(m.gloss.trim())) && allVerbs.some((c) => c !== v && isInf(c)) ? ({ type: 'accInf' } as VerbComplement) : undefined);
   const infV = comp && (comp.type === 'accInf' || comp.type === 'infinitive') ? allVerbs.find((c) => c !== v && isInf(c)) : undefined;
   const verbs = allVerbs.filter((c) => c !== infV);
@@ -1392,8 +1392,10 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     }
   }
   if (unpairedHelper) penalty += 0.4;
+  // "tres annos regnum tenet": a time is rarely the object when another noun can be ("for three years")
+  if (v && obj.some((o) => o.word.kinds?.includes('time'))) penalty += 0.5;
   // "Lege librum!": a reading with a verb beats one with none
-  if (!v && ch.length > 1 && ch.some((c) => c.kind === 'noun')) penalty += 0.6;
+  if (cc.exclaim && !v && ch.length > 1 && ch.some((c) => c.kind === 'noun')) penalty += 0.6;
   // "Veni, vidi, vici.": with no "!", a form that is also a statement is read as one
   if (v && !cc.exclaim && bundleWants(lang, v.bundle, ['imperative'])) penalty += 0.4;
   // "Quem puella amat?": in a question, "quem" is the question word, not the relative one
@@ -1404,6 +1406,10 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   {
     const instr = syn.roleMarking.instrument;
     const vPass = !!v && Object.entries(v.bundle).some(([cid, vid]) => { const c = lang.grammar.categories.find((x) => x.id === cid); return !!c && valueMeans(c, vid) === 'passive'; });
+    // "Helvetiis … enuntiata" (announced to the Helvetians): when a word marks a passive's doer ("a"), a person in the
+    // bare case isn't the doer either
+    if (instr && Object.keys(instr).length && v && vPass && passiveAgent(lang, syn)?.wordId)
+      for (const n of nouns) if (n.word.kinds?.includes('person') && matches(n.bundle, instr) && links.some((l) => l.from === n.tok && l.to === v.tok && l.type === 'instrument') && !links.some((l) => l.to === n.tok && l.type === 'adposition')) penalty += 1.2;
     if (instr && Object.keys(instr).length && v && !vPass && !v.word.deponent)
       for (const n of nouns) {
         if (!n.word.kinds?.includes('person') || !matches(n.bundle, instr) || subj.length || cc.shared?.subject || !links.some((l) => l.from === n.tok && l.to === v.tok && l.type === 'instrument')) continue;
@@ -1691,7 +1697,10 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
         const pairOpen = coordinates(cw) && (l < 0 || isVerbTok(l) || !lc.size) && r >= 0 && r2 >= 0 && toks[r2].readings.some((e) => e.wordId === cw.id) && near(r2, 1) >= 0 && [...nounCases(near(r2, 1))].some((k) => rc.has(k));
         // "kor le ser mater" (not the boy but the mother): a "not" after the first noun, before "but"
         const lNeg = l >= 0 && toks[l].readings.some((e) => negIds.has(e.wordId)) ? near(l, -1) : -1;
-        if (pairOpen) andToks.add(i);
+        // "diu atque acriter" (long and fiercely): two adverbs joined stay in their clause
+        const advTok = (k: number) => k >= 0 && wordsAt(k).length > 0 && wordsAt(k).every((w) => wordKind(syn, w) === 'adverb');
+        if (coordinates(cw) && advTok(l) && advTok(r)) andToks.add(i);
+        else if (pairOpen) andToks.add(i);
         else if (coordinates(cw) && lNeg >= 0 && r >= 0 && [...rc].some((k) => nounCases(lNeg).has(k)) && !isVerbTok(lNeg) && !isVerbTok(r)) {
           coord.set(r, lNeg);
           andToks.add(i);
@@ -1795,6 +1804,21 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
       if (!d || d.joiner || d.toks.some(canBeSubject) || d.toks.some((k) => isVerbTok(k) && imperative(k))) continue;
       const between = top.slice(a + 1, top.indexOf(d));
       if (between.some((x) => x.toks.some(isVerbTok))) continue;
+      d.toks = [...c.toks, ...d.toks];
+      c.toks = [];
+    }
+  }
+  // "Caesari cum id nuntiatum esset, …": a noun (not the subject) put before the joining word of the clause it
+  // belongs to goes back into that clause
+  {
+    const subjCase = syn.roleMarking.subject ?? {};
+    const notSubject = (k: number) => Object.keys(subjCase).length > 0 && !toks[k].readings.some((e) => e.bundle && Object.entries(subjCase).every(([c, x]) => e.bundle![c] === x));
+    const top = all.filter((c) => c.toks.length && !c.kind);
+    for (let a = 0; a < top.length - 1; a++) {
+      const c = top[a];
+      const d = top[a + 1];
+      if (c.joiner || c.toks.some(isVerbTok) || !c.toks.every((k) => nounCases(k).size && notSubject(k))) continue;
+      if (!d.joiner || coordinates(d.joiner.word) || !d.toks.some(isVerbTok) || c.toks.some((k) => /,/.test(toks[k].trail))) continue;
       d.toks = [...c.toks, ...d.toks];
       c.toks = [];
     }
@@ -1936,7 +1960,9 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
       // "… quam collis" (than the hill), "et in ea tumulus" (and in it a mound: the verb is the one before), "nos, nos, …"
       const jw = clause.joiner?.word;
       const comparison = !!jw && jw.meanings.some((m) => /^(than|as)$/i.test(m.gloss.trim()));
-      const sharesVerb = !!jw && coordinates(jw) && clauseList.indexOf(clause) > 0;
+      // "…, aliam Aquitani" (and the Aquitani another), "nihil …, nihil …, nihil … moverunt": a piece with no verb in a
+      // sentence whose other clauses have one shares it
+      const sharesVerb = (!!jw && coordinates(jw) && clauseList.indexOf(clause) > 0) || (clauseList.length > 1 && clauseList.some((c) => c !== clause && !c.kind && c.toks.some((k) => isVerbTok(k))));
       const ci0 = clauseList.indexOf(clause);
       const repeated = clause.toks.length === 1 && !!clauseList[ci0 + 1] && toks[clauseList[ci0 + 1].toks[0]]?.text.toLowerCase() === toks[clause.toks[0]].text.toLowerCase();
       // "to be" left out: a noun with an adjective, or two nouns in the same case
@@ -2090,8 +2116,11 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
         const allowed = [...new Set(rows.flatMap((r) => r.sub))];
         if (st !== undefined && rows.length && allowed.length && !allowed.includes(st)) {
           const fixed = inflect(lang, sv.word, { ...sv.bundle, [T]: allowed[0] }, ctx);
+          // a present main verb telling a story (the historic present: "maturat … cum … esset") may take the past sequence
+          const tc = lang.grammar.categories.find((c) => c.id === T);
+          const historic = !!tc && valueMeans(tc, mt!) === 'present' && rule.pairs.some((r) => r.sub.includes(st)) && sv.tok < mv.tok;
           issues.push({
-            severity: 'error',
+            severity: historic ? 'note' : 'error',
             token: sv.tok,
             kind: 'grammar',
             message: `After a main verb in the ${valueName(T, mt!)}, ${own && j ? `a “${j.text}” clause uses` : 'this clause uses'} the ${allowed.map((v) => valueName(T, v)).join(' or the ')}.`,
