@@ -416,6 +416,21 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
     const lead = plural ? 'those' : g && /^neut/i.test(g.name) ? 'that' : g && /^fem/i.test(g.name) ? 'she' : 'he';
     headlessSubject.set(k + 1, () => `${lead} ${clause(k, true)}`);
   });
+  // a clause with no subject of its own, after a comma or a joining word like "and", right after a clause with a subject
+  // and a verb in the same person and number: it shares that subject
+  const sharesSubject = (ci: number, f: Partial<VerbFeatures>): boolean => {
+    const cl = r.clauses[ci];
+    const prev = r.clauses[ci - 1];
+    if (!prev || cl.kind || prev.kind || f.mood === 'imperative' || f.mood === 'infinitive') return false;
+    if (cl.joiner !== undefined && !coordinates(wordAt(cl.joiner)!)) return false;
+    if (cl.toks.some((k) => toks[k].kind === 'noun' && r.links.some((l) => l.from === k && l.type === 'subject'))) return false;
+    const pv = prev.toks.find((k) => toks[k].role === 'verb');
+    if (pv === undefined) return false;
+    const pf = verbFeatures(lang, toks[pv].bundle ?? {});
+    // the one before has the subject, or shares it itself ("runs, sees and sings")
+    if (!r.links.some((l) => l.to === pv && l.type === 'subject' && toks[l.from].kind === 'noun') && !sharesSubject(ci - 1, pf)) return false;
+    return (pf.person ?? 3) === (f.person ?? 3) && !!pf.plural === !!f.plural && (f.person ?? 3) === 3;
+  };
   const asPredicate = new Set<number>();
   for (const l of r.links.filter((x) => x.type === 'subject')) {
     const vw = wordAt(l.to);
@@ -655,6 +670,9 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
         if (words.some((w) => w === 'and' || w === ',')) f.plural = true;
         else if (ors.length) f.plural = nounNumber(lang, toks[ors[ors.length - 1].from].bundle);
       }
+    } else if (!headlessSubject.has(ci) && sharesSubject(ci, f)) {
+      // "The boy runs, sees and sings": the next verbs in a list share the subject
+      subject = '';
     } else if (headlessSubject.has(ci) && (f.person ?? 3) === 3) {
       subject = headlessSubject.get(ci)!();
     } else if (f.mood !== 'imperative' && f.mood !== 'infinitive') {
@@ -828,7 +846,13 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
         // "that the son is good": with "to be", what's said of its subject follows
         const ipred = iw && isCopula(iw) ? r.links.filter((x) => x.to === isubj.from && x.type === 'modifier' && asPredicate.has(x.from)) : [];
         for (const x of ipred) used.add(x.from);
-        tail.push(['that', np(isubj.from), ...englishVerb(g, sf, iw).words, ...ipred.map((x) => adjText(x.from)), ...iobj.map((o) => np(o.from, true))].join(' '));
+        // "sees the girl run": after a verb of seeing or making, the plain verb, with no "that"
+        const seeMake = !!v && !before && !after && v.meanings.some((m) => /^(to )?(see|hear|watch|feel|notice|make|let|have|help|observe)$/i.test(m.gloss.trim()));
+        // "orders the boy to read", "wants the girl to come"
+        const toVerb = !!v && !before && !after && v.meanings.some((m) => /^(to )?(order|command|tell|want|wish|force|compel|allow|permit|forbid|urge|ask|persuade|teach)$/i.test(m.gloss.trim()));
+        if (seeMake) tail.push([np(isubj.from, true), head(g).head, head(g).rest, ...iobj.map((o) => np(o.from, true))].filter(Boolean).join(' '));
+        else if (toVerb && iv.voice !== 'passive') tail.push([np(isubj.from, true), 'to', head(g).head, head(g).rest, ...iobj.map((o) => np(o.from, true))].filter(Boolean).join(' '));
+        else tail.push(['that', np(isubj.from), ...englishVerb(g, sf, iw).words, ...ipred.map((x) => adjText(x.from)), ...iobj.map((o) => np(o.from, true))].join(' '));
       } else if (modalInf && inf === modalInf.from) {
         // the modal's verb: "must run", "has to run"
         vp.words = [...vp.words, ...(modalTo ? ['to'] : []), head(g).head, head(g).rest].filter(Boolean);
@@ -2410,7 +2434,38 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
       if (key && !embeddedIn.has(ec) && !vIsModal) {
         const SAME: Record<string, string[]> = { can: ['can', 'be able to'], 'be able to': ['be able to', 'can'], must: ['must', 'have to'], 'have to': ['have to', 'must'], should: ['should', 'ought to'] };
         const modal = SAME[key].map((g) => lang.words.find((w) => wordKind(syn, w) === 'verb' && w.meanings.some((m) => cleanGloss(m.gloss).replace(/^to /, '').toLowerCase() === g))).find(Boolean);
-        if (!modal) missing.push(key);
+        // no verb for "must": the gerundive with "to be" ("liber legendus est" = the book has to be read; "mihi liber
+        // legendus est" = I have to read the book, the one who must in the obligation case)
+        const gdv = !modal && (key === 'have to' || key === 'must') ? ctx.participles.find((w) => w.participleOf?.verbId === vId && participleDef(lang, w)?.kind === 'gerundive') : undefined;
+        const be = gdv ? lang.words.find((w) => wordKind(syn, w) === 'verb' && isCopula(w)) : undefined;
+        const passiveE = ec.verb.features.voice === 'passive' || / to be \w+(ed|en|n)\b/.test(ew) || / be (read|done|made|seen|taken|given|written|said|kept|held|won|built|sent)\b/.test(ew);
+        const agentCase = syn.obligationAgentCase && Object.keys(syn.obligationAgentCase).length ? syn.obligationAgentCase : syn.roleMarking.indirect;
+        if (gdv && be && (passiveE || (spec.object && agentCase))) {
+          const tense: VerbFeatures['tense'] = / (had|was|were) /.test(ew) ? 'past' : / will /.test(ew) ? 'future' : 'present';
+          let newSubj = spec.subject;
+          if (!passiveE) {
+            if (spec.subject) spec.obliques!.push({ case: agentCase!, noun: spec.subject });
+            newSubj = spec.object;
+            spec.object = undefined;
+          }
+          const sw = newSubj ? ctx.byId.get(newSubj.wordId) : undefined;
+          const sPlural = newSubj?.bundle ? nounNumber(lang, newSubj.bundle) : false;
+          let cb: Bundle = {};
+          let cs = -1;
+          for (const b of posBundles(lang, verbPos)) {
+            const f = verbFeatures(lang, b, be);
+            const sc = (f.tense === tense ? 4 : 0) + (f.aspect === 'simple' ? 2 : 0) + (f.mood === 'indicative' ? 3 : 0) + (f.voice === 'active' ? 2 : 0) + (f.person === undefined || f.person === (passiveE ? person : 3) ? 1 : 0) + (f.plural === undefined || f.plural === (passiveE ? plural : sPlural) ? 1 : 0);
+            if (sc > cs) {
+              cs = sc;
+              cb = b;
+            }
+          }
+          spec.subject = newSubj;
+          spec.predicate = { wordId: gdv.id };
+          spec.verb = { wordId: be.id, bundle: cb };
+          usedIds.push(vId);
+          if (sw) usedIds.push(sw.id);
+        } else if (!modal) missing.push(key);
         else {
           const tense: VerbFeatures['tense'] = / (could|had|was|were) /.test(ew) ? 'past' : / will /.test(ew) ? 'future' : 'present';
           let mb: Bundle = {};

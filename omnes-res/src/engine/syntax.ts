@@ -11,7 +11,7 @@ import { glossLines, glossText, type FormEntry } from './gloss';
 import { spell } from './orthography';
 import { casePrep, valueMeans } from './casemeaning';
 import { searchDictionary } from './search';
-import type { Bundle, Category, ClauseRole, ID, LanguageDoc, OrderStrength, PartOfSpeech, SentenceType, Syntax, Word } from './types';
+import type { Bundle, Category, ClauseRole, ID, LanguageDoc, OrderStrength, PartOfSpeech, SentenceType, Syntax, VerbComplement, Word } from './types';
 
 // ------------------------------------------------------------------ settings
 
@@ -713,6 +713,8 @@ type ClauseContext = {
   quoteObject?: boolean;
   /** a main clause of a sentence ending in "?": a word that can be the question word is read as one */
   question?: boolean;
+  /** the sentence ends in "!" */
+  exclaim?: boolean;
 };
 
 /** The infinitive's marking: the syntax setting, or a category value named "infinitive". */
@@ -779,7 +781,9 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   const inf = infinitiveBundle(lang, syn);
   const isInf = (c: Choice) => !!inf && matches(c.bundle, inf);
   const v = allVerbs.find((c) => !isInf(c)) ?? allVerbs[0];
-  const comp = v?.word.complement;
+  // "sees the girl run", "made him go": a verb of seeing, hearing, making or letting takes an object and a plain verb
+  const SEE_MAKE = /^(to )?(see|hear|watch|feel|notice|make|let|have|help|observe)$/i;
+  const comp = v?.word.complement ?? (v && v.word.meanings.some((m) => SEE_MAKE.test(m.gloss.trim())) && allVerbs.some((c) => c !== v && isInf(c)) ? ({ type: 'accInf' } as VerbComplement) : undefined);
   const infV = comp && (comp.type === 'accInf' || comp.type === 'infinitive') ? allVerbs.find((c) => c !== v && isInf(c)) : undefined;
   const verbs = allVerbs.filter((c) => c !== infV);
   const frame = frameOf(syn, v?.word);
@@ -1388,6 +1392,10 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     }
   }
   if (unpairedHelper) penalty += 0.4;
+  // "Lege librum!": a reading with a verb beats one with none
+  if (!v && ch.length > 1 && ch.some((c) => c.kind === 'noun')) penalty += 0.6;
+  // "Veni, vidi, vici.": with no "!", a form that is also a statement is read as one
+  if (v && !cc.exclaim && bundleWants(lang, v.bundle, ['imperative'])) penalty += 0.4;
   // "Quem puella amat?": in a question, "quem" is the question word, not the relative one
   if (cc.question && ch.some((c) => c.word.special === 'relative')) penalty += 1;
   // "altior … quam collis": after a comparative, the word for "than" is read as that, not another word spelt the same ("how")
@@ -1831,7 +1839,7 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
     const clause = clauseList[ci];
     // "and" between two clauses: the second may share the first one's subject and object.
     const endsQ0 = /\?/.test([...toks].reverse().find((t) => t.text)?.trail ?? '');
-    const cc: ClauseContext = { coord, quoteObject: !clause.kind && clauseList.some((c) => c.kind === 'quote'), question: endsQ0 && !clause.kind };
+    const cc: ClauseContext = { coord, quoteObject: !clause.kind && clauseList.some((c) => c.kind === 'quote'), question: endsQ0 && !clause.kind, exclaim: /!/.test([...toks].reverse().find((t) => t.text)?.trail ?? '') };
     if (clause.joiner && coordinates(clause.joiner.word)) {
       const prev = [...clauseList.slice(0, ci)].reverse().find((c) => !c.kind && results.has(c));
       const pp = prev && results.get(prev);
