@@ -197,3 +197,59 @@ describe('1.12.0: practice sentences and real languages stay clean', () => {
     expect(read(russian(), 'мальчик видит девочку.')).toBe('The boy sees the girl.');
   });
 });
+
+describe('1.12.0, after testing on Teles and real languages', () => {
+  /** the Teles-like language with a vocative (-ul) */
+  const withVoc = () => {
+    const L = teles();
+    L.grammar.categories.find((c) => c.id === 'case')!.values.push({ id: 'voc', name: 'Vocative', abbr: 'VOC' } as never);
+    L.grammar.classes.find((c) => c.id === 'n1')!.slots[0].rules.push({ id: 'voc', when: { case: ['voc'] }, op: { type: 'suffix', affix: 'ul' } } as never);
+    return L;
+  };
+  const La = latinCases();
+  it('1. calling someone before a sentence: no warning, “Boy, …”', () => {
+    const V = withVoc();
+    expect(read(V, 'korul, mater gert.')).toBe('Boy, the mother runs.');
+    expect(issues(V, 'korul, mater gert.')).toEqual([]);
+    expect(read(V, 'korul ato materul, geri!')).toMatch(/^Boy and mother, /);
+    expect(issues(V, 'korul ato materul, geri!')).toEqual([]);
+    expect(read(La, 'Puella, puer cantat.')).toBe('Girl, the boy sings.');
+    expect(issues(La, 'Puella, puer cantat.')).toEqual([]);
+  });
+  it('2. “and” after an adjective keeps one clause', () => {
+    const T = teles();
+    expect(read(T, 'kor materm bonam ato domm put.')).toBe('The boy sees the good mother and the house.');
+    expect(issues(T, 'kor materm bonam ato domm put.')).toEqual([]);
+    expect(read(T, 'kor bono ato mater bona gert.')).toBe('The good boy and the good mother run.');
+    expect(englishToConlang(T, 'The boy sees the good mother and the house.').readBack).toBe('The boy sees the good mother and the house.');
+  });
+  it('3. no false “no verb”: a subject cut off, a comparison, a shared verb, a word said twice', () => {
+    const T = teles();
+    expect(read(T, 'kor, matere laritae, kakt.')).toBe('The mother having been praised, the boy sings.');
+    expect(issues(T, 'kor, matere laritae, kakt.')).toEqual([]);
+    expect(read(La, 'Mons altior est quam collis.')).toBe('The mountain is higher than the hill.');
+    expect(issues(La, 'Mons altior est quam collis.')).toEqual([]);
+    expect(issues(La, 'Mater bona est et puer bonus.')).toEqual([]);
+    expect(issues(T, 'kor, kor gert.').filter((m) => /No verb/.test(m))).toEqual([]);
+  });
+  it('4. a comma list needs a plural verb, and takes one', () => {
+    expect(read(La, 'Puella, puer cantant.')).toBe('The girl and the boy sing.');
+    expect(read(La, 'Puer, puella et mater cantant.')).toBe('The boy, the girl and the mother sing.');
+    expect(read(teles(), 'kor, mater ato pater gert.')).toBe('The boy, the mother and the father run.');
+  });
+  it('5. lists of three from English keep every noun', () => {
+    const T = teles();
+    expect(englishToConlang(T, 'The boy, the mother and the father run.')).toMatchObject({ text: 'Kor ato mater ato pater gert.', missing: [] });
+    expect(englishToConlang(T, 'The boy sees the mother, the father and the house.')).toMatchObject({ text: 'Kor materm ato paterm ato domm put.', missing: [] });
+  });
+  it('6. an adjective that agrees with a noun goes with it', () => {
+    expect(read(La, 'Animalia magna videmus.')).toBe('We see the great animals.');
+    expect(read(La, 'Duae naves veniunt.')).toBe('The two ships come.');
+    expect(read(La, 'Spes victoriae manet.')).toBe('The hope of the victory remains.');
+    expect(read(La, 'Partes sunt, quarum unam incolunt Belgae.')).toBe('The parts one of which the Belgians inhabit are.');
+  });
+  it('7. “able” isn’t missing when “can” said it', () => {
+    const T = teles();
+    for (const e of ['The boy will be able to run.', 'The boy is able to run.', 'The boy was able to run.']) expect(englishToConlang(T, e).missing).toEqual([]);
+  });
+});

@@ -585,8 +585,13 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
         }
       }
       // no verb: just the phrases. Beside a command it's who is called: "Tir, geris!" = "Boy, run!"
-      const calling = r.clauses.some((c) => c !== cl && c.toks.some((k) => toks[k].role === 'verb' && verbFeatures(lang, toks[k].bundle ?? {}).mood === 'imperative'));
-      for (const i of cl.toks) if (!used.has(i) && toks[i].kind === 'noun' && !linkFrom(i)) words.push(calling ? np(i).replace(/^the /, '') : np(i));
+      const vocCase = (k: number) => Object.entries(toks[k].bundle ?? {}).some(([cid, vid]) => /^vocative/i.test(lang.grammar.categories.find((x) => x.id === cid)?.values.find((x) => x.id === vid)?.name ?? ''));
+      const nounToks = cl.toks.filter((k) => toks[k].kind === 'noun');
+      const ci1 = r.clauses.indexOf(cl);
+      const nextCl = r.clauses[ci1 + 1];
+      const beforeOwnSubject = nounToks.length === 1 && cl.toks.length === 1 && !!nextCl && !nextCl.kind && nextCl.toks.some((k) => r.links.some((l) => l.from === k && l.type === 'subject'));
+      const calling = beforeOwnSubject || (nounToks.length > 0 && nounToks.every(vocCase)) || r.clauses.some((c) => c !== cl && c.toks.some((k) => toks[k].role === 'verb' && verbFeatures(lang, toks[k].bundle ?? {}).mood === 'imperative'));
+      for (const i of cl.toks) if (!used.has(i) && toks[i].kind === 'noun' && !linkFrom(i)) words.push(calling ? np(i).replace(/\bthe /g, '') : np(i));
       return words.join(' ');
     }
     used.add(verbTok);
@@ -627,7 +632,9 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
         f.plural = f.plural ?? nounNumber(lang, toks[subjLink.from].bundle);
         // "the boy and the girl sing", but "the boy or the girl sings": or / nor / but take the number of the nearest
         const ors = r.links.filter((l) => l.to === subjLink.from && l.type === 'and');
-        if (ors.some((l) => joinOf(l.from, l.to).word === 'and')) f.plural = true;
+        const chain = (k: number): number[] => r.links.filter((l) => l.to === k && l.type === 'and').flatMap((l) => [l.from, ...chain(l.from)]);
+        const words = chain(subjLink.from).map((k) => joinOf(k, r.links.find((l) => l.from === k && l.type === 'and')!.to).word);
+        if (words.some((w) => w === 'and' || w === ',')) f.plural = true;
         else if (ors.length) f.plural = nounNumber(lang, toks[ors[ors.length - 1].from].bundle);
       }
     } else if (headlessSubject.has(ci) && (f.person ?? 3) === 3) {
@@ -1326,6 +1333,17 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
       if (t.text === ',' && !verbSeen && cur.nouns.length === 1 && !aux.length && toks[i + 1]?.lex.some((l) => l.kind === 'verb' && l.form === 'base')) {
         cur.nouns[0].rel = 'vocative';
         continue;
+      }
+      // "the boy, the girl and the man": a comma in a list of nouns that ends with "and" / "or"
+      if (t.text === ',' && lastNoun && cur.nouns[cur.nouns.length - 1] === lastNoun) {
+        const nounish = (x: Tok) => DET.has(x.text) || !!PRON[x.text] || x.text === ',' || x.lex.some((l) => l.kind === 'noun' || l.kind === 'adj');
+        let k = i + 1;
+        while (k < toks.length && nounish(toks[k]) && !['and', 'or'].includes(toks[k].text)) k++;
+        if (k > i + 1 && ['and', 'or'].includes(toks[k]?.text ?? '') && toks[k + 1] && nounish(toks[k + 1])) {
+          andNext = true;
+          joinNext = toks[k].text as typeof joinNext;
+          continue;
+        }
       }
       // a clause with only "to be" ("if the boy were good,") ends at its comma too
       if (/[,;:]/.test(t.text) && (verbSeen || aux.some((a) => BE.includes(a)))) flush();
@@ -2462,7 +2480,7 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
     for (const l of lexAll) if (l.words.length === 1) byWord.set(l.words[0], [...(byWord.get(l.words[0]) ?? []), l]);
     // a participle counts for its verb ("having been praised" uses "praise")
     const used = new Set([...usedIds, ...usedIds.filter((x) => x.includes('~')).map((x) => x.split('~')[0])]);
-    const LITTLE = new Set(['having', 'been', 'being', 'about', 'there', "let's", 'let', 'if', 'the', 'a', 'an', 'of', 'to', 'not', "don't", "doesn't", "didn't", "isn't", "aren't", "wasn't", "weren't", "can't", 'cannot', "won't", 'that', 'than', 'and', 'my', 'your', 'his', 'her', 'its', 'our', 'their', 'whose', 'who', 'whom', 'which', 'what', ...AUX, ...PREPS, ...Object.keys(PRON)]);
+    const LITTLE = new Set(['having', 'been', 'being', 'about', 'able', 'there', "let's", 'let', 'if', 'the', 'a', 'an', 'of', 'to', 'not', "don't", "doesn't", "didn't", "isn't", "aren't", "wasn't", "weren't", "can't", 'cannot', "won't", 'that', 'than', 'and', 'my', 'your', 'his', 'her', 'its', 'our', 'their', 'whose', 'who', 'whom', 'which', 'what', ...AUX, ...PREPS, ...Object.keys(PRON)]);
     const reflexive = /^(myself|yourself|himself|herself|itself|ourselves|yourselves|themselves|oneself)$/;
     for (const word of english.toLowerCase().replace(/[“”"«»„]/g, ' ').match(/[a-z']+/g) ?? []) {
       if (LITTLE.has(word) || missing.includes(word) || missing.some((m) => m.split(/\s+/).includes(word))) continue;

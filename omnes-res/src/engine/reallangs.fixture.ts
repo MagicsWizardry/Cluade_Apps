@@ -308,11 +308,12 @@ export function latinCases(): LanguageDoc {
       ['tense', 'Tense', [['prs', 'Present', 'PRS'], ['impf', 'Imperfect', 'IMPF'], ['perf', 'Perfect', 'PRF'], ['plpf', 'Pluperfect', 'PLPF']]],
       ['voice', 'Voice', [['act', 'Active', 'ACT'], ['pas', 'Passive', 'PASS']]],
       ['person', 'Person', [['1', '1st', '1'], ['2', '2nd', '2'], ['3', '3rd', '3']]],
+      ['deg', 'Degree', [['pos', 'Positive', 'POS'], ['cmp', 'Comparative', 'CMPR']]],
     ],
     pos: [
       { id: 'n', name: 'Noun', abbr: 'n', cats: ['case', 'number', 'gender'], fixed: ['gender'] },
       { id: 'v', name: 'Verb', abbr: 'v', cats: ['mood', 'tense', 'voice', 'person', 'number'], switchOffs: [{ when: { mood: ['inf'] }, off: ['person', 'number'] }] },
-      { id: 'a', name: 'Adjective', abbr: 'adj', cats: ['case', 'number', 'gender'] },
+      { id: 'a', name: 'Adjective', abbr: 'adj', cats: ['case', 'number', 'gender', 'deg'] },
       { id: 'pron', name: 'Pronoun', abbr: 'pron', cats: ['case', 'number', 'gender'] },
       { id: 'prep', name: 'Preposition', abbr: 'prep', cats: [] },
       { id: 'conj', name: 'Conjunction', abbr: 'conj', cats: [] },
@@ -326,6 +327,7 @@ export function latinCases(): LanguageDoc {
       connectorWordIds: ['et', 'aut', 'neque', 'sed', 'cum_c'],
       negation: { particleWordId: 'non', position: 'before-verb' },
       passiveAgent: { wordId: 'a' },
+      comparison: { marking: 'word', wordId: 'quam', degree: { deg: 'cmp' } },
     },
     words: [
       { id: 'puer', lemma: 'puer', pos: 'n', gloss: 'boy', fixed: { gender: 'm' }, kinds: ['person'], forms: five('puer pueri puero puerum puero pueri puerorum pueris pueros pueris') },
@@ -347,8 +349,23 @@ export function latinCases(): LanguageDoc {
       { id: 'lingua', lemma: 'lingua', pos: 'n', gloss: 'language', fixed: { gender: 'f' }, forms: five('lingua linguae linguae linguam lingua linguae linguarum linguis linguas linguis') },
       { id: 'institutum', lemma: 'institutum', pos: 'n', gloss: 'custom', fixed: { gender: 'n' }, forms: five('institutum instituti instituto institutum instituto instituta institutorum institutis instituta institutis') },
       { id: 'lex', lemma: 'lex', pos: 'n', gloss: 'law', fixed: { gender: 'f' }, forms: five('lex legis legi legem lege leges legum legibus leges legibus') },
-      { id: 'bonus', lemma: 'bonus', pos: 'a', gloss: 'good', forms: adj5('bonus boni bono bonum bono boni bonorum bonis bonos bonis', 'bona bonae bonae bonam bona bonae bonarum bonis bonas bonis', 'bonum boni bono bonum bono bona bonorum bonis bona bonis') },
-      { id: 'unus', lemma: 'unus', pos: 'a', gloss: 'one', forms: adj5('unus unius uni unum uno uni unorum unis unos unis', 'una unius uni unam una unae unarum unis unas unis') },
+      { id: 'animal', lemma: 'animal', pos: 'n', gloss: 'animal', fixed: { gender: 'n' }, kinds: ['animal'], forms: five('animal animalis animali animal animali animalia animalium animalibus animalia animalibus') },
+      { id: 'spes', lemma: 'spes', pos: 'n', gloss: 'hope', fixed: { gender: 'f' }, forms: five('spes spei spei spem spe spes sperum spebus spes spebus') },
+      { id: 'victoria', lemma: 'victoria', pos: 'n', gloss: 'victory', fixed: { gender: 'f' }, forms: five('victoria victoriae victoriae victoriam victoria victoriae victoriarum victoriis victorias victoriis') },
+      { id: 'mons', lemma: 'mons', pos: 'n', gloss: 'mountain', fixed: { gender: 'm' }, kinds: ['place'], forms: five('mons montis monti montem monte montes montium montibus montes montibus') },
+      { id: 'collis', lemma: 'collis', pos: 'n', gloss: 'hill', fixed: { gender: 'm' }, kinds: ['place'], forms: five('collis collis colli collem colle colles collium collibus colles collibus') },
+      { id: 'navis', lemma: 'navis', pos: 'n', gloss: 'ship', fixed: { gender: 'f' }, kinds: ['object'], forms: five('navis navis navi navem nave naves navium navibus naves navibus') },
+      { id: 'magnus', lemma: 'magnus', pos: 'a', gloss: 'great', forms: adj5('magnus magni magno magnum magno magni magnorum magnis magnos magnis', 'magna magnae magnae magnam magna magnae magnarum magnis magnas magnis', 'magnum magni magno magnum magno magna magnorum magnis magna magnis').map(([f, c]) => [f, c + ',deg=pos'] as [string, string]) },
+      { id: 'duo', lemma: 'duo', pos: 'a', gloss: 'two', forms: [['duae', 'case=nom,number=pl,gender=f,deg=pos'], ['duas', 'case=acc,number=pl,gender=f,deg=pos'], ['duo', 'case=nom,number=pl,gender=m,deg=pos']] },
+      {
+        id: 'altus', lemma: 'altus', pos: 'a', gloss: 'high',
+        forms: [
+          ...adj5('altus alti alto altum alto alti altorum altis altos altis', 'alta altae altae altam alta altae altarum altis altas altis').map(([f, c]) => [f, c + ',deg=pos'] as [string, string]),
+          ...adj5('altior altioris altiori altiorem altiore altiores altiorum altioribus altiores altioribus', 'altior altioris altiori altiorem altiore altiores altiorum altioribus altiores altioribus').map(([f, c]) => [f, c + ',deg=cmp'] as [string, string]),
+        ],
+      },
+      { id: 'bonus', lemma: 'bonus', pos: 'a', gloss: 'good', forms: adj5('bonus boni bono bonum bono boni bonorum bonis bonos bonis', 'bona bonae bonae bonam bona bonae bonarum bonis bonas bonis', 'bonum boni bono bonum bono bona bonorum bonis bona bonis').map(([f, c]) => [f, c + ',deg=pos'] as [string, string]) },
+      { id: 'unus', lemma: 'unus', pos: 'a', gloss: 'one', forms: adj5('unus unius uni unum uno uni unorum unis unos unis', 'una unius uni unam una unae unarum unis unas unis').map(([f, c]) => [f, c + ',deg=pos'] as [string, string]) },
       { id: 'is', lemma: 'is', pos: 'pron', gloss: 'that', forms: adj5('is eius ei eum eo ei eorum eis eos eis', 'ea eius ei eam ea eae earum eis eas eis', 'id eius ei id eo ea eorum eis ea eis') },
       { id: 'qui', lemma: 'qui', pos: 'pron', gloss: ['who', 'which'], extra: { special: 'relative' }, forms: adj5('qui cuius cui quem quo qui quorum quibus quos quibus', 'quae cuius cui quam qua quae quarum quibus quas quibus', 'quod cuius cui quod quo quae quorum quibus quae quibus') },
       {
@@ -373,7 +390,7 @@ export function latinCases(): LanguageDoc {
       },
       {
         id: 'video', lemma: 'videre', pos: 'v', gloss: 'see', valency: 'transitive',
-        forms: v3([['videt', 'ind,tense=prs,voice=act,person=3,number=sg'], ['vident', 'ind,tense=prs,voice=act,person=3,number=pl'], ['videtis', 'ind,tense=prs,voice=act,person=2,number=pl']]),
+        forms: v3([['videt', 'ind,tense=prs,voice=act,person=3,number=sg'], ['vident', 'ind,tense=prs,voice=act,person=3,number=pl'], ['videtis', 'ind,tense=prs,voice=act,person=2,number=pl'], ['videmus', 'ind,tense=prs,voice=act,person=1,number=pl']]),
       },
       {
         id: 'incolo', lemma: 'incolere', pos: 'v', gloss: 'inhabit', valency: 'transitive',
@@ -410,7 +427,7 @@ export function latinCases(): LanguageDoc {
           ['eram', 'ind,tense=impf,voice=act,person=1,number=sg'], ['erat', 'ind,tense=impf,voice=act,person=3,number=sg'], ['esse', 'inf,tense=prs,voice=act'],
         ]),
       },
-      { id: 'scriptus', lemma: 'scriptus', pos: 'a', gloss: 'written', forms: adj5('scriptus scripti scripto scriptum scripto scripti scriptorum scriptis scriptos scriptis', 'scripta scriptae scriptae scriptam scripta scriptae scriptarum scriptis scriptas scriptis') },
+      { id: 'scriptus', lemma: 'scriptus', pos: 'a', gloss: 'written', forms: adj5('scriptus scripti scripto scriptum scripto scripti scriptorum scriptis scriptos scriptis', 'scripta scriptae scriptae scriptam scripta scriptae scriptarum scriptis scriptas scriptis').map(([f, c]) => [f, c + ',deg=pos'] as [string, string]) },
       { id: 'a', lemma: 'a', pos: 'prep', gloss: 'by', governs: { case: 'abl' } },
       { id: 'cum', lemma: 'cum', pos: 'prep', gloss: 'with', governs: { case: 'abl' } },
       { id: 'ex', lemma: 'ex', pos: 'prep', gloss: 'from', governs: { case: 'abl' } },
@@ -422,6 +439,7 @@ export function latinCases(): LanguageDoc {
       { id: 'neque', lemma: 'neque', pos: 'conj', gloss: 'nor' },
       { id: 'sed', lemma: 'sed', pos: 'conj', gloss: 'but' },
       { id: 'non', lemma: 'non', pos: 'part', gloss: 'not' },
+      { id: 'quam', lemma: 'quam', pos: 'conj', gloss: 'than' },
     ],
   });
   return L;
