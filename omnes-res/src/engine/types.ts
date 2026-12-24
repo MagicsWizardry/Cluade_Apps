@@ -350,7 +350,7 @@ export interface Syntax {
   /** What a noun subject supplies for agreement categories it doesn't carry itself, e.g. person → third. */
   nounAgreement?: Record<ID, ID>;
   /** Which parts of speech play which part in a clause. Guessed from their names when missing. */
-  posMap?: { noun?: ID[]; verb?: ID; adjective?: ID; adverb?: ID; particle?: ID; adposition?: ID };
+  posMap?: { noun?: ID[]; verb?: ID; adjective?: ID; adverb?: ID; particle?: ID; adposition?: ID; article?: ID };
   /** Where a joining word stands in the clause it introduces: first ("cum …", the default) or last. */
   joinerPosition?: 'start' | 'end';
   /** How "than" is marked in comparisons. */

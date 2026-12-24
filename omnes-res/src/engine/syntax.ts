@@ -16,7 +16,7 @@ import type { Bundle, Category, ClauseRole, ID, LanguageDoc, OrderStrength, Part
 // ------------------------------------------------------------------ settings
 
 export type ResolvedSyntax = Syntax & {
-  posMap: { noun: ID[]; verb?: ID; adjective?: ID; adverb?: ID; particle?: ID; adposition?: ID };
+  posMap: { noun: ID[]; verb?: ID; adjective?: ID; adverb?: ID; particle?: ID; adposition?: ID; article?: ID };
   nounAgreement: Bundle;
   connectorWordIds: ID[];
 };
@@ -90,6 +90,8 @@ export function resolveSyntax(lang: LanguageDoc): ResolvedSyntax {
       adverb: pm.adverb ?? findPos(lang, /^(adverb|adv)$/i)[0]?.id,
       particle: pm.particle ?? findPos(lang, /^(particle|part|conjunction|conj)$/i)[0]?.id,
       adposition: pm.adposition ?? findPos(lang, /^(preposition|postposition|adposition|prep|postp|adp)$/i)[0]?.id,
+      // articles ("the", "der", "a"): their own words that agree with their noun
+      article: pm.article ?? findPos(lang, /^(article|articles|determiner|det|art)$/i)[0]?.id,
     },
   };
 }
@@ -115,11 +117,16 @@ export function kindOf(syn: ResolvedSyntax, posId: ID): WordKind {
   if (syn.posMap.noun.includes(posId)) return 'noun';
   if (posId === syn.posMap.verb) return 'verb';
   if (posId === syn.posMap.adjective) return 'adjective';
+  // an article goes with its noun like an adjective (agreement, the noun it belongs to)
+  if (syn.posMap.article && posId === syn.posMap.article) return 'adjective';
   if (posId === syn.posMap.adverb) return 'adverb';
   if (posId === syn.posMap.adposition) return 'adposition';
   if (posId === syn.posMap.particle) return 'particle';
   return 'other';
 }
+
+/** An article ("the", "der", "a", "kein"): a word of the language's article part of speech. */
+export const isArticle = (syn: ResolvedSyntax, w: Word | undefined) => !!w && !!syn.posMap.article && w.posId === syn.posMap.article;
 
 /** Like kindOf, but a word whose meanings take a case is a preposition whatever its part of speech. */
 export function wordKind(syn: ResolvedSyntax, w: Word): WordKind {
@@ -301,7 +308,11 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
     const poss = p.possessor ? phrase(p.possessor, 'possessor') : null;
     const adjSide = spec.adjective ?? syn.adjective;
     const ptcpSide = spec.participle ?? syn.participle ?? adjSide;
-    let words = adjSide === 'before' ? [...mods(false), head] : [head, ...mods(false)];
+    // an article comes first in its phrase, whichever side adjectives go ("der alte Mann", "el niño bueno")
+    const allMods = mods(false);
+    const artWords = allMods.filter((x) => isArticle(syn, ctx.byId.get(x.wordId)));
+    const adjWords = allMods.filter((x) => !artWords.includes(x));
+    let words = adjSide === 'before' ? [...artWords, ...adjWords, head] : [...artWords, head, ...adjWords];
     words = ptcpSide === 'before' ? [...mods(true), ...words] : [...words, ...mods(true)];
     if (poss) words = (spec.genitive ?? syn.genitive) === 'before' ? [...poss.words, ...words] : [...words, ...poss.words];
     // "the boy and the man": the others in the same case, joined by the language's "and"
@@ -1028,6 +1039,15 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
       byRole.set(role, [...(byRole.get(role) ?? []), n]);
     });
     unplaced.splice(0, unplaced.length, ...unplaced.filter((n) => !seq.slice(0, 2).includes(n)));
+    // "gives the child an apple": with no cases, two nouns after a verb of giving are the recipient, then the object
+    const giving = v.word.valency === 'ditransitive' || v.word.meanings.some((m) => /^(to )?(give|show|tell|send|offer|bring|teach|hand|lend|pay|sell)$/i.test(m.gloss.trim()));
+    const after2 = unplaced.find((n) => n.tok > v.tok);
+    const o0 = (byRole.get('object') ?? [])[0];
+    if (giving && after2 && o0 && o0.tok > v.tok && o0.tok < after2.tok) {
+      byRole.set('indirect', [o0]);
+      byRole.set('object', [after2]);
+      unplaced.splice(unplaced.indexOf(after2), 1);
+    }
   }
   for (const [role, ns] of byRole) for (const n of ns) roles.set(n.tok, role);
   // "want to run": the object belongs to the infinitive.
@@ -1257,7 +1277,9 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     // Best noun: agrees, then on the usual side, then nearest.
     const pool = comparatives.includes(a) ? nouns.filter((n) => !standards.some((s) => s.n === n)) : nouns;
     const ranked = [...pool].sort((x, y) => mismatches(x).length - mismatches(y).length || Number(sideOk(y)) - Number(sideOk(x)) || dist(x) - dist(y));
-    const head = absolutes.find((x) => x.p === a)?.n ?? ranked[0];
+    // an article goes with the next noun after it ("der Mann hat kein Haus"), past any adjectives
+    const artHead = isArticle(syn, a.word) ? [...pool].filter((n) => n.tok > a.tok && !ch.some((x) => x.tok > a.tok && x.tok < n.tok && x.kind !== 'adjective')).sort((x, y) => x.tok - y.tok)[0] : undefined;
+    const head = absolutes.find((x) => x.p === a)?.n ?? artHead ?? ranked[0];
     if (!head) {
       // with "to be" and no subject said ("Lararo ris!" = be praised!) it's what's said of the one meant
       if (!(v && isCopula(v.word))) issues.push({ severity: 'warning', token: a.tok, message: `“${words(a)}” describes something, but there's no noun here for it to go with.` });
@@ -1269,7 +1291,7 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
       const caseIds = new Set(Object.values(syn.roleMarking).flatMap((m) => Object.keys(m ?? {})));
       const caseOff = mismatches(head).some((c) => caseIds.has(c.id));
       const need = v && !absolutes.some((x) => x.p === a) ? (['object', 'subject'] as ClauseRole[]).find((r) => matches(a.bundle, syn.roleMarking[r] ?? {}) && !(byRole.get(r) ?? []).filter((n) => n.tok !== head.tok || r !== 'subject').length && (r !== 'object' || v.word.valency !== 'intransitive')) : undefined;
-      if (caseOff && need && v) {
+      if (caseOff && need && v && !isArticle(syn, a.word)) {
         roles.set(a.tok, need);
         links.push({ from: a.tok, to: v.tok, type: need });
         byRole.set(need, [...(byRole.get(need) ?? []), a]);
@@ -1295,7 +1317,9 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     }
     const sev = orderSeverity(adjRule.strength);
     // "eo oppido" (that town): a pronoun describing a noun ("this", "that") isn't held to the adjectives' side
-    if (!sideOk(head) && sev && !pronounPos(lang).some((p) => p.id === a.word.posId))
+    // "Das Haus ist groß": said of the subject after "to be", it's not where adjectives go before a noun
+    const predicative = !!v && isCopula(v.word) && head.tok < v.tok && a.tok > v.tok;
+    if (!sideOk(head) && sev && !predicative && !pronounPos(lang).some((p) => p.id === a.word.posId) && !isArticle(syn, a.word))
       issues.push({
         severity: sev,
         kind: 'order',
@@ -1739,7 +1763,7 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
             at = all.length - 1;
           }
         }
-      } else if (relW && all[at].toks.length && !(syn.comparison?.wordId && t.readings.some((e) => e.wordId === syn.comparison!.wordId) && all[at].toks.some((k) => syn.comparison?.degree && toks[k].readings.some((e) => e.bundle && Object.entries(syn.comparison!.degree!).every(([c, x]) => e.bundle![c] === x))))) {
+      } else if (relW && all[at].toks.length && !(toks[i].readings.some((e) => isArticle(syn, ctx.byId.get(e.wordId))) && near(i, 1) >= 0 && wordsAt(near(i, 1)).some((w) => ['noun', 'adjective'].includes(wordKind(syn, w)))) && !(syn.comparison?.wordId && t.readings.some((e) => e.wordId === syn.comparison!.wordId) && all[at].toks.some((k) => syn.comparison?.degree && toks[k].readings.some((e) => e.bundle && Object.entries(syn.comparison!.degree!).every(([c, x]) => e.bundle![c] === x))))) {
         const c: Clause = { toks: [i], kind: 'relative', head: i, parent: at };
         all.push(c);
         // inside a relative clause still waiting for its verb: this one nests in it

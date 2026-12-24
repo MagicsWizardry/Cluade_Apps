@@ -11,7 +11,7 @@ import { englishBases } from './vocab';
 import { PAST, PAST_PARTICIPLE, PLURALS, englishParticiple, participleWording } from './english';
 import { englishIng, englishPast, englishPastParticiple, englishPlural, englishThird, IRREGULAR_VERBS, pastIsBase } from './englishforms';
 import { bundleLabel, fixedValues, inflect, lemmaContext, participleDef, posBundles, posCategories, primaryGloss } from './morphology';
-import { checkSentence, existentialMode, hortativeForm, linkingOf, passiveAgent, unrealForms, absoluteCase, deponentIn, isCopula, pronounPos, buildClause, coordinates, resolveSyntax, wordKind, type CheckResult, type ClauseSpec, type PhraseSpec, type ResolvedSyntax, type SentenceIssue } from './syntax';
+import { checkSentence, existentialMode, hortativeForm, isArticle, linkingOf, passiveAgent, unrealForms, absoluteCase, deponentIn, isCopula, pronounPos, buildClause, coordinates, resolveSyntax, wordKind, type CheckResult, type ClauseSpec, type PhraseSpec, type ResolvedSyntax, type SentenceIssue } from './syntax';
 import { spell } from './orthography';
 import { casePrep, valueMeans } from './casemeaning';
 import { notForTranslation, usableFirst } from './tags';
@@ -447,7 +447,7 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
       // on the adjectives' usual side describes it
       const beFirst = existentialMode(syn) === 'beFirst' && l.to < l.from;
       const attributive = beFirst && (syn.adjective === 'after' ? m.from === l.from + 1 : m.from === l.from - 1);
-      if (mw && !mw.participleOf && !isPronoun(mw) && !attributive) asPredicate.add(m.from);
+      if (mw && !mw.participleOf && !isPronoun(mw) && !isArticle(syn, mw) && !attributive) asPredicate.add(m.from);
     }
   }
 
@@ -552,7 +552,11 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
       const h = head(vw ? primaryGloss(vw) : primaryGloss(gw));
       return [ingOf(h.head), h.rest, 'the', plural ? pluralOf(base, w) : base].filter(Boolean).join(' ');
     }
-    const mods = linksTo(i, 'modifier').filter((l) => !absPtcp.has(l.from) && !asPredicate.has(l.from)).map((l) => {
+    // the language's own article: "a" / "an", "the", "no" ("kein Haus" = no house); none means "the"
+    const artLink = linksTo(i, 'modifier').find((l) => isArticle(syn, wordAt(l.from)));
+    if (artLink) used.add(artLink.from);
+    const artGloss = artLink ? cleanGloss(primaryGloss(wordAt(artLink.from)!)).toLowerCase() : undefined;
+    const mods = linksTo(i, 'modifier').filter((l) => !absPtcp.has(l.from) && !asPredicate.has(l.from) && l.from !== artLink?.from).map((l) => {
       used.add(l.from);
       return adjText(l.from);
     });
@@ -583,7 +587,10 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
     const detMods = pronMods.filter((m) => !selfMods.includes(m));
     const quant = mods.filter((m) => /^(all|both|half)$/.test(m));
     const otherMods = mods.filter((m) => !pronMods.includes(m) && !quant.includes(m) && !after.some((a) => a === m || a.startsWith(m + ' ')));
-    let s = [...quant, det ?? (detMods.length ? detMods.join(' ') : proper ? '' : 'the'), ...otherMods, noun, ...selfMods].filter(Boolean).join(' ');
+    const artWord = artGloss === undefined ? undefined : /^(a|an)$/.test(artGloss) ? (plural ? '' : 'a') : artGloss === 'no' ? 'no' : /^(some)$/.test(artGloss) ? 'some' : 'the';
+    let s = [...quant, det ?? (detMods.length ? detMods.join(' ') : proper ? '' : (artWord ?? 'the')), ...otherMods, noun, ...selfMods].filter(Boolean).join(' ');
+    // "a apple" → "an apple"
+    s = s.replace(/^((?:all |both )?)a ([aeiou])/i, '$1an $2');
     if (after.length) s += after.some((a) => /^(having|about)\b/.test(a)) ? `, ${after.join(', ')},` : ` ${after.join(' ')}`;
     if (owners.length) s += ' of ' + owners.join(' and ');
     // A relative clause follows its noun: "the mother whom the father praises".
@@ -1598,7 +1605,9 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
       pairWord = 'not';
       continue;
     }
-    if (AUX.has(w) && !verbSeen) {
+    // "has a dog": "have" with no verb after it is the verb itself
+    const haveMain = ['have', 'has', 'had'].includes(w) && t.lex.some((l) => l.kind === 'verb') && !toks.slice(i + 1).some((x, k) => (x.lex.some((l) => l.kind === 'verb' && (l.form === 'pp' || l.form === 'past')) || x.text === 'to' || x.text === 'been') && toks.slice(i + 1, i + 1 + k).every((y) => !y.punct));
+    if (AUX.has(w) && !verbSeen && !haveMain) {
       // "to" before a verb is an infinitive marker; otherwise a preposition
       if (w === 'to' && !toks[i + 1]?.lex.some((l) => l.kind === 'verb')) {
         prep = 'to';
@@ -2328,6 +2337,15 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
       else if (n.pronWord?.kind === 'demonstrative' || n.pronWord?.kind === 'indefinite') p.bundle = { ...genderValue(/^some(one|body)$/.test(n.text) ? 'm' : 'n'), ...p.bundle };
       else if (n.pronWord?.kind === 'question') p.bundle = { ...genderValue(n.text === 'what' ? 'n' : 'm'), ...p.bundle };
       if (n.pronMods?.length) p.modifiers = n.pronMods.map((id) => ({ wordId: id }));
+      // "the boy", "a dog": the language's own article, when it has them (a name or a pronoun takes none)
+      if (syn.posMap.article && !n.pronoun && !n.pronWord && !pronounPos(lang).some((pp) => pp.id === w.posId) && !/^[A-Z]/.test(primaryGloss(w))) {
+        const det = n.text.match(/^(the|a|an)\b/i)?.[1]?.toLowerCase();
+        const g = det === 'an' ? 'a' : det;
+        const arts = g ? lang.words.filter((x) => x.posId === syn.posMap.article && x.meanings.some((m) => cleanGloss(m.gloss).toLowerCase() === g)) : [];
+        // two words for "a" (English a / an): the one written as the English has it
+        const art = arts.find((x) => spell(x.lemma, lang.orthography).toLowerCase() === det) ?? arts[0];
+        if (art && !p.modifiers?.some((m) => ctx.byId.get(m.wordId)?.posId === syn.posMap.article)) p.modifiers = [{ wordId: art.id }, ...(p.modifiers ?? [])];
+      }
       // "the good boy": its adjectives, agreeing with it
       if (n.adjIds?.length) p.modifiers = [...(p.modifiers ?? []), ...n.adjIds.map((id) => ({ wordId: id, ...(n.supIds?.includes(id) ? { bundle: supBundle } : {}) }))];
       // the participle's own object or doer ("praising the boy", "praised by the boy")
@@ -2348,7 +2366,7 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
     else if (syn.roleMarking.indirect && Object.keys(syn.roleMarking.indirect).length) {
       if (objs.length === 2) objs[0].rel = 'indirect';
       for (const x of ec.nouns) if (x.rel === 'to' && personLike(x)) x.rel = 'indirect';
-    }
+    } else if (objs.length === 2) objs[0].rel = 'indirect'; // no cases: the recipient by its place ("gives the child an apple")
     // "the boy and the man": a noun joined by "and" goes with the one before it
     let lastPhrase: PhraseSpec | undefined;
     const joinTo = (n: EnglishNoun, p: PhraseSpec | undefined) => {
