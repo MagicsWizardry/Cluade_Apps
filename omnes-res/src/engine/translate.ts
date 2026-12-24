@@ -1911,7 +1911,8 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
         // the command form of "be", spoken to "you"
         const cmd = posBundles(lang, verbPos).find((b) => {
           const f = verbFeatures(lang, b, beW);
-          return f.mood === 'imperative' && f.person === 2 && !f.plural && f.voice === 'active';
+          // a command form may have no person or voice of its own (switched off): that fits too
+          return f.mood === 'imperative' && (f.person === undefined || f.person === 2) && !f.plural && verbFeatures(lang, b).voice !== 'passive';
         });
         spec.verb = { wordId: beW.id, bundle: cmd ?? {} };
         spec.predicate = { wordId: ptcp.id };

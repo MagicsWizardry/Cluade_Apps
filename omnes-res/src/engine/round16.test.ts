@@ -194,3 +194,19 @@ describe('fixes after testing on the live Teles grammar', () => {
     expect(back('openoae rit?')).toBe('What is?');
   });
 });
+
+describe('after the second Teles test', () => {
+  // the command form with person and voice switched off, as in Teles
+  const T = liveLike();
+  const vp = T.grammar.partsOfSpeech.find((p) => p.id === 'v')!;
+  vp.switchOffs = [...(vp.switchOffs ?? []), { id: 'imp', when: { mood: ['imp'] }, off: ['person', 'voice'] }];
+  it('“Be praised!” builds when the command form has no person or voice', () => {
+    expect(englishToConlang(T, 'Be praised!')).toMatchObject({ text: 'Larito ris!', missing: [] });
+    expect(englishToConlang(T, 'Boy, be praised!').text).toBe('Kor, larito ris!');
+    expect(englishToConlang(T, 'Do not be praised!').text).toBe('Larito ris ler!');
+  });
+  it('an absolute phrase with a passive participle needs no comma (its noun isn’t the doer)', () => {
+    for (const s of ['matere laritae kor kakt.', 'kor matere laritae kakt.', 'matere laritae, kor kakt.']) expect(renderEnglish(T, checkSentence(T, s))).toBe('The mother having been praised, the boy sings.');
+    expect(renderEnglish(T, checkSentence(T, 'mater kore larita gert.'))).toBe('The mother, having been praised by the boy, runs.');
+  });
+});

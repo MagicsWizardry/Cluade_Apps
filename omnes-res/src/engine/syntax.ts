@@ -1301,8 +1301,10 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
       return !!c && valueMeans(c, vid) === 'passive';
     });
     if (pp && ag?.case && !vPassive) {
-      const n = ch.find((c) => c.kind === 'noun' && Math.abs(c.tok - pp.tok) === 1 && matches(c.bundle, ag.case!));
-      const l = n && links.find((x) => x.from === n.tok && v && x.to === v.tok);
+      // not the participle's own noun (an absolute phrase in the same case: "tarat lararut tiri kakun"), nor one it agrees with
+      const own = links.find((x) => x.from === pp.tok && x.type === 'modifier')?.to;
+      const n = ch.find((c) => c.kind === 'noun' && c.tok !== own && Math.abs(c.tok - pp.tok) === 1 && matches(c.bundle, ag.case!) && !links.some((x) => x.from === c.tok && x.type === 'absolute'));
+      const l = n && links.find((x) => x.from === n.tok && v && x.to === v.tok && x.type !== 'absolute');
       if (n && l) {
         l.to = pp.tok;
         l.type = 'agent';
