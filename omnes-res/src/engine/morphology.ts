@@ -47,6 +47,8 @@ export interface FormResult {
   gap?: string;
   steps: HistoryStep[];
   errors: string[];
+  /** other right forms for the same cell ("consili" beside "consilii"), written "a / b" in the form; the first is used when building */
+  alternatives?: string[];
 }
 
 // ------------------------------------------------------------------ bundles
@@ -601,14 +603,17 @@ export function inflect(lang: LanguageDoc, w: Word, b: Bundle, ctx?: LemmaContex
   if (gap) return { ipa: '', regular, morphemes: morphs, overridden: false, missing: true, gap: gapMessage(lang, pos, gap.values), steps, errors };
   if (ov !== undefined) {
     const all = bundleLabel(lang, full);
+    // "consilii / consili": two right forms; the first is the one built
+    const [first, ...alts] = ov.split('/').map((x) => x.trim());
     return {
-      ipa: ov,
+      ipa: first,
       regular,
-      morphemes: [{ segs: segment(ov, inv), gloss: primaryGloss(w) + (all ? '.' + all : ''), kind: 'stem' }],
+      morphemes: [{ segs: segment(first, inv), gloss: primaryGloss(w) + (all ? '.' + all : ''), kind: 'stem' }],
       overridden: true,
-      missing: ov === '',
+      missing: first === '',
       steps: [],
       errors,
+      ...(alts.filter(Boolean).length ? { alternatives: alts.filter(Boolean) } : {}),
     };
   }
   return { ipa: regular, regular, morphemes: morphs, overridden: false, missing: false, steps, errors };

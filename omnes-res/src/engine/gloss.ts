@@ -53,6 +53,7 @@ export function formIndex(lang: LanguageDoc): FormIndex {
         continue;
       }
       add({ wordId: w.id, ipa: c.form.ipa, bundle: c.bundle, key: c.key, morphemes: c.form.morphemes });
+      for (const alt of c.form.alternatives ?? []) add({ wordId: w.id, ipa: alt, bundle: c.bundle, key: c.key, morphemes: c.form.morphemes });
     }
     if (!w.participleOf && !cells.some((c) => c.form.ipa === lemma))
       add({ wordId: w.id, ipa: lemma, bundle: null, key: '', morphemes: [{ segs: segment(lemma, inv), gloss: primaryGloss(w), kind: 'stem' }] });

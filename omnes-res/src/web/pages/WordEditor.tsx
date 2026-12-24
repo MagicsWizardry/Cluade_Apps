@@ -273,6 +273,9 @@ const TAG_COLORS = ['#5b5bd6', '#2f8f5b', '#b4690e', '#c2362f', '#0e7c86', '#8a3
 function OverrideModal({ word, cell, onClose }: { word: Word; cell: { key: string; bundle: Bundle; form: FormResult }; onClose: () => void }) {
   const lang = useLang();
   const [v, setV] = useState(cell.form.overridden ? cell.form.ipa : cell.form.regular);
+  // another right form for the same cell ("consili" beside "consilii"): recognised too, never built
+  const [alts, setAlts] = useState<string[]>(cell.form.alternatives ?? []);
+  const withAlts = (x: string) => [x, ...alts.filter((a) => a.trim())].join(' / ');
   const set = (val: string | null) => {
     update((d) => {
       const w = d.words.find((x) => x.id === word.id)!;
@@ -296,7 +299,7 @@ function OverrideModal({ word, cell, onClose }: { word: Word; cell: { key: strin
           <button className="btn" onClick={() => set('')}>
             Form doesn’t exist
           </button>
-          <button className="btn primary" onClick={() => set(v)} disabled={v === cell.form.regular && !cell.form.overridden}>
+          <button className="btn primary" onClick={() => set(withAlts(v))} disabled={v === cell.form.regular && !cell.form.overridden && !alts.some((a) => a.trim())}>
             Save as irregular
           </button>
         </>
@@ -316,8 +319,16 @@ function OverrideModal({ word, cell, onClose }: { word: Word; cell: { key: strin
           </div>
         )}
         <Field label="Irregular form">
-          <SoundInput value={v} onChange={setV} autoFocus onEnter={() => set(v)} />
+          <SoundInput value={v} onChange={setV} autoFocus onEnter={() => set(withAlts(v))} />
         </Field>
+        {alts.map((a, i) => (
+          <Field key={i} label={`Also right (${i + 1})`} hint="Recognised when reading; the form above is the one built.">
+            <SoundInput value={a} onChange={(x) => setAlts(alts.map((y, j) => (j === i ? x : y)))} />
+          </Field>
+        ))}
+        <button className="btn sm" onClick={() => setAlts([...alts, ''])}>
+          Add another right form
+        </button>
       </div>
     </Modal>
   );

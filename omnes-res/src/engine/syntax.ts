@@ -1620,6 +1620,9 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
   const isVerbTok = (i: number) => wordsAt(i).some((w) => wordKind(syn, w) === 'verb');
   // "Tara, tiri gerin" (singular verb): not a list of subjects; the first is who is spoken to
   const numberOf = (b: Bundle | null | undefined) => Object.entries(b ?? {}).map(([cid, vid]) => lang.grammar.categories.find((c) => c.id === cid)?.values.find((x) => x.id === vid)).find((x) => x && (/^(singular|plural)/i.test(x.name) || /^(SG|PL)$/i.test(x.abbr)));
+  // a case key that is the vocative ("Amice, puer cantat": who is called, never one of a list)
+  const vocIds = new Set(lang.grammar.categories.flatMap((c) => c.values.filter((x) => /^vocative/i.test(x.name)).map((x) => x.id)));
+  const vocKey = (k: string) => k.split('|').some((x) => vocIds.has(x));
   const singularVerbFor = (i: number) => {
     const subjCase = syn.roleMarking.subject ?? {};
     const inSubj = Object.keys(subjCase).length > 0 && toks[i].readings.some((e) => e.bundle && Object.entries(subjCase).every(([c, x]) => e.bundle![c] === x));
@@ -1630,7 +1633,8 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
       k++;
     }
     if (k >= toks.length) return false;
-    const ns = toks[k].readings.map((e) => numberOf(e.bundle)).filter(Boolean);
+    const verbReadings = toks[k].readings.filter((e) => { const w = ctx.byId.get(e.wordId); return !!w && !w.participleOf && wordKind(syn, w) === 'verb'; });
+    const ns = verbReadings.map((e) => numberOf(e.bundle)).filter(Boolean);
     return ns.length > 0 && ns.every((x) => /^(singular|SG)/i.test(x!.name) || /^SG$/i.test(x!.abbr));
   };
   const infB = infinitiveBundle(lang, syn);
@@ -1767,7 +1771,7 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
         endRel(-1);
       } else if (comma && nx >= 0 && wordsAt(nx).some((w) => w.special === 'relative')) {
         // the comma before a relative clause doesn't end the clause it belongs to
-      } else if (comma && nx >= 0 && !isVerbTok(i) && !isVerbTok(nx) && nounCases(i).size && [...nounCases(nx)].some((k) => nounCases(i).has(k)) && !toks[i].readings.some((e) => wordsAt(i).some((w) => w.participleOf)) && !singularVerbFor(i)) {
+      } else if (comma && nx >= 0 && !isVerbTok(i) && !isVerbTok(nx) && nounCases(i).size && [...nounCases(nx)].some((k) => nounCases(i).has(k) && !vocKey(k)) && !toks[i].readings.some((e) => wordsAt(i).some((w) => w.participleOf)) && !singularVerbFor(i)) {
         // "lingua, institutis, legibus": nouns in the same case with commas between are one list
         coord.set(nx, i);
       } else {
@@ -1941,6 +1945,18 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
       const dropBe = (syn.copulaDrop ?? 'never') !== 'never' && (b.ch.some((c) => c.kind === 'adjective') || (nouns.length === 2 && caseIds.every((c) => nouns[0].bundle[c] === nouns[1].bundle[c])));
       const absolute = b.ch.some((c) => c.word.participleOf) || clause.toks.some((k) => links.some((l) => l.from === k && l.type === 'absolute'));
       const fine = !clause.toks.length || clause.kind === 'absolute' || absolute || calling || comparison || sharesVerb || repeated || dropBe || !ends || (exclaim && words <= 2) || b.ch.every((c) => c.kind !== 'noun');
+      // "Tara, tiri gerin": calling someone with the subject's form when the language has a vocative ("Tar")
+      if (calling && !hasVerb) {
+        const vocCat = lang.grammar.categories.find((c) => c.values.some((x) => /^vocative/i.test(x.name)));
+        const vocV = vocCat?.values.find((x) => /^vocative/i.test(x.name));
+        for (const n of callNouns) {
+          if (!vocCat || !vocV || isVoc(n) || !(vocCat.id in n.bundle)) continue;
+          const vf = inflect(lang, n.word, { ...n.bundle, [vocCat.id]: vocV.id }, ctx);
+          if (vf.missing || !vf.ipa || vf.ipa === n.entry.ipa) continue;
+          const sp = spell(vf.ipa, lang.orthography);
+          issues.push({ severity: 'note', token: n.tok, message: `“${spell(n.entry.ipa, lang.orthography)}” calls someone; ${lang.name} calls with the vocative “${sp}”.`, suggestion: sp });
+        }
+      }
       if (!hasVerb && !fine) issues.push({ severity: 'warning', token: clause.toks[0], message: `No verb in “${clause.toks.map((k) => toks[k].text).join(' ')}”.` });
       const v0 = b.ch.find((c) => b.roles.get(c.tok) === 'verb');
       if (v0 && !clause.kind) {
