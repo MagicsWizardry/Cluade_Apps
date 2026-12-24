@@ -15,7 +15,7 @@ import { checkSentence, existentialMode, hortativeForm, linkingOf, passiveAgent,
 import { spell } from './orthography';
 import { casePrep, valueMeans } from './casemeaning';
 import { notForTranslation, usableFirst } from './tags';
-import type { Bundle, Category, EnglishMeans, ID, LanguageDoc, Word } from './types';
+import type { Bundle, Category, EnglishMeans, ID, LanguageDoc, Syntax, Word } from './types';
 
 // ------------------------------------------------------------ what forms mean
 
@@ -43,6 +43,19 @@ function numberPerson(c: Category, valueId: ID): { plural?: boolean; person?: 1 
     out.plural = a.endsWith('PL');
   }
   return out;
+}
+
+/** The tense value English's plain past builds: the setting, else a value meaning past, else the perfect when the
+ * language has a perfect and an imperfect but no past. */
+export function englishPastValue(lang: LanguageDoc, syn: Syntax): Bundle | undefined {
+  if (syn.englishPast && Object.keys(syn.englishPast).length) return syn.englishPast;
+  for (const c of lang.grammar.categories) {
+    const past = c.values.find((x) => valueMeans(c, x.id) === 'past');
+    if (past) return undefined;
+    const prf = c.values.find((x) => valueMeans(c, x.id) === 'perfect');
+    if (prf && c.values.some((x) => valueMeans(c, x.id) === 'imperfect')) return { [c.id]: prf.id };
+  }
+  return undefined;
 }
 
 /** What a verb form means in English, from the meanings of its values. */
@@ -2118,13 +2131,18 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
     // the verb form whose English meaning is closest
     let best: Bundle = {};
     let bestScore = -1;
+    const pastPick = englishPastValue(lang, syn);
     for (const b of posBundles(lang, verbPos)) {
       const vw = ctx.byId.get(vId);
       const f = verbFeatures(lang, b, vw);
       // a deponent verb uses its passive forms
       const depBonus = vw?.deponent && verbFeatures(lang, b).voice === 'passive' && f.voice === 'active' ? 1 : 0;
+      // "made": the plain past builds the form the language names for it (the perfect when it has a perfect and an imperfect)
+      const pastBonus = pastPick && want.tense === 'past' && want.aspect === 'simple' && Object.entries(pastPick).every(([c, x]) => b[c] === x) ? 8 : 0;
+      // "has seen", "had seen": with no perfect of its own the language's past (or perfect) stands in, never the present
+      const perfectMiss = want.aspect === 'perfect' && f.tense === 'present' && f.aspect === 'simple' ? -6 : 0;
       const score =
-        depBonus +
+        depBonus + pastBonus + perfectMiss +
         (f.tense === want.tense ? 4 : 0) + (f.aspect === want.aspect ? 3 : 0) + (f.mood === want.mood ? 3 : 0) + (f.voice === want.voice ? 2 : 0) + (f.person === undefined || f.person === want.person ? 1 : 0) + (f.plural === undefined || f.plural === want.plural ? 1 : 0);
       if (score > bestScore) {
         bestScore = score;

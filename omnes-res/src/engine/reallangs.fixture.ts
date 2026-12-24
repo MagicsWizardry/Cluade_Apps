@@ -424,7 +424,7 @@ export function latinCases(): LanguageDoc {
         id: 'sum', lemma: 'esse', pos: 'v', gloss: 'be', valency: 'intransitive',
         forms: v3([
           ['sum', 'ind,tense=prs,voice=act,person=1,number=sg'], ['est', 'ind,tense=prs,voice=act,person=3,number=sg'], ['sunt', 'ind,tense=prs,voice=act,person=3,number=pl'],
-          ['eram', 'ind,tense=impf,voice=act,person=1,number=sg'], ['erat', 'ind,tense=impf,voice=act,person=3,number=sg'], ['esse', 'inf,tense=prs,voice=act'],
+          ['eram', 'ind,tense=impf,voice=act,person=1,number=sg'], ['fui', 'ind,tense=perf,voice=act,person=1,number=sg'], ['fuit', 'ind,tense=perf,voice=act,person=3,number=sg'], ['erat', 'ind,tense=impf,voice=act,person=3,number=sg'], ['esse', 'inf,tense=prs,voice=act'],
         ]),
       },
       { id: 'scriptus', lemma: 'scriptus', pos: 'a', gloss: 'written', forms: adj5('scriptus scripti scripto scriptum scripto scripti scriptorum scriptis scriptos scriptis', 'scripta scriptae scriptae scriptam scripta scriptae scriptarum scriptis scriptas scriptis').map(([f, c]) => [f, c + ',deg=pos'] as [string, string]) },

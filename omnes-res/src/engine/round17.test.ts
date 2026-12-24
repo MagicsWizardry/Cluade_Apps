@@ -140,7 +140,8 @@ describe('1.12.0 B7: become, remain, make someone something', () => {
   it('and are built that way', () => {
     expect(englishToConlang(La, 'Marcus remains king.').text).toBe('Marcus rex manet.');
     expect(englishToConlang(La, 'The Romans made Marcus consul.').text).toMatch(/^Romani marcum consulem /);
-    expect(englishToConlang(La, 'I was king.').text).toBe('Rex eram.');
+    // the plain past builds the perfect when there's a perfect and an imperfect
+    expect(englishToConlang(La, 'I was king.').text).toBe('Rex fui.');
   });
 });
 

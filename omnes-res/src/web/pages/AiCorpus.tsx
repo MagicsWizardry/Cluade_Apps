@@ -5,7 +5,7 @@ import { desktop } from '../desktop';
 import { modelSettingChanged } from '../autocat';
 import { Draft } from 'immer';
 import {
-  approvedPairs, checkSentence, coverage, existentialMode, hortativeForm, passiveAgent, unrealForms, bundleLabel, defaultGeneratorSettings, exportPairs, generatePairs, guessSyntax, orderRule, posCategories, primaryGloss, resolveSyntax, spell, toJsonl, trainingExport,
+  approvedPairs, checkSentence, coverage, existentialMode, englishPastValue, valueMeans, hortativeForm, passiveAgent, unrealForms, bundleLabel, defaultGeneratorSettings, exportPairs, generatePairs, guessSyntax, orderRule, posCategories, primaryGloss, resolveSyntax, spell, toJsonl, trainingExport,
   type ClauseRole, type OrderStrength, type GeneratorSettings, type LanguageDoc, type SentencePair, type Syntax,
 } from '../../engine';
 import { api, ApiError } from '../api';
@@ -929,6 +929,23 @@ function SpecialForms({ lang, syn, edit }: { lang: LanguageDoc; syn: ReturnType<
             <option value="">as the grammar suggests</option>
             <option value="beFirst">“to be” first in its clause</option>
             <option value="none">not marked</option>
+          </select>
+        </Field>
+        <Field label="English plain past (“made”) builds" hint={`Now: ${(() => { const b = englishPastValue(lang, syn); return b ? bundleLabel(lang, b) : 'the value meaning past'; })()}. With a perfect and an imperfect and no past, the perfect.`}>
+          <select
+            className="input sm"
+            aria-label="English past builds"
+            value={syn.englishPast ? Object.entries(syn.englishPast).map(([c, v]) => `${c}=${v}`).join(',') : ''}
+            onChange={(e) => edit((s) => void (e.target.value ? (s.englishPast = Object.fromEntries([e.target.value.split('=') as [string, string]])) : delete s.englishPast))}
+          >
+            <option value="">as the grammar suggests</option>
+            {lang.grammar.categories
+              .filter((c) => c.values.some((v) => ['past', 'perfect', 'imperfect', 'pluperfect'].includes(valueMeans(c, v.id) ?? '')))
+              .flatMap((c) => c.values.map((v) => (
+                <option key={c.id + v.id} value={`${c.id}=${v.id}`}>
+                  {c.name}: {v.name}
+                </option>
+              )))}
           </select>
         </Field>
         <Field label="“To be” left out (“the boy good” = the boy is good)" hint="When it’s left out, a noun with an adjective or a second noun, and no verb, reads as “… is …”, with no “No verb” warning.">

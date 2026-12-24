@@ -355,6 +355,9 @@ export interface Syntax {
   joinerPosition?: 'start' | 'end';
   /** How "than" is marked in comparisons. */
   comparison?: ComparisonRule;
+  /** Which form English's plain past ("made") builds: a tense value. Unset: the value meaning past, else the
+   * perfect when there is both a perfect and an imperfect (Latin "fecit"). */
+  englishPast?: Record<ID, ID>;
   /** "To be" left out: never (default), in the present ("tiri peni" = the boy is good), or always. */
   copulaDrop?: 'never' | 'present' | 'always';
   /** "There is a boy in the house": "to be" first in its clause (beFirst), or not marked (none).
