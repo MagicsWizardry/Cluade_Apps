@@ -10,7 +10,7 @@
 import { englishBases } from './vocab';
 import { PAST, PAST_PARTICIPLE, PLURALS } from './english';
 import { englishIng, englishPast, englishPastParticiple, englishPlural, englishThird, IRREGULAR_VERBS, pastIsBase } from './englishforms';
-import { bundleLabel, lemmaContext, participleDef, posBundles, posCategories, primaryGloss } from './morphology';
+import { bundleLabel, fixedValues, lemmaContext, participleDef, posBundles, posCategories, primaryGloss } from './morphology';
 import { checkSentence, absoluteCase, deponentIn, isCopula, pronounPos, buildClause, coordinates, resolveSyntax, wordKind, type CheckResult, type ClauseSpec, type PhraseSpec, type ResolvedSyntax, type SentenceIssue } from './syntax';
 import { spell } from './orthography';
 import { casePrep, valueMeans } from './casemeaning';
@@ -306,7 +306,7 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
     if (!vw || !isCopula(vw) || r.links.some((x) => x.to === l.to && x.type === 'object')) continue;
     for (const m of r.links.filter((x) => x.to === l.from && x.type === 'modifier')) {
       const mw = wordAt(m.from);
-      if (mw && !mw.participleOf) asPredicate.add(m.from);
+      if (mw && !mw.participleOf && !isPronoun(mw)) asPredicate.add(m.from);
     }
   }
 
@@ -726,6 +726,12 @@ export interface EnglishNoun {
   /** subject, object, or the preposition before it */
   rel: string;
   pronoun?: { person: 1 | 2 | 3; plural: boolean };
+  /** a pronoun word with no person: this / that, someone, himself (self), who? (question), or the relative word */
+  pronWord?: { wordId: ID; kind: 'demonstrative' | 'reflexive' | 'indefinite' | 'question' | 'relative' };
+  /** "this girl", "his own house": pronoun words describing the noun */
+  pronMods?: ID[];
+  /** "the girl who runs": a relative clause on this noun, and the relative word's place in it */
+  relative?: { reading: EnglishClauseReading; role: string };
   /** "my", "his"…: who owns it */
   owner?: { text: string; pronoun: { person: 1 | 2 | 3; plural: boolean } };
 }
@@ -808,6 +814,13 @@ export function formEnglish(lang: LanguageDoc, wordId: string, b: Bundle, asObje
 export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseReading[] {
   const syn = resolveSyntax(lang);
   const lex = lexicon(lang, syn);
+  // the language's pronoun words, by their English: this, that, own, self, someone, something; relative and question words
+  const pronSet = new Set(pronounPos(lang).map((p) => p.id));
+  const pronByGloss = (g: string) => lang.words.find((x) => pronSet.has(x.posId) && !x.special && x.meanings.some((m) => cleanGloss(m.gloss).toLowerCase() === g));
+  const relWord = lang.words.find((x) => x.special === 'relative');
+  const qWord = lang.words.find((x) => x.special === 'question');
+  const question = /\?\s*["”»]?\s*$/.test(english);
+  let pendingMods: ID[] = [];
   const raw = english
     .toLowerCase()
     .replace(/n't\b/g, ' not')
@@ -928,10 +941,63 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
       continue;
     }
     const w = t.text;
-    // "that"/"who"/"which" after a noun: a relative clause
-    if (['who', 'whom', 'which'].includes(w) || (w === 'that' && lastNoun && verbSeen)) {
-      flush();
-      cur.joiner = w;
+    // "that"/"who"/"which" after a noun: a relative clause, read on its own and hung on the noun
+    const afterNoun = !!lastNoun && cur.nouns[cur.nouns.length - 1] === lastNoun && (toks[i - 1]?.lex.some((l) => l.kind === 'noun') || PRON[toks[i - 1]?.text ?? ''] || !!lastNoun.pronWord || (!!prep && toks[i - 2]?.lex.some((l) => l.kind === 'noun')));
+    if (relWord && (['who', 'whom', 'which', 'whose'].includes(w) || (w === 'that' && toks[i + 1]?.lex.some((l) => l.kind === 'verb'))) && afterNoun) {
+      // its words: up to a comma, or up to the main clause's verb when that hasn't come yet
+      let end = i + 1;
+      let relVerb = false;
+      for (; end < toks.length; end++) {
+        const x = toks[end];
+        if (x.punct && /[,;:.!?]/.test(x.text)) break;
+        const isV = x.lex.some((l) => l.kind === 'verb') && !(x.lex.some((l) => l.kind === 'noun') && DET.has(toks[end - 1]?.text ?? ''));
+        if (isV) {
+          if (relVerb && !verbSeen) break;
+          relVerb = true;
+        }
+      }
+      const role = prep ? prep : w === 'whom' ? 'object' : w === 'whose' ? 'possessor' : toks[i + 1]?.lex.some((l) => l.kind === 'verb') || AUX.has(toks[i + 1]?.text ?? '') ? 'subject' : 'object';
+      const head = lastNoun!;
+      // "with whom": the preposition was the relative word's, not a noun's
+      if (prep) prep = undefined;
+      const inner = readEnglish(lang, toks.slice(i + 1, end).map((x) => x.text).join(' '))[0];
+      if (inner) head.relative = { reading: inner, role };
+      i = end - 1;
+      if (toks[end]?.text === ',' && !verbSeen) i = end; // the comma closing it isn't the main clause's
+      continue;
+    }
+    // question words: "Who runs?", "Whom does the boy see?"
+    if (qWord && ['who', 'whom', 'what'].includes(w) && (question || i === 0)) {
+      const next = toks[i + 1];
+      const asSubject = w !== 'whom' && !!next?.lex.some((l) => l.kind === 'verb') && !AUX.has(next.text);
+      const n: EnglishNoun = { wordIds: [qWord.id], text: w, plural: false, rel: prep ?? (asSubject ? 'subject' : w === 'who' && next && !AUX.has(next.text) ? 'subject' : verbSeen || !asSubject ? 'object' : 'subject'), pronWord: { wordId: qWord.id, kind: 'question' } };
+      cur.nouns.push(n);
+      lastNoun = n;
+      prep = undefined;
+      continue;
+    }
+    // this / that / these / those, own: before a noun they describe it; alone they are pronouns
+    const demo = /^(this|these)$/.test(w) ? pronByGloss('this') : /^(that|those)$/.test(w) ? pronByGloss('that') : w === 'own' ? pronByGloss('own') : undefined;
+    const nextIsNoun = !!toks[i + 1]?.lex.some((l) => l.kind === 'noun' || l.kind === 'adj') || toks[i + 1]?.text === 'own';
+    if (demo && (w !== 'that' || !toks[i + 1] || nextIsNoun || toks[i + 1]?.punct)) {
+      if (nextIsNoun || w === 'own') pendingMods.push(demo.id);
+      else {
+        const n: EnglishNoun = { wordIds: [demo.id], text: w, plural: /^(these|those)$/.test(w), rel: prep ?? (verbSeen ? 'object' : 'subject'), pronWord: { wordId: demo.id, kind: 'demonstrative' } };
+        cur.nouns.push(n);
+        lastNoun = n;
+        prep = undefined;
+      }
+      continue;
+    }
+    // himself, myself…: the reflexive; someone, something
+    const refl = /^(myself|yourself|himself|herself|itself|ourselves|yourselves|themselves|oneself)$/.test(w) ? pronByGloss('self') : undefined;
+    const indef = /^(someone|somebody)$/.test(w) ? pronByGloss('someone') : w === 'something' ? pronByGloss('something') : undefined;
+    if (refl || indef) {
+      const pw = (refl ?? indef)!;
+      const n: EnglishNoun = { wordIds: [pw.id], text: w, plural: /selves$/.test(w), rel: prep ?? (verbSeen ? 'object' : 'subject'), pronWord: { wordId: pw.id, kind: refl ? 'reflexive' : 'indefinite' } };
+      cur.nouns.push(n);
+      lastNoun = n;
+      prep = undefined;
       continue;
     }
     const j = !t.lex.some((l) => l.kind === 'noun' || l.kind === 'verb') ? isJoin(i) : null;
@@ -1043,6 +1109,10 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
     }
     if (nouns.length) {
       const n: EnglishNoun = { wordIds: [...new Set(nouns.map((x) => x.wordId!))], text: [prep, det, t.text].filter(Boolean).join(' '), plural: nouns.every((x) => x.plural), rel: prep ?? (verbSeen ? 'object' : 'subject') };
+      if (pendingMods.length) {
+        n.pronMods = pendingMods;
+        pendingMods = [];
+      }
       const ownerWord = det.split(' ')[0];
       const POSS: Record<string, { person: 1 | 2 | 3; plural: boolean }> = { my: { person: 1, plural: false }, your: { person: 2, plural: false }, his: { person: 3, plural: false }, her: { person: 3, plural: false }, its: { person: 3, plural: false }, our: { person: 1, plural: true }, their: { person: 3, plural: true } };
       if (POSS[ownerWord]) n.owner = { text: ownerWord, pronoun: POSS[ownerWord] };
@@ -1335,8 +1405,25 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
   // The clause it becomes is worked out first, then hung on its main clause.
   const embeddedIn = new Map<EnglishClauseReading, EnglishClauseReading>();
   const work: EnglishClauseReading[] = [];
+  // relative clauses ("the girl who runs"): built first, then put after their noun
+  const relOf = new Map<EnglishClauseReading, { head: EnglishNoun; role: string; outer: EnglishClauseReading }>();
+  const relText = new Map<EnglishNoun, string>();
+  const relWordE = lang.words.find((w) => w.special === 'relative');
+  const addRelatives = (ec: EnglishClauseReading) => {
+    for (const n of ec.nouns) {
+      if (!n.relative) continue;
+      addRelatives(n.relative.reading);
+      if (!relWordE) {
+        missing.push(n.relative.role === 'possessor' ? 'whose' : 'who');
+        continue;
+      }
+      relOf.set(n.relative.reading, { head: n, role: n.relative.role, outer: ec });
+      work.push(n.relative.reading);
+    }
+  };
   for (let k = 0; k < E.length; k++) {
     const ec = E[k];
+    addRelatives(ec);
     const vw = ec.verb?.wordIds[0] ? ctx.byId.get(ec.verb.wordIds[0]) : undefined;
     if (ec.infinitive) {
       const inf: EnglishClauseReading = { nouns: ec.infinitive.nouns, unknown: [], verb: { wordIds: ec.infinitive.wordIds, text: ec.infinitive.text, features: { tense: 'present' }, negative: false } };
@@ -1398,7 +1485,7 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
     const subjE = ec.nouns.find((n) => n.rel === 'subject');
     // a command: no subject and the plain verb ("Sing!", "Don't praise the mother!"), spoken to "you"
     const vw = ec.verb.text.split(' ');
-    const isCommand = !subjE && !ec.joiner && !embeddedIn.has(ec) && (vw.length === 1 || (vw[0] === 'do' && vw.length === 2));
+    const isCommand = !subjE && !ec.joiner && !embeddedIn.has(ec) && !relOf.has(ec) && (vw.length === 1 || (vw[0] === 'do' && vw.length === 2));
     const person = subjE?.pronoun?.person ?? (isCommand ? 2 : 3);
     const plural = subjE ? (subjE.pronoun?.plural ?? subjE.plural) : false;
     const want: VerbFeatures = { tense: ec.verb.features.tense ?? 'present', aspect: ec.verb.features.aspect ?? 'simple', mood: ec.verb.features.mood ?? 'indicative', voice: ec.verb.features.voice ?? 'active', person, plural };
@@ -1457,6 +1544,9 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
     // "my house": a word of its own for "my" if there is one, else the pronoun as owner, else say it's missing
     const ownerOf = (n: EnglishNoun, p: PhraseSpec) => {
       if (!n.owner) return;
+      // "his own house": "own" says whose it is (the subject's) by itself
+      const ownW = lang.words.find((x) => x.meanings.some((m) => cleanGloss(m.gloss).toLowerCase() === 'own'));
+      if (ownW && n.pronMods?.includes(ownW.id)) return;
       const own = lang.words.find((w) => !notForTranslation(lang, w) && w.meanings.some((m) => cleanGloss(m.gloss).toLowerCase() === n.owner!.text));
       if (own) {
         p.modifiers = [...(p.modifiers ?? []), { wordId: own.id, bundle: {} }];
@@ -1466,10 +1556,41 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
       if (pp) p.possessor = pp;
       else missing.push(n.owner.text);
     };
+    // a gender value by meaning (m / f / n), for pronoun words
+    const genderValue = (want: 'm' | 'f' | 'n') => {
+      for (const c of lang.grammar.categories) {
+        const v = c.values.find((x) => genderOf(c, x.id) === want);
+        if (v) return { [c.id]: v.id } as Bundle;
+      }
+      return {};
+    };
+    // the subject's gender and number, for "himself" and "his own"
+    const subjectLike = (): Bundle => {
+      const sN = ec.nouns.find((x) => x.rel === 'subject');
+      if (!sN) return {};
+      if (sN.pronoun) {
+        const g = /^(he|him)$/.test(sN.text) ? 'm' : /^(she|her)$/.test(sN.text) ? 'f' : /^it$/.test(sN.text) ? 'n' : undefined;
+        return g ? genderValue(g) : {};
+      }
+      const sw = sN.wordIds[0] ? ctx.byId.get(sN.wordIds[0]) : undefined;
+      return sw ? { ...fixedValues(lang, sw, ctx) } : {};
+    };
     const phrase = (n: EnglishNoun): PhraseSpec | undefined => {
       const w = n.wordIds[0] && ctx.byId.get(n.wordIds[0]);
-      return w ? { wordId: w.id, bundle: numberFor(w, n.plural) } : undefined;
+      if (!w) return undefined;
+      const p: PhraseSpec = { wordId: w.id, bundle: numberFor(w, n.plural) };
+      if (n.pronWord?.kind === 'reflexive') p.bundle = { ...subjectLike(), ...numberFor(w, n.plural || !!ec.nouns.find((x) => x.rel === 'subject')?.plural) };
+      else if (n.pronWord?.kind === 'demonstrative' || n.pronWord?.kind === 'indefinite') p.bundle = { ...genderValue(/^some(one|body)$/.test(n.text) ? 'm' : 'n'), ...p.bundle };
+      if (n.pronMods?.length) p.modifiers = n.pronMods.map((id) => ({ wordId: id }));
+      return p;
     };
+    // "sing her the song": of two objects the first is the indirect one; "to her" / "to the boy" with a person is indirect too
+    const objs = ec.nouns.filter((x) => x.rel === 'object');
+    const personLike = (x: EnglishNoun) => !!x.pronoun || !!x.wordIds.some((id) => ctx.byId.get(id)?.kinds?.includes('person'));
+    if (syn.roleMarking.indirect && Object.keys(syn.roleMarking.indirect).length) {
+      if (objs.length === 2) objs[0].rel = 'indirect';
+      for (const x of ec.nouns) if (x.rel === 'to' && personLike(x)) x.rel = 'indirect';
+    }
     for (const n of ec.nouns) {
       if (n.pronoun) {
         // the language's own pronoun when it has one; a subject may be left to the verb, anything else must be said
@@ -1477,6 +1598,7 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
         if (pp) {
           if (n.rel === 'subject') spec.subject = pp;
           else if (n.rel === 'object') spec.object = pp;
+          else if (n.rel === 'indirect') spec.indirect = pp;
           else {
             const cs = caseFor(n.rel);
             if (cs) spec.obliques!.push({ case: cs, noun: pp });
@@ -1493,6 +1615,7 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
       ownerOf(n, p);
       if (n.rel === 'subject') spec.subject = p;
       else if (n.rel === 'object') spec.object = p;
+      else if (n.rel === 'indirect') spec.indirect = p;
       else if (n.rel === 'than' && syn.comparison && (syn.comparison.wordId || syn.comparison.case)) spec.comparison = p;
       else {
         // a preposition word with this meaning, else a case that means it
@@ -1514,12 +1637,67 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
       if (ib) spec.infinitive = { verb: { wordId: emb.spec.verb.wordId, bundle: ib }, subject: emb.spec.subject, object: emb.spec.object };
       else missing.push(emb.text);
     }
+    // a relative clause's own relative word: it agrees with its noun in gender and number, its case from its role here
+    const relInfo = relOf.get(ec);
+    if (relInfo && relWordE) {
+      const hw = relInfo.head.wordIds[0] ? ctx.byId.get(relInfo.head.wordIds[0]) : undefined;
+      const rp: PhraseSpec = { wordId: relWordE.id, bundle: { ...(hw ? fixedValues(lang, hw, ctx) : {}), ...numberFor(relWordE, relInfo.head.plural) } };
+      const role = relInfo.role;
+      if (role === 'subject') spec.subject = rp;
+      else if (role === 'object') spec.object = rp;
+      else if (role === 'possessor') {
+        const owned = spec.subject ?? spec.object;
+        if (owned) owned.possessor = rp;
+      } else {
+        const adp = lang.words.find((w) => wordKind(syn, w) === 'adposition' && w.meanings.some((m) => m.gloss.trim().toLowerCase() === role));
+        const cs = caseFor(role);
+        if (role === 'to' && syn.roleMarking.indirect) spec.indirect = rp;
+        else if (adp) spec.adpositional!.push({ wordId: adp.id, meaning: adp.meanings.findIndex((m) => m.gloss.trim().toLowerCase() === role), noun: rp });
+        else if (cs) spec.obliques!.push({ case: cs, noun: rp });
+        else missing.push(role);
+      }
+    }
     const b = buildClause(lang, spec);
     if (b.errors.length) {
       missing.push(ec.verb.text);
       continue;
     }
+    // the relative word, a question word (and what it's joined to) stand first in their clause
+    const frontId = relInfo ? relWordE?.id : lang.words.find((w) => w.special === 'question' && b.words.some((x) => x.wordId === w.id))?.id;
+    if (frontId) {
+      const k = b.words.findIndex((x) => x.wordId === frontId);
+      if (k > 0) {
+        // with what belongs to it: its postposition ("werot ti"), or the noun it owns ("werop dom")
+        let to = k + 1;
+        if (b.words[to]?.role === 'adposition') to++;
+        const from = k;
+        const moved = b.words.slice(from, to);
+        b.words = [...moved, ...b.words.slice(0, from), ...b.words.slice(to)];
+        const sp = b.words.map((x) => x.spelling).join(' ');
+        b.text = sp[0].toUpperCase() + sp.slice(1) + b.text.slice(-1);
+      }
+    }
     usedIds.push(...b.words.map((w) => w.wordId));
+    if (relInfo) {
+      const sp = b.words.map((x) => x.spelling).join(' ');
+      relText.set(relInfo.head, sp);
+      glosses.push(b.gloss);
+      continue;
+    }
+    // put each relative clause after its noun (and the words describing it), set off by commas
+    const heads = ec.nouns.filter((n) => relText.has(n));
+    if (heads.length) {
+      const parts = b.words.map((x) => x.spelling);
+      for (const n of heads) {
+        const id = n.wordIds[0];
+        let k = b.words.findIndex((x) => x.wordId === id);
+        if (k < 0) continue;
+        while (b.words[k + 1]?.role === 'modifier') k++;
+        parts[k] = `${parts[k]}, ${relText.get(n)}${k === parts.length - 1 ? '' : ','}`;
+      }
+      const sp = parts.join(' ');
+      b.text = sp[0].toUpperCase() + sp.slice(1) + b.text.slice(-1);
+    }
     const joiner = joinWord;
     const body = b.text.slice(0, -1);
     texts.push(joiner ? `${spell(joiner.lemma, lang.orthography)} ${body[0].toLowerCase()}${body.slice(1)}` : body);
@@ -1527,6 +1705,26 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
   }
   if (!texts.length) return { text: '', gloss: '', missing };
   const t = texts.join(', ');
+  // nothing English vanishes: a word the dictionary has that wasn't used, and isn't a little word English needs, is listed
+  {
+    const lexAll = lexicon(lang, syn);
+    const byWord = new Map<string, Lex[]>();
+    for (const l of lexAll) if (l.words.length === 1) byWord.set(l.words[0], [...(byWord.get(l.words[0]) ?? []), l]);
+    const used = new Set(usedIds);
+    const LITTLE = new Set(['the', 'a', 'an', 'of', 'to', 'not', 'that', 'than', 'and', 'or', 'but', 'my', 'your', 'his', 'her', 'its', 'our', 'their', 'whose', 'who', 'whom', 'which', 'what', ...AUX, ...PREPS, ...Object.keys(PRON)]);
+    const reflexive = /^(myself|yourself|himself|herself|itself|ourselves|yourselves|themselves|oneself)$/;
+    for (const word of english.toLowerCase().replace(/[“”"«»„]/g, ' ').match(/[a-z']+/g) ?? []) {
+      if (LITTLE.has(word) || missing.includes(word) || missing.some((m) => m.split(/\s+/).includes(word))) continue;
+      const ls = byWord.get(word) ?? [];
+      if (reflexive.test(word) || /^(someone|somebody|something|this|these|those|own)$/.test(word)) {
+        const g = reflexive.test(word) ? 'self' : /^some(one|body)$/.test(word) ? 'someone' : word === 'something' ? 'something' : word === 'these' ? 'this' : word === 'those' ? 'that' : word;
+        const pw = lang.words.find((x) => x.meanings.some((m) => cleanGloss(m.gloss).toLowerCase() === g));
+        if (!pw || !used.has(pw.id)) missing.push(word);
+        continue;
+      }
+      if (ls.length && !ls.some((l) => l.wordId && used.has(l.wordId))) missing.push(word);
+    }
+  }
   // a word kept out of translation was the only one for its meaning
   const kept = [...new Set(usedIds)].map((id) => ctx.byId.get(id)).filter((w): w is Word => !!w && notForTranslation(lang, w));
   const notes = kept.map((w) => `Only “${spell(w.lemma, lang.orthography)}” means “${primaryGloss(w)}”, and it’s tagged ${w.tags.map((id) => lang.tags.find((x) => x.id === id && x.noTranslate)?.name).filter(Boolean).join(', ')}.`);

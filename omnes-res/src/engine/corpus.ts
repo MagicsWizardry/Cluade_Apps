@@ -6,7 +6,7 @@
 import { notForTranslation } from './tags';
 import { expandKinds, fits, requirement, type MeaningRole } from './meanings';
 import { englishClause, englishNP, meaningOf, pronoun, sentenceCase, valueMeanings, type EnglishNP, type ValueMeaning } from './english';
-import { lemmaContext, participleDef, posCategories, primaryGloss } from './morphology';
+import { fixedValues, lemmaContext, participleDef, posCategories, primaryGloss } from './morphology';
 import { glossText } from './gloss';
 import { englishPronoun, englishVerb, genderOf, settleWithEnglish, verbFeatures } from './translate';
 import { valueMeans } from './casemeaning';
@@ -60,6 +60,8 @@ interface Pools {
   adverbs: Word[];
   /** the personal pronoun, said as I / me / she… */
   pronoun?: Word;
+  /** pronoun words with no person, by their English: this, that, self, someone, something */
+  pronWords: Partial<Record<'this' | 'that' | 'self' | 'someone' | 'something', Word>>;
   weight: (w: Word) => number;
 }
 
@@ -80,9 +82,11 @@ function pools(lang: LanguageDoc, topicTagIds: ID[]): Pools {
   const pronPos = pronounPos(lang);
   const pronIds = new Set(pronPos.map((x) => x.id));
   const pronoun = by(pronPos.map((x) => x.id)).find((w) => posCategories(lang, pronPos.find((x) => x.id === w.posId)).some((c) => c.values.some((v) => /^[123]/.test(v.abbr) || /^(first|second|third|1st|2nd|3rd)/i.test(v.name))));
+  const pw = (g: string) => by(pronPos.map((x) => x.id)).find((w) => !w.special && w.meanings.some((m) => m.gloss.trim().toLowerCase() === g));
   return {
     nouns: by(syn.posMap.noun).filter((w) => !pronIds.has(w.posId)),
     pronoun,
+    pronWords: { this: pw('this'), that: pw('that'), self: pw('self'), someone: pw('someone'), something: pw('something') },
     intransitive: verbs.filter((v) => v.valency !== 'transitive' && v.valency !== 'ditransitive'),
     transitive: verbs.filter((v) => v.valency !== 'intransitive'),
     adjectives: by(syn.posMap.adjective),
@@ -136,6 +140,14 @@ function makeNP(g: GenCtx, o: { adjChance: number; maxAdj: number; possChance: n
   const ids = [n.id];
   const mods: PhraseSpec[] = [];
   const adjs: string[] = [];
+  // sometimes "this river" / "those birds"
+  let demo: string | undefined;
+  const dw = rng() < 0.5 ? p.pronWords.this : p.pronWords.that;
+  if (dw && rng() < 0.12) {
+    mods.push({ wordId: dw.id });
+    ids.push(dw.id);
+    demo = dw === p.pronWords.this ? (plural ? 'these' : 'this') : plural ? 'those' : 'that';
+  }
   for (let k = 0; k < o.maxAdj && p.adjectives.length && rng() < o.adjChance; k++) {
     const a = choose(rng, p.adjectives, p, o.avoid, true);
     if (!a) break;
@@ -174,7 +186,7 @@ function makeNP(g: GenCtx, o: { adjChance: number; maxAdj: number; possChance: n
   }
   return {
     spec: { wordId: n.id, bundle, modifiers: mods, possessor },
-    en: englishNP(primaryGloss(n), { plural, adjectives: adjs, possessor: possEn, article: 'the' }),
+    en: demo && !possEn ? englishNP(primaryGloss(n), { plural, adjectives: [demo, ...adjs], article: 'none' }) : englishNP(primaryGloss(n), { plural, adjectives: adjs, possessor: possEn, article: 'the' }),
     ids,
   };
 }
@@ -253,6 +265,12 @@ function makeClause(g: GenCtx, type: SentenceType): { spec: ClauseSpec; english:
   }
   // sometimes a pronoun said outright: "She praises the man"
   const objReq = expandKinds(requirement(verb, 'object'));
+  // or "someone" / "something"
+  const indef = !subject && rng() < 0.05 ? ((!subjReq.size || subjReq.has('person')) ? p.pronWords.someone : p.pronWords.something) : undefined;
+  if (indef) {
+    subject = { spec: { wordId: indef.id, bundle: {} }, en: { text: indef === p.pronWords.someone ? 'someone' : 'something', plural: false, person: 3 } };
+    ids.push(indef.id);
+  }
   if (!subject && p.pronoun && (!subjReq.size || subjReq.has('person')) && rng() < 0.15) {
     const pr = makePronoun(g, false);
     if (pr) {
@@ -267,7 +285,25 @@ function makeClause(g: GenCtx, type: SentenceType): { spec: ClauseSpec; english:
     ids.push(...np.ids);
   }
   let object: { spec: PhraseSpec; en: string } | undefined;
-  if (transitive && p.pronoun && (!objReq.size || objReq.has('person')) && rng() < 0.15) {
+  // "the mother praises herself": the object is the subject again
+  const sw = subject.spec ? lang.words.find((x) => x.id === subject!.spec!.wordId) : undefined;
+  if (transitive && p.pronWords.self && sw && sw.id !== p.pronWords.someone?.id && sw.id !== p.pronWords.something?.id && fits(lang, verb, 'object', sw) !== 'mismatch' && rng() < 0.08) {
+    const fixed = fixedValues(lang, sw);
+    const g = Object.entries(fixed).map(([c, v]) => {
+      const cat = lang.grammar.categories.find((x) => x.id === c);
+      return cat ? genderOf(cat, v) : undefined;
+    }).find(Boolean);
+    const plural = !!subject.en.plural;
+    const nb: Bundle = { ...fixed };
+    for (const c of posCategories(lang, lang.grammar.partsOfSpeech.find((x) => x.id === p.pronWords.self!.posId))) {
+      const v = c.values.find((x) => vm.get(`${c.id}=${x.id}`)?.plural === plural);
+      if (v) nb[c.id] = v.id;
+    }
+    const person = !!sw.kinds?.includes('person');
+    object = { spec: { wordId: p.pronWords.self.id, bundle: nb }, en: plural ? 'themselves' : !person ? 'itself' : g === 'f' ? 'herself' : 'himself' };
+    ids.push(p.pronWords.self.id);
+  }
+  if (transitive && !object && p.pronoun && (!objReq.size || objReq.has('person')) && rng() < 0.15) {
     const pr = makePronoun(g, true, subject.en.person);
     if (pr) {
       object = { spec: pr.spec, en: pr.en.text };

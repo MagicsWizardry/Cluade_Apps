@@ -611,7 +611,17 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   const agreeCats = ['gender', 'number', 'case'].map((n) => lang.grammar.categories.find((c) => c.id === n || c.name.toLowerCase() === n)?.id).filter((x): x is ID => !!x);
   const pronMod = (c: Choice) => {
     if (c.kind !== 'noun' || !pronIds.has(c.word.posId) || c.word.special || Object.keys(c.bundle).some((k) => personCats.has(k))) return undefined;
-    return ch.find((n) => n.kind === 'noun' && !pronIds.has(n.word.posId) && Math.abs(n.tok - c.tok) === 1 && agreeCats.every((k) => c.bundle[k] === undefined || (n.bundle[k] ?? fixedOf(n)[k]) === undefined || c.bundle[k] === (n.bundle[k] ?? fixedOf(n)[k])));
+    // the noun next to it, or past adjectives that stand between ("ero miro kor" = this wonderful boy)
+    const nearNoun = (dir: number) => {
+      for (let k = c.tok + dir; ; k += dir) {
+        const x = ch.find((y) => y.tok === k);
+        if (!x) return undefined;
+        if (x.kind === 'adjective') continue;
+        return x.kind === 'noun' && !pronIds.has(x.word.posId) ? x : undefined;
+      }
+    };
+    const agrees = (n: Choice) => agreeCats.every((k) => c.bundle[k] === undefined || (n.bundle[k] ?? fixedOf(n)[k]) === undefined || c.bundle[k] === (n.bundle[k] ?? fixedOf(n)[k]));
+    return [nearNoun(1), nearNoun(-1)].find((n) => n && agrees(n));
   };
   const fixedOf = (n: Choice) => fixedValues(lang, n.word, ctx);
   ch = ch.map((c) => (pronMod(c) ? { ...c, kind: 'adjective' as WordKind } : c));
