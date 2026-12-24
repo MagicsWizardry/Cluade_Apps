@@ -157,6 +157,8 @@ export interface HelperForm {
   when: Record<ID, ID[]>;
   /** the participle (from this part of speech's participles) */
   participleId: ID;
+  /** the verb's own infinitive instead of a participle ("wird sehen", "will see") */
+  infinitive?: boolean;
   /** the helper word, from the dictionary */
   helperWordId: ID;
   /** the helper's own values that don't come from the cell, e.g. tense = present */
@@ -355,6 +357,9 @@ export interface Syntax {
   joinerPosition?: 'start' | 'end';
   /** How "than" is marked in comparisons. */
   comparison?: ComparisonRule;
+  /** The helper verb for "not" and questions ("does not run", "Does he see?"): a word id, or 'none'. Unset: a verb
+   * meaning "do", when questions turn round. */
+  doSupport?: ID | 'none';
   /** Which form English's plain past ("made") builds: a tense value. Unset: the value meaning past, else the
    * perfect when there is both a perfect and an imperfect (Latin "fecit"). */
   englishPast?: Record<ID, ID>;

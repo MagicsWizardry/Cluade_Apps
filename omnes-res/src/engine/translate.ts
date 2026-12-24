@@ -2232,6 +2232,8 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
     if (unreal || ec.joiner === 'if') spec.plainNot = true;
     // a command: "Don't praise the mother!" (no subject, the plain verb, "do not" / "don't")
     if (isCommand) spec.mood = 'command';
+    // a question, in a language that turns questions round ("Does the boy see …?")
+    else if (syn.question?.invert && /\?\s*$/.test(english) && !embeddedIn.has(ec) && !relOf.has(ec) && !ec.joiner) spec.mood = 'question';
     // "Be praised!": the passive participle with the command form of "to be"
     if (isCommand && want.voice === 'passive') {
       // the passive participle (not the gerundive): a plain one if there is one, else any (a perfect one)

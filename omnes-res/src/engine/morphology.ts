@@ -680,8 +680,26 @@ export function impersonalCell(lang: LanguageDoc, b: Bundle): boolean {
 
 /** The two words of a helper-verb cell: the participle (agreeing with a subject in `agree`) and the helper. */
 export function helperCell(lang: LanguageDoc, verb: Word, def: HelperForm, b: Bundle, c: LemmaContext, agree: Bundle = {}): HelperCell | undefined {
-  const ptcp = c.byId.get(`${verb.id}${PTCP}${def.participleId}`);
   const helper = c.byId.get(def.helperWordId);
+  // "wird sehen": the helper with the verb's own infinitive
+  if (def.infinitive && helper) {
+    const vpos = lang.grammar.partsOfSpeech.find((p) => p.id === verb.posId);
+    const ib: Bundle = { ...(lang.grammar.syntax?.infinitive ?? {}) };
+    if (!Object.keys(ib).length)
+      for (const cat of posCategories(lang, vpos)) {
+        const v = cat.values.find((x) => /^infinitive$/i.test(x.name) || x.abbr.toUpperCase() === 'INF');
+        if (v) ib[cat.id] = v.id;
+      }
+    const vb = reduceBundle(vpos, { ...b, ...ib });
+    const hpos0 = lang.grammar.partsOfSpeech.find((p) => p.id === helper.posId);
+    const hb0: Bundle = {};
+    for (const cat of posCategories(lang, hpos0)) if (b[cat.id]) hb0[cat.id] = b[cat.id];
+    Object.assign(hb0, def.helperFixed ?? {});
+    const vf = inflect(lang, verb, vb, c).ipa;
+    const hf0 = inflect(lang, helper, reduceBundle(hpos0, hb0), c).ipa;
+    return { def, ipa: `${hf0} ${vf}`, participle: { wordId: verb.id, bundle: vb, ipa: vf }, helper: { wordId: helper.id, bundle: hb0, ipa: hf0 }, otherGenders: [] };
+  }
+  const ptcp = c.byId.get(`${verb.id}${PTCP}${def.participleId}`);
   if (!ptcp || !helper) return undefined;
   const ppos = lang.grammar.partsOfSpeech.find((p) => p.id === ptcp.posId);
   const pcats = posCategories(lang, ppos);

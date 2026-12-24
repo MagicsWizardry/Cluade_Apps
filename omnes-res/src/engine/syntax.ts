@@ -398,6 +398,16 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
     // "to be" left out ("tiri peni" = the boy is good): in a statement with something said of the subject
     const drop = syn.copulaDrop ?? 'never';
     if (drop !== 'never' && isCopula(vw) && spec.predicate && !spec.negative && mood === 'statement' && !spec.existential && (drop === 'always' || !bundleWants(lang, vb, ['past', 'future', 'perfect', 'imperative', 'subjunctive', 'infinitive']))) verbWords = [];
+    // "does not run", "Does the boy see …?": a language that turns questions round and has a verb for "do" says "not" and
+    // questions with it, the verb itself in its infinitive (not "to be", a helper form or a modal)
+    const doW = syn.doSupport === 'none' ? undefined : (syn.doSupport ? ctx.byId.get(syn.doSupport) : syn.question?.invert ? lang.words.find((w) => wordKind(syn, w) === 'verb' && w.meanings.some((m) => /^(to )?do$/i.test(m.gloss.trim()))) : undefined);
+    const infB0 = infinitiveBundle(lang, syn);
+    if (doW && infB0 && !hc && verbWords.length === 1 && !isCopula(vw) && vw.id !== doW.id && !vw.complement && (spec.negative || (mood === 'question' && syn.question?.invert)) && mood !== 'command') {
+      // the plain infinitive ("did not see"): the tense is the helper's, so the infinitive's own first form when it has no other
+      let ib = reduceBundle(posOf(lang, vw), { ...vb, ...infB0 });
+      if (inflect(lang, vw, ib, ctx).missing) ib = completeBundle(lang, vw, { ...infB0 });
+      verbWords = [buildWord(lang, ctx, doW, vb, 'verb', errors), buildWord(lang, ctx, vw, ib, 'verb', errors)];
+    }
     // commands and wishes take their own word for "not" when the language has one (Latin nē)
     // a condition says "not" as a statement does, even in the subjunctive ("if the boy did not come")
     const commandish = !spec.plainNot && (mood === 'command' || bundleWants(lang, vb, ['imperative', 'subjunctive']));
@@ -407,7 +417,8 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
     if (neg) {
       const nw = buildWord(lang, ctx, neg, {}, 'particle', errors);
       const pos = useCommand ? (syn.negation?.commandPosition ?? syn.negation?.position) : syn.negation?.position;
-      verbWords = pos === 'after-verb' ? [...verbWords, nw] : [nw, ...verbWords];
+      // with a helper first ("does not run"), "not" after the helper
+      verbWords = pos === 'after-verb' ? (verbWords.length === 2 && doW && verbWords[0].wordId === doW.id ? [verbWords[0], nw, verbWords[1]] : [...verbWords, nw]) : [nw, ...verbWords];
     }
   }
   const advs = (spec.adverbs ?? []).flatMap((a) => {
@@ -460,6 +471,16 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
   let words = spec.existential ? [...parts.V, ...parts.S, ...parts.O] : order.split('').flatMap((k) => parts[k]);
   if (!vFinal && !spec.existential) words = [...words, ...obliqueWords];
 
+  // "Does the boy see the girl?": a question turns round: the first verb word before the subject
+  if (mood === 'question' && syn.question?.invert && subj && verbWords.length) {
+    const first = verbWords[0];
+    const si = words.indexOf(subj.words[0]);
+    const fi = words.indexOf(first);
+    if (si >= 0 && fi > si) {
+      words.splice(fi, 1);
+      words.splice(si, 0, first);
+    }
+  }
   if (mood === 'question' && syn.question?.particleWordId) {
     const q = get(syn.question.particleWordId);
     if (q) {
@@ -685,6 +706,27 @@ function pairHelpers(lang: LanguageDoc, ctx: LemmaContext, ch: Choice[]): Helper
         out.push({ p, h, verb: { ...p, kind: 'verb', bundle: { ...p.bundle, ...h.bundle } }, obligation: true });
         break;
       }
+    }
+  }
+  // "wird … sehen" (will see): a helper form made with the verb's infinitive; "does not run", "Does the boy see?": "do"
+  // with a plain verb is only a helper, its tense and person the verb's
+  const infB = infinitiveBundle(lang, lang.grammar.syntax ?? ({} as Syntax));
+  const isInfC = (c: Choice) => !!infB && Object.entries(infB).every(([k, x]) => c.bundle[k] === x);
+  for (const h of ch.filter((c) => c.kind === 'verb' && !out.some((x) => x.h === c || x.p === c))) {
+    const cands = ch.filter((c) => c !== h && c.kind === 'verb' && isInfC(c) && !out.some((x) => x.p === c || x.h === c)).sort((a, b) => Math.abs(a.tok - h.tok) - Math.abs(b.tok - h.tok));
+    for (const p of cands) {
+      const vpos = posOf(lang, p.word);
+      const fixedOk = (f?: Bundle) => Object.entries(f ?? {}).every(([c, v]) => h.bundle[c] === undefined || h.bundle[c] === v);
+      const d = (vpos?.helperForms ?? []).find((x) => x.infinitive && x.helperWordId === h.word.id && fixedOk(x.helperFixed));
+      const doHelper = !d && h.word.meanings.some((m) => /^(to )?do$/i.test(m.gloss.trim())) && !isInfC(h);
+      if (!d && !doHelper) continue;
+      const vb: Bundle = {};
+      for (const cat of posCategories(lang, vpos)) {
+        if (d?.when[cat.id]?.length) vb[cat.id] = d.when[cat.id][0];
+        else if (h.bundle[cat.id] !== undefined && !(d?.helperFixed && cat.id in d.helperFixed)) vb[cat.id] = h.bundle[cat.id];
+      }
+      out.push({ p, h, verb: { ...p, kind: 'verb', bundle: reduceBundle(vpos, vb) }, obligation: false });
+      break;
     }
   }
   return out;
@@ -1033,7 +1075,9 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     const before = unplaced.filter((n) => n.tok < v.tok);
     const after = unplaced.filter((n) => n.tok > v.tok);
     const vPos = (syn.wordOrder === 'free' ? 'SVO' : syn.wordOrder).indexOf('V');
-    const seq = vPos === 0 ? after : vPos === 2 ? before : [...before, ...after];
+    let seq = vPos === 0 ? after : vPos === 2 ? before : [...before, ...after];
+    // "What do you see?": a question word put first, before another noun, is the object
+    if (before.length >= 2 && before[0].word.special === 'question' && order.startsWith('SO')) seq = [before[1], before[0], ...seq.filter((n) => n !== before[0] && n !== before[1])];
     seq.slice(0, 2).forEach((n, i) => {
       const role: ClauseRole = order[i] === 'S' ? 'subject' : 'object';
       byRole.set(role, [...(byRole.get(role) ?? []), n]);
