@@ -5,7 +5,7 @@ import { desktop } from '../desktop';
 import { modelSettingChanged } from '../autocat';
 import { Draft } from 'immer';
 import {
-  approvedPairs, checkSentence, coverage, defaultGeneratorSettings, exportPairs, generatePairs, guessSyntax, orderRule, posCategories, primaryGloss, resolveSyntax, spell, toJsonl, trainingExport,
+  approvedPairs, checkSentence, coverage, existentialMode, hortativeForm, passiveAgent, unrealForms, bundleLabel, defaultGeneratorSettings, exportPairs, generatePairs, guessSyntax, orderRule, posCategories, primaryGloss, resolveSyntax, spell, toJsonl, trainingExport,
   type ClauseRole, type OrderStrength, type GeneratorSettings, type LanguageDoc, type SentencePair, type Syntax,
 } from '../../engine';
 import { api, ApiError } from '../api';
@@ -313,6 +313,7 @@ export function SyntaxCard() {
           </Field>
         )}
       </div>
+      <SpecialForms lang={lang} syn={syn} edit={edit} />
       <Field label="Words that join clauses" hint="Used to split sentences when checking, and to join clauses in generated sentences. Found automatically from glosses like “and”, “but”.">
         {/* particles, conjunctions and adverbs can all join clauses; words already chosen always show */}
         <div className="stack tight">
@@ -875,5 +876,103 @@ function PairsCard() {
         </p>
       )}
     </div>
+  );
+}
+
+/** A verb form picked value by value (any category left empty doesn't matter). */
+function FormPicker({ lang, value, onChange, label }: { lang: LanguageDoc; value: Record<string, string>; onChange: (v: Record<string, string>) => void; label: string }) {
+  const syn = resolveSyntax(lang);
+  const cats = posCategories(lang, lang.grammar.partsOfSpeech.find((p) => p.id === syn.posMap.verb));
+  return (
+    <div className="row wrap tight" aria-label={label}>
+      {cats.map((c) => (
+        <select
+          key={c.id}
+          className="input sm"
+          aria-label={`${label}: ${c.name}`}
+          value={value[c.id] ?? ''}
+          onChange={(e) => {
+            const next = { ...value };
+            if (e.target.value) next[c.id] = e.target.value;
+            else delete next[c.id];
+            onChange(next);
+          }}
+        >
+          <option value="">{c.name}: any</option>
+          {c.values.map((v) => (
+            <option key={v.id} value={v.id}>
+              {v.name}
+            </option>
+          ))}
+        </select>
+      ))}
+    </div>
+  );
+}
+
+/** "There is", "by" in passives, "let's", unreal "if": how this language says them, with defaults from its grammar. */
+function SpecialForms({ lang, syn, edit }: { lang: LanguageDoc; syn: ReturnType<typeof resolveSyntax>; edit: (fn: (s: Draft<Syntax>) => void, key?: string) => void }) {
+  const agent = passiveAgent(lang, syn);
+  const hort = hortativeForm(lang, syn);
+  const unreal = unrealForms(lang, syn);
+  const cases = lang.grammar.categories.filter((c) => Object.values(syn.roleMarking).some((m) => m && c.id in m));
+  const smallWords = lang.words.filter((w) => w.posId === syn.posMap.adposition || w.posId === syn.posMap.particle);
+  const agentValue = syn.passiveAgent?.wordId ? 'w:' + syn.passiveAgent.wordId : syn.passiveAgent?.case ? 'c:' + Object.entries(syn.passiveAgent.case).map(([c, v]) => `${c}=${v}`).join(',') : '';
+  const describeAgent = agent?.wordId ? `the word “${spell(lang.words.find((w) => w.id === agent.wordId)?.lemma ?? '', lang.orthography)}”` : agent?.case ? `the ${bundleLabel(lang, agent.case)} case` : 'not marked';
+  return (
+    <details className="stack tight">
+      <summary className="label">Special sentences: there is, by, let’s, unreal if</summary>
+      <span className="hint">Left on “as the grammar suggests”, each follows your word order and the “In English” meanings of your categories.</span>
+      <div className="grid">
+        <Field label="“There is a boy in the house”" hint={`Now: ${existentialMode(syn) === 'beFirst' ? '“to be” first' : 'not marked'}. A language whose usual order starts with the verb doesn’t use “to be” first for this.`}>
+          <select className="input sm" aria-label="There is" value={syn.existential ?? ''} onChange={(e) => edit((s) => void (s.existential = (e.target.value || undefined) as Syntax['existential']))}>
+            <option value="">as the grammar suggests</option>
+            <option value="beFirst">“to be” first in its clause</option>
+            <option value="none">not marked</option>
+          </select>
+        </Field>
+        <Field label="Who does it in a passive (“by the boy”)" hint={`Now: ${describeAgent}.`}>
+          <select
+            className="input sm"
+            aria-label="Passive doer"
+            value={agentValue}
+            onChange={(e) =>
+              edit((s) => {
+                const v = e.target.value;
+                if (!v) delete s.passiveAgent;
+                else if (v.startsWith('w:')) s.passiveAgent = { wordId: v.slice(2) };
+                else s.passiveAgent = { case: Object.fromEntries(v.slice(2).split(',').map((x) => x.split('=') as [string, string])) };
+              })
+            }
+          >
+            <option value="">as the grammar suggests</option>
+            {cases.flatMap((c) => c.values.map((v) => <option key={c.id + v.id} value={`c:${c.id}=${v.id}`}>{v.name} case</option>))}
+            {smallWords.map((w) => <option key={w.id} value={'w:' + w.id}>the word “{spell(w.lemma, lang.orthography)}” ({primaryGloss(w)})</option>)}
+          </select>
+        </Field>
+        <Field label="“Let’s run!”" hint={hort ? `Now: ${bundleLabel(lang, hort.bundle)}${hort.needsExclaim ? ', with “!”' : ''}.` : 'Now: not used (no subjunctive, or switched off).'}>
+          <div className="stack tight">
+            <label className="check small">
+              <input type="checkbox" checked={!syn.hortative?.off} onChange={(e) => edit((s) => void (s.hortative = { ...(s.hortative ?? {}), off: !e.target.checked || undefined }))} /> Used
+            </label>
+            <label className="check small">
+              <input type="checkbox" checked={syn.hortative?.needsExclaim ?? true} onChange={(e) => edit((s) => void (s.hortative = { ...(s.hortative ?? {}), needsExclaim: e.target.checked }))} /> Only with “!”
+            </label>
+            <FormPicker lang={lang} label="Let’s form" value={syn.hortative?.verbBundle ?? {}} onChange={(v) => edit((s) => void (s.hortative = { ...(s.hortative ?? {}), verbBundle: Object.keys(v).length ? v : undefined }))} />
+          </div>
+        </Field>
+        <Field label="“If the boy came, I would sing”" hint={unreal ? `Now: ${bundleLabel(lang, unreal.ifBundle)} in the “if” half, ${bundleLabel(lang, unreal.mainBundle)} in the other.` : 'Now: not used (no subjunctive, or switched off).'}>
+          <div className="stack tight">
+            <label className="check small">
+              <input type="checkbox" checked={!syn.unreal?.off} onChange={(e) => edit((s) => void (s.unreal = { ...(s.unreal ?? {}), off: !e.target.checked || undefined }))} /> Used
+            </label>
+            <span className="tiny muted">The “if” half</span>
+            <FormPicker lang={lang} label="Unreal if-half form" value={syn.unreal?.ifBundle ?? {}} onChange={(v) => edit((s) => void (s.unreal = { ...(s.unreal ?? {}), ifBundle: Object.keys(v).length ? v : undefined }))} />
+            <span className="tiny muted">The other half</span>
+            <FormPicker lang={lang} label="Unreal main form" value={syn.unreal?.mainBundle ?? {}} onChange={(v) => edit((s) => void (s.unreal = { ...(s.unreal ?? {}), mainBundle: Object.keys(v).length ? v : undefined }))} />
+          </div>
+        </Field>
+      </div>
+    </details>
   );
 }

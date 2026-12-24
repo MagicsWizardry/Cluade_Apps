@@ -355,6 +355,15 @@ export interface Syntax {
   joinerPosition?: 'start' | 'end';
   /** How "than" is marked in comparisons. */
   comparison?: ComparisonRule;
+  /** "There is a boy in the house": "to be" first in its clause (beFirst), or not marked (none).
+   * Unset: beFirst, unless the usual order starts with the verb. */
+  existential?: 'beFirst' | 'none';
+  /** Who does it in a passive ("by the boy"): a case, or a word for "by". Unset: a word meaning "by", else the instrumental. */
+  passiveAgent?: { case?: Record<ID, ID>; wordId?: ID };
+  /** "Let's run!": the verb form, and whether it needs "!". Unset: the present subjunctive, 1st person plural, with "!". */
+  hortative?: { verbBundle?: Record<ID, ID>; needsExclaim?: boolean; off?: boolean };
+  /** "If the boy came, I would sing": the verb form of each half. Unset: the imperfect (else past) subjunctive in both. */
+  unreal?: { ifBundle?: Record<ID, ID>; mainBundle?: Record<ID, ID>; off?: boolean };
   /** Words that join two clauses ("and", "but", "because"), for the sentence generator. */
   connectorWordIds?: ID[];
   /** How questions and commands are formed: a particle word id, a bundle on the verb, or word order. */

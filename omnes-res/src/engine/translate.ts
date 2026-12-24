@@ -11,7 +11,7 @@ import { englishBases } from './vocab';
 import { PAST, PAST_PARTICIPLE, PLURALS, englishParticiple, participleWording } from './english';
 import { englishIng, englishPast, englishPastParticiple, englishPlural, englishThird, IRREGULAR_VERBS, pastIsBase } from './englishforms';
 import { bundleLabel, fixedValues, inflect, lemmaContext, participleDef, posBundles, posCategories, primaryGloss } from './morphology';
-import { checkSentence, absoluteCase, deponentIn, isCopula, pronounPos, buildClause, coordinates, resolveSyntax, wordKind, type CheckResult, type ClauseSpec, type PhraseSpec, type ResolvedSyntax, type SentenceIssue } from './syntax';
+import { checkSentence, existentialMode, hortativeForm, passiveAgent, unrealForms, absoluteCase, deponentIn, isCopula, pronounPos, buildClause, coordinates, resolveSyntax, wordKind, type CheckResult, type ClauseSpec, type PhraseSpec, type ResolvedSyntax, type SentenceIssue } from './syntax';
 import { spell } from './orthography';
 import { casePrep, valueMeans } from './casemeaning';
 import { notForTranslation, usableFirst } from './tags';
@@ -562,7 +562,9 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
     }
     // "If the boy came, I would sing": a past (imperfect) subjunctive in an "if" sentence is an unreal condition
     const ifClause = (c: typeof cl) => c.joiner !== undefined && /^if$/i.test(cleanGloss(toks[c.joiner].gloss));
-    if (f.mood === 'subjunctive' && f.tense === 'past' && r.clauses.some(ifClause)) {
+    const unrealF = unrealForms(lang, syn);
+    const isUnreal = !!unrealF && Object.entries(ifClause(cl) ? unrealF.ifBundle : unrealF.mainBundle).every(([c, x]) => vt.bundle?.[c] === x);
+    if (isUnreal && r.clauses.some(ifClause)) {
       if (ifClause(cl)) Object.assign(f, { mood: 'indicative', aspect: 'simple', tense: 'past' });
       else Object.assign(f, { mood: 'conditional', aspect: 'simple', tense: 'present' });
     }
@@ -588,10 +590,11 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
     // complements: the object and the rest
     const tail: string[] = [];
     // "let's": a present subjunctive, 1st person plural, as an exclamation
-    const letUs = !embedded && !cl.kind && !cl.joiner && !!r.exclaim && f.mood === 'subjunctive' && f.person === 1 && !!f.plural && f.tense === 'present';
+    const hort = hortativeForm(lang, syn);
+    const letUs = !embedded && !cl.kind && !cl.joiner && !!hort && (!hort.needsExclaim || !!r.exclaim) && Object.entries(hort.bundle).every(([c, x]) => vt.bundle?.[c] === x);
     // "there is": "to be" first in its clause, with a subject and nothing said of it
     const firstTok = Math.min(...cl.toks.filter((k) => k !== cl.joiner));
-    const thereIs = !embedded && !!v && isCopula(v) && verbTok === firstTok && !!subjLink && !r.links.some((l) => l.to === subjLink.from && l.type === 'modifier' && asPredicate.has(l.from)) && !r.links.some((l) => l.to === verbTok && l.type === 'complement') && !cl.toks.some((k) => toks[k].kind === 'adjective' && !r.links.some((l) => l.from === k));
+    const thereIs = existentialMode(syn) === 'beFirst' && !embedded && !!v && isCopula(v) && verbTok === firstTok && !!subjLink && !r.links.some((l) => l.to === subjLink.from && l.type === 'modifier' && asPredicate.has(l.from)) && !r.links.some((l) => l.to === verbTok && l.type === 'complement') && !cl.toks.some((k) => toks[k].kind === 'adjective' && !r.links.some((l) => l.from === k));
     let qText = '';
     if (qTok !== undefined && !qIsSubject) {
       const ql = r.links.find((l) => l.from === qTok && l.to === verbTok);
@@ -620,7 +623,8 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
         continue;
       }
       // with a passive verb, the bare instrumental is who does it: "praised by the boy" (otherwise "with")
-      if (l.type === 'instrument' && f.voice === 'passive') {
+      const agent = f.voice === 'passive' ? passiveAgent(lang, syn) : undefined;
+      if (agent?.case && Object.entries(agent.case).every(([c, x]) => toks[l.from].bundle?.[c] === x)) {
         tail.push(pp(l.from, 'by'));
         continue;
       }
@@ -1784,7 +1788,7 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
     missing.push(...ec.unknown);
     const vId = ec.verb.wordIds[0];
     // "there is a boy in the house": the noun after "is" is the subject
-    if (ec.there) {
+    if (ec.there && existentialMode(syn) === 'beFirst') {
       const n0 = ec.nouns.find((n) => n.rel === 'object');
       if (n0 && !ec.nouns.some((n) => n.rel === 'subject')) n0.rel = 'subject';
     }
@@ -1827,6 +1831,12 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
       }
       return {};
     })();
+    // "let's" and unreal "if": the forms the language's settings name
+    const hortB = ec.letUs ? hortativeForm(lang, syn)?.bundle : undefined;
+    if (ec.letUs && !hortB) missing.push("let's");
+    if (hortB) best = { ...best, ...hortB };
+    const unrealB = unreal ? unrealForms(lang, syn) : undefined;
+    if (unrealB) best = { ...best, ...(ec.joiner === 'if' ? unrealB.ifBundle : unrealB.mainBundle) };
     const spec: ClauseSpec = { verb: { wordId: vId, bundle: best }, adpositional: [], obliques: [], absolutes: pending };
     // a command: "Don't praise the mother!" (no subject, the plain verb, "do not" / "don't")
     if (isCommand) spec.mood = 'command';
@@ -1845,7 +1855,7 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
         usedIds.push(vId);
       }
     }
-    if (ec.there) spec.order = 'VSO';
+    if (ec.there && existentialMode(syn) === 'beFirst') spec.existential = true;
     if (ec.adverbs?.length) spec.adverbs = ec.adverbs.map((id) => ({ wordId: id }));
     // "not": the language's own negation; with none set up, say "not" is missing rather than give the positive sentence
     if (ec.verb.negative) {
@@ -1972,10 +1982,15 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
         continue;
       }
       // "praised by the boy": with a passive verb, who does it is in the instrumental
-      if (n.rel === 'by' && want.voice === 'passive' && !n.pronoun && syn.roleMarking.instrument && Object.keys(syn.roleMarking.instrument).length) {
+      const agentM = n.rel === 'by' && want.voice === 'passive' && !n.pronoun ? passiveAgent(lang, syn) : undefined;
+      if (agentM) {
         const p = phrase(n);
-        if (p) {
-          spec.instrument = p;
+        if (p && agentM.wordId) {
+          spec.adpositional!.push({ wordId: agentM.wordId, noun: p });
+          continue;
+        }
+        if (p && agentM.case) {
+          spec.obliques!.push({ case: agentM.case, noun: p });
           continue;
         }
       }

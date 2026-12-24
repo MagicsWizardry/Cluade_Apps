@@ -188,6 +188,8 @@ export interface ClauseSpec {
   absolutes?: { case: Record<ID, ID>; noun: PhraseSpec }[];
   negative?: boolean;
   mood?: 'statement' | 'question' | 'command';
+  /** "There is a boy in the house": "to be" first, then what's said of where, then the subject */
+  existential?: boolean;
   /** Use this order instead of the language's usual one (the generator varies it in freer languages). */
   order?: 'SOV' | 'SVO' | 'VSO' | 'VOS' | 'OVS' | 'OSV';
   adjective?: 'before' | 'after';
@@ -372,9 +374,10 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
   const order = spec.order ?? (syn.wordOrder === 'free' ? 'SOV' : syn.wordOrder);
   const vFinal = order.endsWith('V');
   // Obliques and adverbs sit next to the verb: before it in verb-final languages, after it otherwise.
-  const verbGroup = vFinal
-    ? [...(loc?.words ?? []), ...(ins?.words ?? []), ...pps, ...obls, ...advs, ...predWords, ...verbWords]
-    : [...verbWords, ...predWords, ...advs, ...(loc?.words ?? []), ...(ins?.words ?? []), ...pps, ...obls];
+  // obliques sit before the verb when it's last; otherwise after the verb and its object ("sees the girl with a stick",
+  // VSO "is seen the girl by the boy"), except "there is" ("rit domeb kor": be, where, who)
+  const obliqueWords = [...(loc?.words ?? []), ...(ins?.words ?? []), ...pps, ...obls];
+  const verbGroup = spec.existential ? [...verbWords, ...predWords, ...advs, ...obliqueWords] : vFinal ? [...obliqueWords, ...advs, ...predWords, ...verbWords] : [...verbWords, ...predWords, ...advs];
   // the infinitive and its own subject and object, together in the object's place
   let infWords: BuiltWord[] = [];
   if (spec.infinitive) {
@@ -388,7 +391,8 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
   }
   const objGroup = [...(ind?.words ?? []), ...(obj?.words ?? []), ...infWords];
   const parts: Record<string, BuiltWord[]> = { S: subj?.words ?? [], O: objGroup, V: verbGroup };
-  let words = order.split('').flatMap((k) => parts[k]);
+  let words = spec.existential ? [...parts.V, ...parts.S, ...parts.O] : order.split('').flatMap((k) => parts[k]);
+  if (!vFinal && !spec.existential) words = [...words, ...obliqueWords];
 
   if (mood === 'question' && syn.question?.particleWordId) {
     const q = get(syn.question.particleWordId);
@@ -500,6 +504,54 @@ export interface CheckedClause {
 type Choice = { tok: number; entry: FormEntry; word: Word; kind: WordKind; bundle: Bundle };
 
 const vFinalOrder = (spec: ClauseSpec, syn: ResolvedSyntax) => (spec.order ?? (syn.wordOrder === 'free' ? 'SOV' : syn.wordOrder)).endsWith('V');
+
+// ------------------------------------------------- settings with defaults from the language's own grammar
+
+/** A value of some category by its "In English" meaning (subjunctive, present, imperfect…), or by a test on it. */
+function valueBy(lang: LanguageDoc, test: (c: Category, vid: ID) => boolean): Record<ID, ID> {
+  for (const c of lang.grammar.categories) {
+    const v = c.values.find((x) => test(c, x.id));
+    if (v) return { [c.id]: v.id };
+  }
+  return {};
+}
+const byMeaning = (lang: LanguageDoc, m: string) => valueBy(lang, (c, v) => valueMeans(c, v) === m);
+const personValue = (lang: LanguageDoc, n: 1 | 2 | 3) => valueBy(lang, (c, v) => { const x = c.values.find((y) => y.id === v)!; return x.abbr === String(n) || new RegExp(`^${['first', 'second', 'third'][n - 1]}|^${n}(st|nd|rd)`, 'i').test(x.name); });
+const pluralValue = (lang: LanguageDoc) => valueBy(lang, (c, v) => { const x = c.values.find((y) => y.id === v)!; return x.abbr.toUpperCase() === 'PL' || /^plural/i.test(x.name); });
+
+/** "There is …": "to be" first, unless the language's usual order already starts with the verb. */
+export function existentialMode(syn: Syntax): 'beFirst' | 'none' {
+  return syn.existential ?? (/^V/.test(syn.wordOrder) ? 'none' : 'beFirst');
+}
+
+/** How a passive's doer is marked: a word for "by", else the instrumental. */
+export function passiveAgent(lang: LanguageDoc, syn: Syntax): { case?: Record<ID, ID>; wordId?: ID } | undefined {
+  if (syn.passiveAgent && (syn.passiveAgent.wordId || Object.keys(syn.passiveAgent.case ?? {}).length)) return syn.passiveAgent;
+  const by = lang.words.find((w) => w.meanings.some((m) => /^by$/i.test(m.gloss.trim())) && (lang.grammar.partsOfSpeech.find((p) => p.id === w.posId)?.name ?? '').match(/position|particle/i));
+  if (by) return { wordId: by.id };
+  if (syn.roleMarking.instrument && Object.keys(syn.roleMarking.instrument).length) return { case: syn.roleMarking.instrument };
+  return undefined;
+}
+
+/** "Let's …": the verb form. Unset: the present subjunctive, 1st person plural. Undefined: the language has no such form. */
+export function hortativeForm(lang: LanguageDoc, syn: Syntax): { bundle: Record<ID, ID>; needsExclaim: boolean } | undefined {
+  if (syn.hortative?.off) return undefined;
+  if (syn.hortative?.verbBundle && Object.keys(syn.hortative.verbBundle).length) return { bundle: syn.hortative.verbBundle, needsExclaim: syn.hortative.needsExclaim ?? true };
+  const sbj = byMeaning(lang, 'subjunctive');
+  if (!Object.keys(sbj).length) return undefined;
+  return { bundle: { ...sbj, ...byMeaning(lang, 'present'), ...personValue(lang, 1), ...pluralValue(lang) }, needsExclaim: syn.hortative?.needsExclaim ?? true };
+}
+
+/** "If … came, … would …": the verb form of each half. Unset: the imperfect (else past) subjunctive in both. */
+export function unrealForms(lang: LanguageDoc, syn: Syntax): { ifBundle: Record<ID, ID>; mainBundle: Record<ID, ID> } | undefined {
+  if (syn.unreal?.off) return undefined;
+  if (syn.unreal?.ifBundle || syn.unreal?.mainBundle) return { ifBundle: syn.unreal.ifBundle ?? {}, mainBundle: syn.unreal.mainBundle ?? syn.unreal.ifBundle ?? {} };
+  const sbj = byMeaning(lang, 'subjunctive');
+  if (!Object.keys(sbj).length) return undefined;
+  const t = Object.keys(byMeaning(lang, 'imperfect')).length ? byMeaning(lang, 'imperfect') : byMeaning(lang, 'past');
+  if (!Object.keys(t).length) return undefined;
+  return { ifBundle: { ...sbj, ...t }, mainBundle: { ...sbj, ...t } };
+}
 
 /** Whether a verb form has a value meaning one of these (imperative, subjunctive…), by the values' "In English" meanings. */
 export function bundleWants(lang: LanguageDoc, b: Bundle, means: string[]): boolean {
@@ -1006,7 +1058,7 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   const clauseSev = orderSeverity(clauseRule.strength);
   if (v && clauseSev && syn.wordOrder !== 'free' && caseLanguage) {
     // "rin dulaeb tiri" (there is a boy in the house): "to be" first, with a subject and nothing said of it, is no unusual order
-    const thereIs = isCopula(v.word) && v.tok === Math.min(...ch.map((x) => x.tok)) && subj.length === 1 && !ch.some((c) => c.kind === 'adjective' && links.some((l) => l.from === c.tok && l.to === subj[0].tok)) && !links.some((l) => l.type === 'complement' && l.to === v.tok);
+    const thereIs = existentialMode(syn) === 'beFirst' && isCopula(v.word) && v.tok === Math.min(...ch.map((x) => x.tok)) && subj.length === 1 && !ch.some((c) => c.kind === 'adjective' && links.some((l) => l.from === c.tok && l.to === subj[0].tok)) && !links.some((l) => l.type === 'complement' && l.to === v.tok);
     // a relative or question word stands at the start of its clause wherever its role would put it ("werus riri pumin")
     const fronted = (c?: Choice) => !!c && (c.word.special === 'relative' || c.word.special === 'question') && c.tok === Math.min(...ch.map((x) => x.tok));
     const ownObj = obj.find((o) => ch.includes(o) && !fronted(o));
