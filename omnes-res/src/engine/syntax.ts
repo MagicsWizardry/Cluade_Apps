@@ -1193,7 +1193,9 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
 
   // 5. Meanings: does the subject / object suit the verb?
   if (v) {
-    for (const [role, n] of [['subject', subj[0]], ['object', obj[0]]] as [MeaningRole, Choice | undefined][]) {
+    // with a passive verb the subject is what it's done to ("the letter was written")
+    const passiveV = Object.entries(v.bundle).some(([cid, vid]) => { const c = lang.grammar.categories.find((x) => x.id === cid); return !!c && valueMeans(c, vid) === 'passive'; }) && !v.word.deponent;
+    for (const [role, n] of (passiveV ? [['object', subj[0]]] : [['subject', subj[0]], ['object', obj[0]]]) as [MeaningRole, Choice | undefined][]) {
       if (!n || !ch.includes(n) || (role === 'object' && infV && comp?.type === 'infinitive')) continue;
       const f = fits(lang, v.word, role, n.word);
       if (f !== 'mismatch' && f !== 'wrong') continue;
@@ -1368,6 +1370,19 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     }
   }
   if (unpairedHelper) penalty += 0.4;
+  // "altior … quam collis": after a comparative, the word for "than" is read as that, not another word spelt the same ("how")
+  if (cmp?.marking === 'word' && cmp.wordId && comparatives.length && !standards.some((x) => x.than)) penalty += 0.8;
+  // "Puella puerum vident": a person in the bare instrumental beside an active verb ("by the girl") is the rarer reading
+  {
+    const instr = syn.roleMarking.instrument;
+    const vPass = !!v && Object.entries(v.bundle).some(([cid, vid]) => { const c = lang.grammar.categories.find((x) => x.id === cid); return !!c && valueMeans(c, vid) === 'passive'; });
+    if (instr && Object.keys(instr).length && v && !vPass && !v.word.deponent)
+      for (const n of nouns) if (n.word.kinds?.includes('person') && matches(n.bundle, instr) && links.some((l) => l.from === n.tok && l.to === v.tok && l.type === 'instrument')) penalty += 1.5;
+    // "Epistula a puella scripta est": a passive verb with no subject reads the bare noun beside it as the subject
+    if (v && vPass && !subj.length && !cc.shared?.subject && links.some((l) => l.to === v.tok && l.type === 'instrument' && !links.some((x) => x.to === l.from && x.type === 'adposition'))) penalty += 1.2;
+    // "Corpora militum iacent": a verb that takes no object, with no subject, reads its noun as the subject
+    if (v && v.word.valency === 'intransitive' && obj.length && !subj.length && !cc.shared?.subject) penalty += 1.5;
+  }
   // "animalia magna videmus" (we see great animals): a noun is rarely the subject of a 1st or 2nd person verb
   if (v && subj.length && !pronounPos(lang).some((p) => p.id === subj[0].word.posId)) {
     const vp1 = Object.entries(v.bundle)
