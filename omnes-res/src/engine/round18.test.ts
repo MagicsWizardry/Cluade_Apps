@@ -137,3 +137,64 @@ describe('1.13.0 step 1, after the Teles test', () => {
     expect(notes(T, 'mater, wero gert.').filter((m) => /calls/.test(m))).toEqual([]);
   });
 });
+
+describe('1.13.0 step 2', () => {
+  it('1. articles: their own words, both ways', async () => {
+    const { englishDo, welshMutation, welsh } = await import('./reallangs.fixture');
+    const E = englishDo();
+    expect(read(E, 'The boy sees an apple.')).toBe('The boy sees an apple.');
+    expect(read(E, 'A girl sees the boy.')).toBe('A girl sees the boy.');
+    expect(englishToConlang(E, 'A girl sees the apples.').text).toBe('A girl sees the apples.');
+    expect(englishToConlang(E, 'The boy sees an apple.').text).toBe('The boy sees an apple.');
+    expect(read(welshMutation(), 'Gwelodd y bachgen y ferch.')).toBe('The boy saw the girl.');
+    // a language without articles is unchanged
+    expect(englishToConlang(welsh(), 'The boy saw the girl.').text).toBe('Gwelodd bachgen merch.');
+  });
+  it('2. "to be" left out by itself when it has no present forms', async () => {
+    const { russian } = await import('./reallangs.fixture');
+    const R = russian();
+    R.words.push({ id: 'be', lemma: 'быть', posId: 'v', classId: 'c_v', meanings: [{ gloss: 'be' }], tags: [], overrides: { 'number=sg|person=1|tense=prs': '', 'number=sg|person=2|tense=prs': '', 'number=sg|person=3|tense=prs': 'есть', 'number=pl|person=3|tense=prs': '' }, stems: {}, origin: { type: 'root' }, created: 0, updated: 0 } as never);
+    expect(resolveSyntax(R).copulaDrop).toBe('present');
+    expect(read(R, 'девочка хорошая.')).toBe('The girl is good.');
+    expect(englishToConlang(R, 'The girl is good.').text).toBe('Девочка хорошая.');
+  });
+  it('3. "do" with a plain verb: read and built, and questions turn round', async () => {
+    const { englishDo } = await import('./reallangs.fixture');
+    const E = englishDo();
+    expect(read(E, 'The boy does not see the girl.')).toBe('The boy does not see the girl.');
+    expect(read(E, 'Does the boy see the girl?')).toBe('Does the boy see the girl?');
+    expect(englishToConlang(E, 'The boy does not see the girl.').text).toBe('The boy does not see the girl.');
+    expect(englishToConlang(E, 'The boys did not see the girl.').text).toBe('The boys did not see the girl.');
+    expect(englishToConlang(E, 'Does the boy see the girl?').text).toBe('Does the boy see the girl?');
+    expect(englishToConlang(E, 'The boy sees the girl.').text).toBe('The boy sees the girl.');
+  });
+  it('4. verb second: second in a main clause, last after a joining word, first after such a clause', () => {
+    const La = latinCases();
+    La.grammar.syntax = { ...La.grammar.syntax!, wordOrder: 'SVO', verbSecond: true };
+    expect(englishToConlang(La, 'The boy sees the girl.').text).toBe('Puer videt puellam.');
+    expect(englishToConlang(La, 'When the boy sings, the mother comes.').text).toBe('Cum puer cantat, venit mater.');
+    // and a main clause with two phrases before its verb is marked
+    expect(issues(La, 'Puer puellam videt.').join(' ')).toMatch(/the verb comes second/);
+    expect(issues(La, 'Puer videt puellam.').filter((m) => /second/.test(m))).toEqual([]);
+  });
+  it('5–6. words for "there", "let\u2019s" and "would"', () => {
+    const T = liveLike();
+    const part = T.grammar.partsOfSpeech.find((p) => p.name === 'Particle')!.id;
+    const add = (id: string, gloss: string) => T.words.push({ id, lemma: id, posId: part, meanings: [{ gloss }], tags: [], overrides: {}, stems: {}, origin: { type: 'root' }, created: 0, updated: 0 } as never);
+    add('ta', 'there');
+    add('dava', "let's");
+    T.grammar.syntax = { ...T.grammar.syntax!, thereWordId: 'ta' };
+    expect(englishToConlang(T, 'There is a boy in the house.')).toMatchObject({ text: 'Ta rit domeb kor.', readBack: 'There is a boy in the house.' });
+    expect(englishToConlang(T, "Let's run!")).toMatchObject({ readBack: "Let's run!" });
+    expect(englishToConlang(T, "Let's run!").text).toMatch(/^Dava /);
+  });
+  it('7. changes at the start of a word: built, read, and noted when missing or stray', async () => {
+    const { welshMutation } = await import('./reallangs.fixture');
+    const W = welshMutation();
+    expect(englishToConlang(W, 'The boy saw the girl.').text).toBe('Gwelodd y bachgen y ferch.');
+    expect(read(W, 'Gwelodd y ferch y bachgen.')).toBe('The girl saw the boy.');
+    expect(issues(W, 'Gwelodd y bachgen y merch.')).toContain('After “y”, “merch” changes to “ferch”.');
+    expect(issues(W, 'Gwelodd ferch y bachgen.')).toContain('“ferch” is the changed form of “merch”, but nothing before it changes it here.');
+    expect(issues(W, 'Gwelodd y bachgen y tŷ.')).toEqual([]);
+  });
+});

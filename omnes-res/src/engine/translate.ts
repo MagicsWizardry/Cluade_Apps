@@ -1557,7 +1557,7 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
     }
     // "the boy himself": right after its noun, "himself" is the emphatic one (Latin ipse), not the reflexive. It's said by
     // a word meaning "himself" if the language has one; otherwise it's left out (and listed), and the noun stays
-    if (/^(himself|herself|itself|themselves)$/.test(w) && lastNoun && cur.nouns[cur.nouns.length - 1] === lastNoun && toks[i - 1]?.lex.some((l) => l.kind === 'noun') && !lastNoun.pronoun) {
+    if (/^(himself|herself|itself|themselves)$/.test(w) && lastNoun && cur.nouns[cur.nouns.length - 1] === lastNoun && toks[i - 1]?.text === lastNoun.text.split(' ').pop() && !verbSeen && !lastNoun.pronoun) {
       const emph = lang.words.find((x) => wordKind(syn, x) !== 'verb' && x.meanings.some((m) => /^(himself|herself|itself|themselves)$/i.test(cleanGloss(m.gloss))));
       // (with none, the final check lists it as not used)
       if (emph) lastNoun.pronMods = [...(lastNoun.pronMods ?? []), emph.id];
@@ -2275,7 +2275,8 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
     // a command: "Don't praise the mother!" (no subject, the plain verb, "do not" / "don't")
     if (isCommand) spec.mood = 'command';
     // a question, in a language that turns questions round ("Does the boy see …?")
-    else if (syn.question?.invert && /\?\s*$/.test(english) && !embeddedIn.has(ec) && !relOf.has(ec) && !ec.joiner) spec.mood = 'question';
+    // (not when the question word is the subject: "Who sees the girl?")
+    else if (syn.question?.invert && /\?\s*$/.test(english) && !embeddedIn.has(ec) && !relOf.has(ec) && !ec.joiner && subjE?.pronWord?.kind !== 'question') spec.mood = 'question';
     // "Be praised!": the passive participle with the command form of "to be"
     if (isCommand && want.voice === 'passive') {
       // the passive participle (not the gerundive): a plain one if there is one, else any (a perfect one)

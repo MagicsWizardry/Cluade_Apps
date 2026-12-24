@@ -85,7 +85,10 @@ export function resolveSyntax(lang: LanguageDoc): ResolvedSyntax {
     const tc = lang.grammar.categories.find((c) => c.values.some((v) => valueMeans(c, v.id) === 'present'));
     const prs = tc?.values.find((v) => valueMeans(tc, v.id) === 'present');
     if (be && tc && prs) {
-      const cells = Object.entries(be.overrides ?? {}).filter(([k]) => k.split('|').includes(`${tc.id}=${prs.id}`) && !/mood=(imp|inf)/.test(k));
+      // the active indicative present cells only (a verb with no passive isn't "left out")
+      const passiveIds = new Set(lang.grammar.categories.flatMap((c) => c.values.filter((v) => valueMeans(c, v.id) === 'passive').map((v) => `${c.id}=${v.id}`)));
+      const nonInd = new Set(lang.grammar.categories.flatMap((c) => c.values.filter((v) => ['imperative', 'infinitive', 'subjunctive', 'conditional'].includes(valueMeans(c, v.id) ?? '')).map((v) => `${c.id}=${v.id}`)));
+      const cells = Object.entries(be.overrides ?? {}).filter(([k]) => { const parts = k.split('|'); return parts.includes(`${tc.id}=${prs.id}`) && !parts.some((x) => passiveIds.has(x) || nonInd.has(x)); });
       if (cells.length >= 3 && cells.filter(([, v]) => v === '').length >= cells.length / 2) copulaDrop = 'present';
     }
   }
@@ -769,10 +772,9 @@ function pairHelpers(lang: LanguageDoc, ctx: LemmaContext, ch: Choice[]): Helper
   const defs = lang.grammar.partsOfSpeech.flatMap((p) => p.helperForms ?? []);
   // "to be" pairs with a gerundive ("has to be praised") even with no helper forms set up
   const hasGerundive = ch.some((c) => c.word.participleOf && participleDef(lang, c.word)?.kind === 'gerundive');
-  if (!defs.length && !hasGerundive) return [];
   const helperIds = new Set(defs.map((d) => d.helperWordId));
   const out: HelperPair[] = [];
-  for (const h of ch.filter((c) => c.kind === 'verb' && (helperIds.has(c.word.id) || (hasGerundive && isCopula(c.word))))) {
+  for (const h of !defs.length && !hasGerundive ? [] : ch.filter((c) => c.kind === 'verb' && (helperIds.has(c.word.id) || (hasGerundive && isCopula(c.word))))) {
     const cands = ch
       .filter((c) => c.kind === 'adjective' && c.word.participleOf && !out.some((x) => x.p === c))
       .sort((a, b) => Math.abs(a.tok - h.tok) - Math.abs(b.tok - h.tok));
@@ -1334,6 +1336,13 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   // 3. Clause order: a soft or hard preference.
   const clauseRule = orderRule(syn, 'clause');
   const clauseSev = orderSeverity(clauseRule.strength);
+  // verb second: in a main clause exactly one phrase before the verb that carries person ("Der Junge das Buch liest" is wrong)
+  if (v && syn.verbSecond && !joiner && !cc.relative) {
+    const finiteTok = pairs.find((x) => x.verb.tok === v.tok)?.h.tok ?? v.tok;
+    const before = ch.filter((c) => c.tok < finiteTok && (c.kind === 'noun' || c.kind === 'adverb' || c.kind === 'adposition') && !links.some((l) => l.from === c.tok && (l.type === 'modifier' || l.type === 'possessor' || l.type === 'and')) && !links.some((l) => l.to === c.tok && l.type === 'adposition' && false));
+    const phrases = before.filter((c) => !(c.kind === 'noun' && links.some((l) => l.from === c.tok && l.type === 'adposition'))).length;
+    if (phrases > 1) issues.push({ severity: 'warning', kind: 'order', token: v.tok, message: `In ${name}, the verb comes second: one phrase before it, the rest after.` });
+  }
   // verb second: the verb is second (or last after a joining word), whatever stands first
   if (v && clauseSev && syn.wordOrder !== 'free' && caseLanguage && !syn.verbSecond) {
     // "rin dulaeb tiri" (there is a boy in the house): "to be" first, with a subject and nothing said of it, is no unusual order
@@ -1566,6 +1575,8 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     }
   }
   if (unpairedHelper) penalty += 0.4;
+  // "does not see": "do" beside another verb is its helper; a reading where the other verb isn't its infinitive comes second
+  if (allVerbs.length >= 2 && allVerbs.some((c) => c.word.meanings.some((m) => /^(to )?do$/i.test(m.gloss.trim()))) && !pairs.length) penalty += 1;
   // "tres annos regnum tenet": a time is rarely the object when another noun can be ("for three years")
   if (v && obj.some((o) => o.word.kinds?.includes('time'))) penalty += 0.5;
   // "Lege librum!": a reading with a verb beats one with none
@@ -1574,7 +1585,7 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   if (v && !cc.exclaim && bundleWants(lang, v.bundle, ['imperative'])) penalty += 0.4;
   // "dass das Kind liest": a relative word outside a relative clause (not starting the sentence, as in "Qui cantat, …")
   // is the rarer reading: here it's the article
-  if (!cc.relative) for (const c of ch.filter((x) => x.word.special === 'relative')) if (c.tok > 0 || ch.some((x) => x.tok === c.tok + 1 && (x.kind === 'noun' || x.kind === 'adjective'))) penalty += 0.8;
+  if (!cc.relative) for (const c of ch.filter((x) => x.word.special === 'relative')) if (c.tok > 0 || ch.some((x) => x.tok === c.tok + 1 && (x.kind === 'noun' || x.kind === 'adjective'))) penalty += 2.5;
   // "Quem puella amat?": in a question, "quem" is the question word, not the relative one
   if (cc.question && ch.some((c) => c.word.special === 'relative')) penalty += 1;
   // "altior … quam collis": after a comparative, the word for "than" is read as that, not another word spelt the same ("how")
@@ -1927,7 +1938,7 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
             at = all.length - 1;
           }
         }
-      } else if (relW && all[at].toks.length && !(toks[i].readings.some((e) => isArticle(syn, ctx.byId.get(e.wordId))) && near(i, 1) >= 0 && wordsAt(near(i, 1)).some((w) => ['noun', 'adjective'].includes(wordKind(syn, w)))) && !(syn.comparison?.wordId && t.readings.some((e) => e.wordId === syn.comparison!.wordId) && all[at].toks.some((k) => syn.comparison?.degree && toks[k].readings.some((e) => e.bundle && Object.entries(syn.comparison!.degree!).every(([c, x]) => e.bundle![c] === x))))) {
+      } else if (relW && all[at].toks.length && !(toks[i].readings.some((e) => isArticle(syn, ctx.byId.get(e.wordId))) && near(i, 1) >= 0 && wordsAt(near(i, 1)).some((w) => ['noun', 'adjective'].includes(wordKind(syn, w)) && !pronounPos(lang).some((p) => p.id === w.posId))) && !(syn.comparison?.wordId && t.readings.some((e) => e.wordId === syn.comparison!.wordId) && all[at].toks.some((k) => syn.comparison?.degree && toks[k].readings.some((e) => e.bundle && Object.entries(syn.comparison!.degree!).every(([c, x]) => e.bundle![c] === x))))) {
         const c: Clause = { toks: [i], kind: 'relative', head: i, parent: at };
         all.push(c);
         // inside a relative clause still waiting for its verb: this one nests in it

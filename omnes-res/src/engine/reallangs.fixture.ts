@@ -461,3 +461,41 @@ export function welshMutation(): LanguageDoc {
   L.grammar.initialChanges = [{ id: 'soft', name: 'soft change after "y"', afterWordIds: ['y'], ownValues: { gender: ['f'], number: ['sg'] }, changes: [['m', 'f'], ['b', 'f'], ['p', 'b'], ['t', 'd'], ['c', 'g']] }];
   return L;
 }
+
+/** English with its articles, "do" for "not" and questions, and questions that turn round. */
+export function englishDo(): LanguageDoc {
+  return build({
+    name: 'English (do)',
+    letters: 'abcdefghijklmnopqrstuvwxyz',
+    cats: [
+      ['number', 'Number', [['sg', 'Singular', 'SG'], ['pl', 'Plural', 'PL']]],
+      ['mood', 'Mood', [['ind', 'Indicative', 'IND'], ['inf', 'Infinitive', 'INF']]],
+      ['tense', 'Tense', [['prs', 'Present', 'PRS'], ['pst', 'Past', 'PST']]],
+      ['person', 'Person', [['1', '1st', '1'], ['2', '2nd', '2'], ['3', '3rd', '3']]],
+    ],
+    pos: [
+      { id: 'n', name: 'Noun', abbr: 'n', cats: ['number'] },
+      { id: 'v', name: 'Verb', abbr: 'v', cats: ['mood', 'tense', 'person', 'number'], switchOffs: [{ when: { mood: ['inf'] }, off: ['tense', 'person', 'number'] }] },
+      { id: 'art', name: 'Article', abbr: 'art', cats: [] },
+      { id: 'part', name: 'Particle', abbr: 'part', cats: [] },
+    ],
+    syntax: { wordOrder: 'SVO', adjective: 'before', adposition: 'pre', negation: { particleWordId: 'not', position: 'after-verb' }, question: { invert: true } },
+    words: [
+      { id: 'boy', lemma: 'boy', pos: 'n', gloss: 'boy', kinds: ['person'], forms: [['boy', 'number=sg'], ['boys', 'number=pl']] },
+      { id: 'girl', lemma: 'girl', pos: 'n', gloss: 'girl', kinds: ['person'], forms: [['girl', 'number=sg'], ['girls', 'number=pl']] },
+      { id: 'apple', lemma: 'apple', pos: 'n', gloss: 'apple', kinds: ['object'], forms: [['apple', 'number=sg'], ['apples', 'number=pl']] },
+      { id: 'the', lemma: 'the', pos: 'art', gloss: 'the' },
+      { id: 'a', lemma: 'a', pos: 'art', gloss: 'a' },
+      { id: 'an', lemma: 'an', pos: 'art', gloss: 'a' },
+      { id: 'not', lemma: 'not', pos: 'part', gloss: 'not' },
+      {
+        id: 'see', lemma: 'see', pos: 'v', gloss: 'see', valency: 'transitive',
+        forms: [['sees', 'mood=ind,tense=prs,person=3,number=sg'], ['see', 'mood=ind,tense=prs,person=3,number=pl'], ['saw', 'mood=ind,tense=pst,person=3,number=sg'], ['saw', 'mood=ind,tense=pst,person=3,number=pl'], ['see', 'mood=inf']],
+      },
+      {
+        id: 'do', lemma: 'do', pos: 'v', gloss: 'do', valency: 'transitive',
+        forms: [['does', 'mood=ind,tense=prs,person=3,number=sg'], ['do', 'mood=ind,tense=prs,person=3,number=pl'], ['did', 'mood=ind,tense=pst,person=3,number=sg'], ['did', 'mood=ind,tense=pst,person=3,number=pl'], ['do', 'mood=inf']],
+      },
+    ],
+  });
+}
