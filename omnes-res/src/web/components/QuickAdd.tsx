@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { defaultClassId, dictionaryEntries, generateWords, seededRng, spell, uid, validate, type LanguageDoc, type Word } from '../../engine';
+import { alreadyInDictionary, defaultClassId, dictionaryEntries, generateWords, seededRng, spell, uid, validate, type LanguageDoc, type Word } from '../../engine';
 import { toast, update, useLang } from '../store';
 import { Modal } from './ui';
 import { PlayButton, SoundInput } from './lang';
@@ -177,6 +177,7 @@ export function QuickAdd({
                   <Candidates lang={lang} posId={r.posId} current={r.ipa} onPick={(v) => setRows(rows.map((x, j) => (j === i ? { ...x, ipa: v } : x)))} />
                 </div>
               )}
+              <AlreadyThere lang={lang} ipa={r.ipa} />
               {issues.map((x) => (
                 <div key={x.message} className="err">
                   {spell(r.ipa, lang.orthography)}: {x.message}
@@ -212,5 +213,21 @@ export function QuickAdd({
         )}
       </div>
     </Modal>
+  );
+}
+
+/** "Already in the dictionary": the word being typed exists, or is a form of another word. Saving stays allowed. */
+export function AlreadyThere({ lang, ipa, exceptId }: { lang: LanguageDoc; ipa: string; exceptId?: string }) {
+  const hits = useMemo(() => alreadyInDictionary(lang, ipa, exceptId), [lang, ipa, exceptId]);
+  if (!hits.length) return null;
+  return (
+    <div className="small" role="status" style={{ color: 'var(--warn)' }}>
+      {hits.map((h, k) => (
+        <div key={h.wordId + (h.form ?? '')}>
+          {k === 0 && !h.form ? 'Already in the dictionary: ' : h.form ? 'Also a form of ' : 'Also: '}
+          <span className="lang">{h.spelling}</span> “{h.gloss}”{h.form ? `, ${h.form}` : ''}
+        </div>
+      ))}
+    </div>
   );
 }

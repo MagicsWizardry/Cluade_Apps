@@ -463,6 +463,8 @@ export interface CheckedClause {
   kind?: 'relative' | 'question' | 'absolute' | 'quote';
   /** a quotation's marks as typed, and the punctuation inside them */
   marks?: { open: string; close: string; punct: string };
+  /** which quotation (clauses of one quotation share it: “The girl runs, but the boy walks”) */
+  span?: number;
   /** the relative pronoun or question word */
   head?: number;
   /** index (in `clauses`) of the clause it belongs to */
@@ -1252,17 +1254,22 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
   // introduces the clause after it (or, when joining words come last, the one before it).
   // A relative pronoun starts a clause inside the one it's in; a question word after a verb
   // like "ask" starts an indirect question.
-  type Clause = { toks: number[]; joiner?: Joiner; kind?: 'relative' | 'question' | 'absolute' | 'quote'; head?: number; parent?: number };
-  // Quotations: the words between “ and ” (or " and "), told from the marks after each word.
+  type Clause = { toks: number[]; joiner?: Joiner; kind?: 'relative' | 'question' | 'absolute' | 'quote'; head?: number; parent?: number; span?: number };
+  // Quotations: the words between “ and ” (or " and "), told from the marks after each word; each quotation has its number.
   const quoted: boolean[] = [];
+  const spanOf: number[] = [];
   {
     let inQ = false;
+    let n = -1;
     toks.forEach((t, i) => {
       quoted[i] = inQ && !!t.text;
+      spanOf[i] = quoted[i] ? n : -1;
       for (const ch of t.trail) {
-        if (ch === '“' || ch === '«' || ch === '„') inQ = true;
-        else if (ch === '”' || ch === '»') inQ = false;
-        else if (ch === '"') inQ = !inQ;
+        const open = ch === '“' || ch === '«' || ch === '„' || (ch === '"' && !inQ);
+        if (open) {
+          inQ = true;
+          n++;
+        } else if (ch === '”' || ch === '»' || ch === '"') inQ = false;
       }
     });
   }
@@ -1347,7 +1354,10 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
           }
         }
       } else all[at].toks.push(i);
-      if (quoted[i]) all[at].kind ??= 'quote';
+      if (quoted[i]) {
+        all[at].kind ??= 'quote';
+        all[at].span ??= spanOf[i];
+      }
     }
     // a quotation is a clause of its own, beginning and ending at its marks
     const nq = near(i, 1);
@@ -1631,7 +1641,7 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
     ...(c.joiner ? { joiner: c.joiner.tok } : {}),
     ...(c.kind ? { kind: c.kind, head: c.head } : {}),
     ...(c.parent !== undefined && clauseList.includes(all[c.parent]) ? { parent: clauseList.indexOf(all[c.parent]) } : {}),
-    ...(c.kind === 'quote' ? { marks: quoteMarks(c.toks) } : {}),
+    ...(c.kind === 'quote' ? { marks: quoteMarks(toks.map((_, k) => k).filter((k) => spanOf[k] === c.span)), span: c.span } : {}),
   }));
   return { ok: !issues.some((x) => x.severity === 'error'), tokens, issues, gloss: glossParts.join(' '), links, ambiguities, clauses: clausesOut };
 }

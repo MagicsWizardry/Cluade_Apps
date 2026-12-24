@@ -15,6 +15,7 @@ import { ancestry, automaticEnglish, markHandSet, type LanguageDoc, autoClassId,
 import { useFamilyDocs, useProjectLanguages } from '../family';
 import { MeaningFields } from '../components/Meanings';
 import { autoCategorize } from '../autocat';
+import { AlreadyThere } from '../components/QuickAdd';
 
 /** Which case this verb wants for each argument, when it isn't the language's usual one. */
 function CaseFrame({ word, edit }: { word: W; edit: (fn: (w: W) => void) => void }) {
@@ -404,6 +405,9 @@ export function WordEditor({ word, onBack }: { word: Word; onBack?: () => void }
   const inv = inventory(lang);
   const lemma = effectiveLemma(word, ctx);
   const issues = validate(lemma, lang, inv);
+  // the dictionary as it was when this word was opened: other words don't change while it's typed, so it's indexed once
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const openedLang = useMemo(() => lang, [word.id]);
   const pron = pronounce(lemma, lang, inv);
   const pos = lang.grammar.partsOfSpeech.find((p) => p.id === word.posId);
   const classes = lang.grammar.classes.filter((c) => c.posId === word.posId);
@@ -511,7 +515,10 @@ export function WordEditor({ word, onBack }: { word: Word; onBack?: () => void }
                 </button>
               </div>
             ) : (
-              <SoundInput value={word.lemma} onChange={(v) => edit((w) => void (w.lemma = v), 'lemma')} />
+              <div className="stack tight">
+                <SoundInput value={word.lemma} onChange={(v) => edit((w) => void (w.lemma = v), 'lemma')} />
+                <AlreadyThere lang={openedLang} ipa={word.lemma} exceptId={word.id} />
+              </div>
             )}
           </Field>
           <Field label="Part of speech">
@@ -846,7 +853,7 @@ export function WordEditor({ word, onBack }: { word: Word; onBack?: () => void }
 function EnglishForms({ word, isVerb, isNoun, edit }: { word: W; isVerb: boolean; isNoun: boolean; edit: (fn: (w: W) => void) => void }) {
   if (!isVerb && !isNoun) return null;
   const auto = automaticEnglish(word.meanings[0]?.gloss ?? '');
-  const set = (k: 'past' | 'pastParticiple' | 'plural', v: string) =>
+  const set = (k: 'past' | 'pastParticiple' | 'ing' | 'plural', v: string) =>
     edit((w) => {
       const e = { ...(w.english ?? {}) };
       if (v.trim()) e[k] = v.trim();
@@ -856,7 +863,7 @@ function EnglishForms({ word, isVerb, isNoun, edit }: { word: W; isVerb: boolean
   return (
     <div className="stack tight">
       <span className="label">English forms</span>
-      <span className="hint">Used when the checker translates. Leave blank to use the usual form (irregular verbs like sing → sang, sung are known).</span>
+      <span className="hint">Used when the checker translates. Leave blank to use the usual form (irregular verbs like sing → sang, sung, and doubling like submit → submitted, are known).</span>
       <div className="grid">
         {isVerb && (
           <>
@@ -865,6 +872,9 @@ function EnglishForms({ word, isVerb, isNoun, edit }: { word: W; isVerb: boolean
             </Field>
             <Field label="Past participle">
               <TextInput value={word.english?.pastParticiple ?? ''} placeholder={auto.pastParticiple} onChange={(v) => set('pastParticiple', v)} ariaLabel="English past participle" />
+            </Field>
+            <Field label="-ing form">
+              <TextInput value={word.english?.ing ?? ''} placeholder={auto.ing} onChange={(v) => set('ing', v)} ariaLabel="English -ing form" />
             </Field>
           </>
         )}

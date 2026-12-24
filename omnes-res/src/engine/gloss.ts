@@ -146,3 +146,39 @@ export function readingLabel(lang: LanguageDoc, e: FormEntry): string {
 }
 
 export { inventory };
+
+/**
+ * A word being typed that's already in the dictionary: as a word of its own, or as a form of another word
+ * ("arēno" = ar, plural nominative). For the repeated-word notice; `exceptId` is the word being edited.
+ */
+export function alreadyInDictionary(lang: LanguageDoc, ipa: string, exceptId?: string): { wordId: string; spelling: string; gloss: string; form?: string }[] {
+  const v = ipa.trim();
+  if (!v) return [];
+  const idx = formIndex(lang);
+  const out: { wordId: string; spelling: string; gloss: string; form?: string }[] = [];
+  const byId = new Map(lang.words.map((w) => [w.id, w]));
+  for (const e of idx.byIpa.get(v) ?? []) {
+    if (e.gap) continue;
+    const id = e.wordId.split('~')[0];
+    if (id === exceptId) continue;
+    const w = byId.get(id);
+    if (!w) continue;
+    const isLemma = !e.bundle || w.lemma === v;
+    const names = isLemma
+      ? undefined
+      : Object.entries(e.bundle ?? {})
+          .map(([c, val]) => lang.grammar.categories.find((x) => x.id === c)?.values.find((x) => x.id === val)?.name.toLowerCase())
+          .filter(Boolean)
+          .join(' ');
+    if (out.some((o) => o.wordId === id && (isLemma ? !o.form : o.form === names))) continue;
+    out.push({ wordId: id, spelling: spell(w.lemma, lang.orthography), gloss: primaryGloss(w), ...(names ? { form: names } : {}) });
+  }
+  // one line per word: the word itself first, then the forms ("accusative singular or accusative plural")
+  const grouped: typeof out = [];
+  for (const o of out) {
+    const g = grouped.find((x) => x.wordId === o.wordId && !!x.form === !!o.form);
+    if (g && o.form) g.form = `${g.form} or ${o.form}`;
+    else if (!g) grouped.push({ ...o });
+  }
+  return grouped.sort((a, b) => Number(!!a.form) - Number(!!b.form)).slice(0, 4);
+}

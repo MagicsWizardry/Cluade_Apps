@@ -469,7 +469,7 @@ export interface Word {
   /** Verbs: a clause it takes as its object: accusative + infinitive ("say", "think"), an indirect question ("ask"), or an infinitive ("want to run"). */
   complement?: VerbComplement;
   /** English forms the built-in irregular table doesn't know ("sing": past "sang", past participle "sung"; "person": plural "people"). */
-  english?: { past?: string; pastParticiple?: string; plural?: string };
+  english?: { past?: string; pastParticiple?: string; ing?: string; plural?: string };
   /** Written joined to the word before it (an enclitic like -que "and") or after it (a proclitic). */
   clitic?: 'before' | 'after';
   /** A relative pronoun ("who", "which"): starts a clause, agrees with its noun, takes its case from its own clause. Or a question word ("what?") that can start an indirect question. */

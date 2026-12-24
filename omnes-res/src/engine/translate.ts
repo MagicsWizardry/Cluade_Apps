@@ -9,6 +9,7 @@
  */
 import { englishBases } from './vocab';
 import { PAST, PAST_PARTICIPLE, PLURALS } from './english';
+import { englishIng, englishPast, englishPastParticiple, englishPlural, englishThird, IRREGULAR_VERBS, pastIsBase } from './englishforms';
 import { bundleLabel, lemmaContext, participleDef, posBundles, posCategories, primaryGloss } from './morphology';
 import { checkSentence, absoluteCase, deponentIn, isCopula, pronounPos, buildClause, coordinates, resolveSyntax, wordKind, type CheckResult, type ClauseSpec, type PhraseSpec, type ResolvedSyntax, type SentenceIssue } from './syntax';
 import { spell } from './orthography';
@@ -122,49 +123,21 @@ const head = (gloss: string) => {
   const [h, ...rest] = g.split(/\s+/);
   return { head: h?.toLowerCase() ?? '', rest: rest.join(' ') };
 };
-const doubles = (v: string) => /^[^aeiou]*[aeiou][bdgmnprt]$/.test(v) && v.length <= 4;
 function pastOf(v: string, w?: Word): string {
-  if (w?.english?.past) return w.english.past;
-  if (PAST[v]) return PAST[v];
-  if (v.endsWith('e')) return v + 'd';
-  if (/[^aeiou]y$/.test(v)) return v.slice(0, -1) + 'ied';
-  if (doubles(v)) return v + v.slice(-1) + 'ed';
-  return v + 'ed';
+  return w?.english?.past || englishPast(v);
 }
-const ppOf = (v: string, w?: Word) => w?.english?.pastParticiple ?? PAST_PARTICIPLE[v] ?? (w?.english?.past || pastOf(v));
-function ingOf(v: string): string {
-  if (v === 'be' || v === 'see' || v === 'flee' || v === 'agree') return v + 'ing';
-  if (v.endsWith('ie')) return v.slice(0, -2) + 'ying';
-  if (/[^aeiouy]e$/.test(v) || /[^e]ue$/.test(v)) return v.slice(0, -1) + 'ing';
-  if (doubles(v)) return v + v.slice(-1) + 'ing';
-  return v + 'ing';
-}
-function thirdOf(v: string): string {
-  if (v === 'be') return 'is';
-  if (v === 'have') return 'has';
-  if (v === 'do' || v === 'go') return v + 'es';
-  if (/(s|x|z|ch|sh|o)$/.test(v)) return v + 'es';
-  if (/[^aeiou]y$/.test(v)) return v.slice(0, -1) + 'ies';
-  return v + 's';
-}
+const ppOf = (v: string, w?: Word) => w?.english?.pastParticiple || (w?.english?.past && !IRREGULAR_VERBS[v] ? w.english.past : englishPastParticiple(v));
+const ingOf = (v: string, w?: Word) => w?.english?.ing || englishIng(v);
+const thirdOf = englishThird;
 function pluralOf(noun: string, w?: Word): string {
-  if (w?.english?.plural) return w.english.plural;
-  const words = noun.split(' ');
-  const last = words.pop()!;
-  const lower = last.toLowerCase();
-  let p: string;
-  if (PLURALS[lower]) p = PLURALS[lower];
-  else if (/(s|x|z|ch|sh)$/.test(lower)) p = last + 'es';
-  else if (/[^aeiou]y$/.test(lower)) p = last.slice(0, -1) + 'ies';
-  else p = last + 's';
-  return [...words, p].join(' ');
+  return w?.english?.plural || englishPlural(noun);
 }
 
 /** The English forms a word gets without overrides: what the word editor shows as placeholders. */
-export function automaticEnglish(gloss: string): { past: string; pastParticiple: string; plural: string } {
+export function automaticEnglish(gloss: string): { past: string; pastParticiple: string; ing: string; plural: string } {
   const h = head(gloss);
   const tail = h.rest ? ' ' + h.rest : '';
-  return { past: pastOf(h.head) + tail, pastParticiple: ppOf(h.head) + tail, plural: pluralOf(gloss.trim()) };
+  return { past: pastOf(h.head) + tail, pastParticiple: ppOf(h.head) + tail, ing: ingOf(h.head) + tail, plural: pluralOf(gloss.trim()) };
 }
 
 /** English verb words for one verb: helpers first, main verb last; the subject goes after `subjAt` words (0 = before all). */
@@ -195,7 +168,7 @@ export function englishVerb(gloss: string, f: VerbFeatures & { negative?: boolea
     if (c.kind === 'modal') form = c.verb;
     else if (prev?.kind === 'modal') form = c.verb;
     else if (prev?.kind === 'have') form = c.verb === v && c.kind === 'main' ? ppOf(v, w) : c.verb === 'be' ? 'been' : c.verb;
-    else if (prev?.kind === 'prog') form = c.kind === 'main' ? ingOf(v) : 'being';
+    else if (prev?.kind === 'prog') form = c.kind === 'main' ? ingOf(v, w) : 'being';
     else if (prev?.kind === 'pass') form = c.kind === 'main' ? ppOf(v, w) : c.verb;
     else if (mood === 'imperative' || mood === 'infinitive') form = c.verb;
     else form = finite(c.verb, f.tense === 'past' ? 'past' : 'present');
@@ -562,11 +535,17 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
   };
 
   const parts: { text: string; quote?: NonNullable<CheckResult['clauses'][number]['marks']> }[] = [];
+  let lastSpan: number | undefined;
   r.clauses.forEach((c, k) => {
     if (c.kind === 'quote') {
-      parts.push({ text: clause(k), quote: c.marks ?? { open: '“', close: '”', punct: '' } });
+      // a quotation's later clauses ("…, but the boy walks") stay inside its marks
+      const prev = parts[parts.length - 1];
+      if (prev?.quote && c.span !== undefined && c.span === lastSpan) prev.text = `${prev.text}, ${clause(k)}`.replace(/, (and|or|but) /g, ' $1 ');
+      else parts.push({ text: clause(k), quote: c.marks ?? { open: '“', close: '”', punct: '' } });
+      lastSpan = c.span;
       return;
     }
+    lastSpan = undefined;
     if (c.kind) return; // relative and question clauses go inside the clause they belong to
     parts.push({ text: clause(k) });
   });
@@ -640,7 +619,7 @@ function lexicon(lang: LanguageDoc, syn: ResolvedSyntax): Lex[] {
         add(v + tail, { kind: 'verb', wordId: w.id, form: 'base', meaning: mi });
         add(pastOf(v, mi === 0 ? w : undefined) + tail, { kind: 'verb', wordId: w.id, form: 'past', meaning: mi });
         add(ppOf(v, mi === 0 ? w : undefined) + tail, { kind: 'verb', wordId: w.id, form: 'pp', meaning: mi });
-        add(ingOf(v) + tail, { kind: 'verb', wordId: w.id, form: 'ing', meaning: mi });
+        add(ingOf(v, mi === 0 ? w : undefined) + tail, { kind: 'verb', wordId: w.id, form: 'ing', meaning: mi });
         add(thirdOf(v) + tail, { kind: 'verb', wordId: w.id, form: 'third', meaning: mi });
       } else if (k === 'adjective') {
         add(g, { kind: 'adj', wordId: w.id, meaning: mi });
@@ -673,7 +652,11 @@ export interface EnglishClauseReading {
   /** words that are in the dictionary as something else, or not at all */
   unknown: string[];
   /** "wants to praise the mother": an infinitive after the verb, with its own nouns */
-  infinitive?: { wordIds: ID[]; text: string; nouns: EnglishNoun[] };
+  infinitive?: { wordIds: ID[]; text: string; nouns: EnglishNoun[]   /** "put" with I / you / we / they: present or past? */
+  tenseNote?: string;
+};
+  /** "put" with I / you / we / they: present or past? */
+  tenseNote?: string;
 }
 
 /**
@@ -955,9 +938,18 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
       // "read" is base, past and past participle at once: the helpers before it say which ("has been read" → participle)
       const has = (...xs: string[]) => aux.some((x) => xs.includes(x));
       const pick = (form: Lex['form']) => verbs.find((v) => v.form === form);
+      // "put", "cut", "spread": base and past alike. With he / she / it / a noun and no -s, it can only be the past;
+      // with I / you / we / they it could be either, and the reading says so.
+      const subjN = cur.nouns.find((n) => n.rel === 'subject');
+      const third = !!subjN && !subjN.plural && (!subjN.pronoun || subjN.pronoun.person === 3);
+      const both = !aux.length && pick('base') && pick('past') && pick('base')!.words.join(' ') === pick('past')!.words.join(' ');
+      if (both && !third && subjN) cur.tenseNote = `“${t.text}” could be present or past; read as present.`;
       const chosen =
         (has('am', 'is', 'are', 'was', 'were', 'be', 'been', 'being', 'have', 'has', 'had') && pick('pp')) ||
         (has('to', 'will', 'shall', 'would', 'may', 'might', 'must', 'can', 'could', 'should', 'do', 'does', 'did') && pick('base')) ||
+        (both && third && pick('past')) ||
+        // "submitted" with no helper is the past, not the participle
+        (!aux.length && verbs.every((v) => v.form === 'past' || v.form === 'pp') && pick('past')) ||
         verbs[0];
       const f = featuresFromEnglish(aux, chosen.form!);
       cur.verb = { wordIds: [...new Set(verbs.map((v) => v.wordId!))], text: [...aux.filter((a) => a !== 'not'), t.text].join(' '), features: f, negative: aux.includes('not') };
@@ -1452,5 +1444,6 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
   // a word kept out of translation was the only one for its meaning
   const kept = [...new Set(usedIds)].map((id) => ctx.byId.get(id)).filter((w): w is Word => !!w && notForTranslation(lang, w));
   const notes = kept.map((w) => `Only “${spell(w.lemma, lang.orthography)}” means “${primaryGloss(w)}”, and it’s tagged ${w.tags.map((id) => lang.tags.find((x) => x.id === id && x.noTranslate)?.name).filter(Boolean).join(', ')}.`);
+  notes.push(...E.flatMap((c) => (c.tenseNote ? [c.tenseNote] : [])));
   return { text: t[0].toUpperCase() + t.slice(1) + (/\?\s*$/.test(english) ? '?' : '.'), gloss: glosses.join(' '), missing: [...new Set(missing)], ...(notes.length ? { notes } : {}) };
 }

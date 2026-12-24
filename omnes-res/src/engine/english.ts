@@ -3,6 +3,7 @@
  * turn glosses ("see", "river") into plain, correct English: plurals, verb
  * agreement and tense, articles, questions, commands and negation.
  */
+import { englishIng, englishPast, englishPastParticiple, englishPlural, englishThird, IRREGULAR_PLURALS, IRREGULAR_VERBS } from './englishforms';
 import type { Bundle, LanguageDoc } from './types';
 
 export interface ValueMeaning {
@@ -40,75 +41,20 @@ export function meaningOf(vm: Map<string, ValueMeaning>, b: Bundle): ValueMeanin
   return out;
 }
 
-export const PLURALS: Record<string, string> = {
-  man: 'men', woman: 'women', child: 'children', person: 'people', foot: 'feet', tooth: 'teeth', mouse: 'mice', fish: 'fish', sheep: 'sheep', deer: 'deer',
-  wolf: 'wolves', knife: 'knives', leaf: 'leaves', life: 'lives', wife: 'wives', ox: 'oxen', goose: 'geese', elf: 'elves', half: 'halves', thief: 'thieves', loaf: 'loaves',
-};
-
-export function pluralize(noun: string): string {
-  const words = noun.split(' ');
-  const last = words.pop()!;
-  const lower = last.toLowerCase();
-  let p: string;
-  if (PLURALS[lower]) p = PLURALS[lower];
-  else if (/(s|x|z|ch|sh)$/.test(lower)) p = last + 'es';
-  else if (/[^aeiou]y$/.test(lower)) p = last.slice(0, -1) + 'ies';
-  else p = last + 's';
-  return [...words, p].join(' ');
-}
-
-export const PAST: Record<string, string> = {
-  be: 'was', have: 'had', do: 'did', go: 'went', see: 'saw', sing: 'sang', come: 'came', take: 'took', give: 'gave', make: 'made', know: 'knew', eat: 'ate',
-  drink: 'drank', run: 'ran', speak: 'spoke', write: 'wrote', find: 'found', tell: 'told', say: 'said', think: 'thought', hold: 'held', stand: 'stood', sit: 'sat',
-  fall: 'fell', fly: 'flew', swim: 'swam', break: 'broke', bring: 'brought', buy: 'bought', build: 'built', catch: 'caught', feel: 'felt', fight: 'fought',
-  forget: 'forgot', get: 'got', grow: 'grew', hear: 'heard', hide: 'hid', keep: 'kept', lead: 'led', leave: 'left', lose: 'lost', meet: 'met', pay: 'paid',
-  read: 'read', ride: 'rode', rise: 'rose', sell: 'sold', send: 'sent', shine: 'shone', shoot: 'shot', sleep: 'slept', steal: 'stole', strike: 'struck',
-  teach: 'taught', throw: 'threw', wake: 'woke', wear: 'wore', win: 'won', begin: 'began', bite: 'bit', blow: 'blew', burn: 'burned', choose: 'chose',
-  dig: 'dug', draw: 'drew', dream: 'dreamed', drive: 'drove', feed: 'fed', forgive: 'forgave', freeze: 'froze', hang: 'hung', hit: 'hit', hurt: 'hurt',
-  lay: 'laid', lie: 'lay', light: 'lit', mean: 'meant', put: 'put', ring: 'rang', seek: 'sought', set: 'set', shake: 'shook', shut: 'shut', sink: 'sank',
-  slay: 'slew', speed: 'sped', spend: 'spent', spin: 'spun', spring: 'sprang', sting: 'stung', swear: 'swore', sweep: 'swept', swing: 'swung', tear: 'tore',
-  understand: 'understood', weave: 'wove', weep: 'wept', wind: 'wound', cut: 'cut', let: 'let', become: 'became', bear: 'bore', bleed: 'bled', breed: 'bred',
-};
-
-function pastOf(v: string): string {
-  if (PAST[v]) return PAST[v];
-  if (v.endsWith('e')) return v + 'd';
-  if (/[^aeiou]y$/.test(v)) return v.slice(0, -1) + 'ied';
-  if (doubles(v)) return v + v.slice(-1) + 'ed';
-  return v + 'ed';
-}
-
+// the English forms live in englishforms.ts; these names stay for the modules that use them
+export const PLURALS: Record<string, string> = IRREGULAR_PLURALS;
+export const pluralize = englishPlural;
+export const PAST: Record<string, string> = Object.fromEntries(Object.entries(IRREGULAR_VERBS).map(([b, [p]]) => [b, p]));
 /** Past participles that differ from the past tense. */
-export const PAST_PARTICIPLE: Record<string, string> = {
-  be: 'been', do: 'done', go: 'gone', see: 'seen', sing: 'sung', take: 'taken', give: 'given', know: 'known', eat: 'eaten', drink: 'drunk', run: 'run',
-  speak: 'spoken', write: 'written', fall: 'fallen', fly: 'flown', swim: 'swum', break: 'broken', forget: 'forgotten', get: 'gotten', grow: 'grown', hide: 'hidden',
-  ride: 'ridden', rise: 'risen', steal: 'stolen', throw: 'thrown', wake: 'woken', wear: 'worn', begin: 'begun', bite: 'bitten', blow: 'blown', choose: 'chosen',
-  draw: 'drawn', drive: 'driven', forgive: 'forgiven', freeze: 'frozen', lie: 'lain', ring: 'rung', shake: 'shaken', sink: 'sunk', slay: 'slain', spring: 'sprung',
-  swear: 'sworn', tear: 'torn', weave: 'woven', become: 'become', bear: 'borne', come: 'come', show: 'shown', sew: 'sewn', mow: 'mown', strive: 'striven',
-};
-
-const doubles = (v: string) => /^[^aeiou]*[aeiou][bdgmnprt]$/.test(v) && v.length <= 4;
+export const PAST_PARTICIPLE: Record<string, string> = Object.fromEntries(Object.entries(IRREGULAR_VERBS).filter(([, [p, pp]]) => p !== pp).map(([b, [, pp]]) => [b, pp]));
+const pastOf = englishPast;
+const thirdOf = englishThird;
 
 /** "to praise" → "praising" (ing) or "praised" (ed); keeps particles: "look at" → "looked at". */
 export function englishParticiple(gloss: string, kind: 'ing' | 'ed'): string {
   const { head: v, rest } = splitVerb(gloss);
-  let out: string;
-  if (kind === 'ed') out = PAST_PARTICIPLE[v] ?? pastOf(v);
-  else if (v === 'be' || v === 'see' || v === 'flee' || v === 'agree') out = v + 'ing';
-  else if (v.endsWith('ie')) out = v.slice(0, -2) + 'ying';
-  else if (/[^aeiouy]e$/.test(v) || /[^e]ue$/.test(v)) out = v.slice(0, -1) + 'ing';
-  else if (doubles(v)) out = v + v.slice(-1) + 'ing';
-  else out = v + 'ing';
+  const out = kind === 'ed' ? englishPastParticiple(v) : englishIng(v);
   return rest ? `${out} ${rest}` : out;
-}
-
-function thirdOf(v: string): string {
-  if (v === 'be') return 'is';
-  if (v === 'have') return 'has';
-  if (v === 'do' || v === 'go') return v + 'es';
-  if (/(s|x|z|ch|sh|o)$/.test(v)) return v + 'es';
-  if (/[^aeiou]y$/.test(v)) return v.slice(0, -1) + 'ies';
-  return v + 's';
 }
 
 /** "to see" → "see"; keeps particles: "look at" → head "look", rest "at". */
