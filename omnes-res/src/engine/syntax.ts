@@ -455,6 +455,8 @@ export interface CheckResult {
   ambiguities: Ambiguity[];
   /** How the sentence splits into clauses: their tokens, the joining word, relative or question clauses and the clause they hang on. */
   clauses: CheckedClause[];
+  /** the sentence ends in "?" (outside any quotation) */
+  question?: boolean;
 }
 
 export interface CheckedClause {
@@ -602,6 +604,17 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
       links.push({ from: x.h.tok, to: x.p.tok, type: 'auxiliary' });
     }
   }
+  // A pronoun beside a noun that agrees with it in gender, number and case describes it: "erus taras" (this girl),
+  // "dulaes pesaes" (his own house). Only pronouns with no person (this, that, own…); alone they stay pronouns.
+  const pronIds = new Set(pronounPos(lang).map((p) => p.id));
+  const personCats = new Set(lang.grammar.categories.filter((c) => c.values.some((v) => /^[123]/.test(v.abbr) || /^(first|second|third)/i.test(v.name))).map((c) => c.id));
+  const agreeCats = ['gender', 'number', 'case'].map((n) => lang.grammar.categories.find((c) => c.id === n || c.name.toLowerCase() === n)?.id).filter((x): x is ID => !!x);
+  const pronMod = (c: Choice) => {
+    if (c.kind !== 'noun' || !pronIds.has(c.word.posId) || c.word.special || Object.keys(c.bundle).some((k) => personCats.has(k))) return undefined;
+    return ch.find((n) => n.kind === 'noun' && !pronIds.has(n.word.posId) && Math.abs(n.tok - c.tok) === 1 && agreeCats.every((k) => c.bundle[k] === undefined || (n.bundle[k] ?? fixedOf(n)[k]) === undefined || c.bundle[k] === (n.bundle[k] ?? fixedOf(n)[k])));
+  };
+  const fixedOf = (n: Choice) => fixedValues(lang, n.word, ctx);
+  ch = ch.map((c) => (pronMod(c) ? { ...c, kind: 'adjective' as WordKind } : c));
   const allVerbs = ch.filter((c) => c.kind === 'verb');
   const nouns = ch.filter((c) => c.kind === 'noun');
   // Verb frames: "say" + accusative + infinitive, "want" + infinitive. The infinitive belongs to the main verb.
@@ -730,7 +743,8 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     }
     links.push({ from: g.tok, to: head.tok, type: 'possessor' });
     const sev = orderSeverity(genRule.strength);
-    if (!preferred.length && sev) issues.push({ severity: sev, kind: 'order', token: g.tok, message: `In ${name}, possessors ${genRule.strength === 'always' ? 'come' : 'usually come'} ${syn.genitive} the noun they belong to.` });
+    // "whose" stands at the start of its clause, before what it owns
+    if (!preferred.length && sev && g.word.special !== 'relative') issues.push({ severity: sev, kind: 'order', token: g.tok, message: `In ${name}, possessors ${genRule.strength === 'always' ? 'come' : 'usually come'} ${syn.genitive} the noun they belong to.` });
   }
 
   // 2. Arguments of the verb, by case (or, without case marking, by position).
@@ -952,9 +966,11 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   const clauseRule = orderRule(syn, 'clause');
   const clauseSev = orderSeverity(clauseRule.strength);
   if (v && clauseSev && syn.wordOrder !== 'free' && caseLanguage) {
-    const ownObj = obj.find((o) => ch.includes(o));
+    // a relative or question word stands at the start of its clause wherever its role would put it ("werus riri pumin")
+    const fronted = (c?: Choice) => !!c && (c.word.special === 'relative' || c.word.special === 'question') && c.tok === Math.min(...ch.map((x) => x.tok));
+    const ownObj = obj.find((o) => ch.includes(o) && !fronted(o));
     // a two-word verb stands where its helper stands (the participle may come first: "laudata mater est")
-    const pos: Record<string, number | undefined> = { S: subj[0]?.tok, O: ownObj?.tok, V: pairs.find((x) => x.verb.tok === v.tok)?.h.tok ?? v.tok };
+    const pos: Record<string, number | undefined> = { S: fronted(subj[0]) ? undefined : subj[0]?.tok, O: ownObj?.tok, V: pairs.find((x) => x.verb.tok === v.tok)?.h.tok ?? v.tok };
     const present = syn.wordOrder.split('').filter((k) => pos[k] !== undefined);
     const actual = [...present].sort((a, b) => pos[a]! - pos[b]!);
     if (present.join('') !== actual.join('')) {
@@ -1254,7 +1270,7 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
   // introduces the clause after it (or, when joining words come last, the one before it).
   // A relative pronoun starts a clause inside the one it's in; a question word after a verb
   // like "ask" starts an indirect question.
-  type Clause = { toks: number[]; joiner?: Joiner; kind?: 'relative' | 'question' | 'absolute' | 'quote'; head?: number; parent?: number; span?: number };
+  type Clause = { toks: number[]; joiner?: Joiner; kind?: 'relative' | 'question' | 'absolute' | 'quote'; head?: number; parent?: number; span?: number; cont?: Clause };
   // Quotations: the words between “ and ” (or " and "), told from the marks after each word; each quotation has its number.
   const quoted: boolean[] = [];
   const spanOf: number[] = [];
@@ -1275,7 +1291,17 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
   }
   const all: Clause[] = [{ toks: [] }];
   let at = 0;
-  let rel: { parent: number; verbSeen: boolean } | undefined;
+  let rel: { parent: number; verbSeen: boolean; endAt?: number; clause: Clause } | undefined;
+  let lastRel: Clause | undefined;
+  // relative clauses inside relative clauses: the outer ones wait here
+  const relStack: NonNullable<typeof rel>[] = [];
+  const endRel = (i: number) => {
+    at = rel!.parent;
+    lastRel = rel!.clause;
+    rel = relStack.pop();
+    relEnded = i;
+  };
+  const negIds = new Set([syn.negation?.particleWordId, syn.negation?.commandWordId].filter(Boolean));
   let relEnded = -1;
   const coord = new Map<number, number>();
   const andToks = new Set<number>();
@@ -1308,7 +1334,17 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
       const cw = conn && ctx.byId.get(conn.wordId);
       const relW = ws.find((w) => w.special === 'relative');
       const qW = ws.find((w) => w.special === 'question');
-      if (cw) {
+      if (rel?.endAt === i) {
+        // the "not" after a relative clause's verb is still the relative clause's
+        all[at].toks.push(i);
+        endRel(i);
+      } else if (cw && coordinates(cw) && lastRel && relEnded === near(i, -1) && isVerbTok(near(i, 1))) {
+        // "…, wero gerin ato astorun, …": a second verb joined to a relative clause belongs to it (who runs and walks)
+        const c: Clause = { toks: [], joiner: { tok: i, word: cw, text: t.text }, kind: 'relative', head: lastRel.head, parent: lastRel.parent, cont: lastRel };
+        all.push(c);
+        at = all.length - 1;
+        rel = { parent: lastRel.parent ?? 0, verbSeen: false, clause: c };
+      } else if (cw) {
         // Nouns joined by "and" (puer et puella, puer puellaque) fill one role: no new clause.
         const r = t.clitic === 'before' ? near(i, -1) : near(i, 1);
         const l = t.clitic === 'before' ? near(r, -1) : near(i, -1);
@@ -1332,26 +1368,30 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
           }
         }
       } else if (relW && all[at].toks.length) {
-        all.push({ toks: [i], kind: 'relative', head: i, parent: at });
-        rel = { parent: at, verbSeen: false };
+        const c: Clause = { toks: [i], kind: 'relative', head: i, parent: at };
+        all.push(c);
+        // inside a relative clause still waiting for its verb: this one nests in it
+        if (rel && !rel.verbSeen) relStack.push(rel);
+        rel = { parent: at, verbSeen: false, clause: c };
         at = all.length - 1;
       } else if (qW && !rel && all[at].toks.some((k) => wordsAt(k).some((w) => w.complement?.type === 'question'))) {
         all.push({ toks: [i], kind: 'question', head: i, parent: at });
         at = all.length - 1;
+      } else if (qW && !rel && !all[at].toks.length && at > 0 && all[at - 1].toks.some((k) => wordsAt(k).some((w) => w.complement?.type === 'question'))) {
+        // "Tiri kerpin, ōpēnos tara pumin": after a comma, the question still hangs on "ask"
+        all[at] = { toks: [i], kind: 'question', head: i, parent: at - 1 };
       } else if (rel && isVerbTok(i)) {
         // A relative clause ends after its verb (verb-final orders) or before the next verb.
         if (rel.verbSeen) {
-          at = rel.parent;
-          rel = undefined;
+          endRel(i);
+          relEnded = -1;
           all[at].toks.push(i);
         } else {
           rel.verbSeen = true;
           all[at].toks.push(i);
-          if (verbFinal) {
-            at = rel.parent;
-            rel = undefined;
-            relEnded = i;
-          }
+          const nx = near(i, 1);
+          if (verbFinal && nx >= 0 && toks[nx].readings.some((e) => negIds.has(e.wordId)) && syn.negation?.position === 'after-verb') rel.endAt = nx;
+          else if (verbFinal) endRel(i);
         }
       } else all[at].toks.push(i);
       if (quoted[i]) {
@@ -1373,10 +1413,13 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
     if (/[.!?;,:]/.test(t.trail)) {
       const comma = !/[.!?;:]/.test(t.trail);
       const nx = near(i, 1);
-      if (comma && ((rel && all[at].toks.length > 1) || relEnded === i)) {
+      if (comma && rel && !rel.verbSeen && nx >= 0 && wordsAt(nx).some((w) => w.special === 'relative')) {
+        // "…, werus riris, wero gerin, …": a relative clause opens inside one that hasn't had its verb yet
+      } else if (comma && relEnded === i) {
+        // the comma after a relative clause's verb: it's already closed (an outer one, if any, goes on)
+      } else if (comma && rel && all[at].toks.length > 1) {
         // "puella, quam vidi, cantat": the comma closes the relative clause.
-        if (rel) at = rel.parent;
-        rel = undefined;
+        endRel(-1);
       } else if (comma && nx >= 0 && wordsAt(nx).some((w) => w.special === 'relative')) {
         // the comma before a relative clause doesn't end the clause it belongs to
       } else {
@@ -1537,7 +1580,7 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
 
     // Relative clauses: the pronoun agrees with its noun (found by gender and number, not by
     // nearness) but takes its case from its own clause.
-    if (clause.kind === 'relative' && head) {
+    if (clause.kind === 'relative' && head && !clause.cont) {
       const pb = fullBundle(head);
       const agreeCats = Object.keys(pb).filter((c) => !caseCats.includes(c));
       const cands = [...chosen.values()].filter((c) => c.kind === 'noun' && c.tok < head.tok && !clause.toks.includes(c.tok) && c.word.special !== 'relative').sort((a, b) => b.tok - a.tok);
@@ -1545,12 +1588,29 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
         const nb = fullBundle(n);
         return agreeCats.filter((c) => nb[c] !== undefined && nb[c] !== pb[c]);
       };
-      const ante = cands.find((n) => !diff(n).length) ?? cands[0];
+      // the nearest noun it can agree with, in the form it has (a pronoun alike in every gender agrees with any)
+      const canAgree = (n: Choice) => {
+        const nb = fullBundle(n);
+        return toks[head.tok].readings.some((e) => e.wordId === head.word.id && !!e.bundle && caseCats.every((c) => e.bundle![c] === head.bundle[c]) && agreeCats.every((c) => nb[c] === undefined || e.bundle![c] === undefined || e.bundle![c] === nb[c]));
+      };
+      const ante = cands.find((n) => !diff(n).length || canAgree(n)) ?? cands[0];
       if (!ante) {
         issues.push({ severity: 'warning', token: head.tok, message: `“${sp(head)}” has no noun before it to refer to.` });
       } else {
         links.push({ from: head.tok, to: ante.tok, type: 'relative' });
-        const d = diff(ante);
+        let d = diff(ante);
+        if (d.length) {
+          // the same spelling may already be the agreeing form (a pronoun alike in every gender): use that reading
+          const nb0 = fullBundle(ante);
+          const same = toks[head.tok].readings.find((e) => e.wordId === head.word.id && e.bundle && caseCats.every((c) => e.bundle![c] === head.bundle[c]) && d.every((c) => e.bundle![c] === nb0[c]));
+          if (same) {
+            const nc = { ...head, entry: same, bundle: same.bundle! };
+            chosen.set(head.tok, nc);
+            const res = results.get(clause);
+            if (res) res.ch = res.ch.map((c) => (c.tok === head.tok ? nc : c));
+            d = [];
+          }
+        }
         if (d.length) {
           const nb = fullBundle(ante);
           const fixed = inflect(lang, head.word, { ...head.bundle, ...Object.fromEntries(d.map((c) => [c, nb[c]])) }, ctx);
@@ -1643,7 +1703,10 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
     ...(c.parent !== undefined && clauseList.includes(all[c.parent]) ? { parent: clauseList.indexOf(all[c.parent]) } : {}),
     ...(c.kind === 'quote' ? { marks: quoteMarks(toks.map((_, k) => k).filter((k) => spanOf[k] === c.span)), span: c.span } : {}),
   }));
-  return { ok: !issues.some((x) => x.severity === 'error'), tokens, issues, gloss: glossParts.join(' '), links, ambiguities, clauses: clausesOut };
+  // a question: "?" at the end, after any closing quotation mark of a quotation that isn't the last thing
+  const lastT = [...toks].reverse().find((t) => t.text || t.trail.trim());
+  const endsQ = !!lastT && /\?\s*$/.test(lastT.trail.replace(/[”"»\s]+$/, '')) && !/[”"»]\s*$/.test(lastT.trail);
+  return { ok: !issues.some((x) => x.severity === 'error'), tokens, issues, gloss: glossParts.join(' '), links, ambiguities, clauses: clausesOut, ...(endsQ ? { question: true } : {}) };
 }
 
 // --------------------------------------------------------------- summaries

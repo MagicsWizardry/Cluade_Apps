@@ -272,7 +272,7 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
   const pronPos = new Set(pronounPos(lang).map((p) => p.id));
   const isPronoun = (w?: Word) => !!w && pronPos.has(w.posId);
   const used = new Set<number>();
-  const question = toks.some((t) => t.wordId && t.wordId === syn.question?.particleWordId) || /\?\s*$/.test(toks.map((t) => t.text).join(' '));
+  const question = !!r.question || toks.some((t) => t.wordId && t.wordId === syn.question?.particleWordId) || /\?\s*$/.test(toks.map((t) => t.text).join(' '));
   const negIdx = toks.findIndex((t) => t.wordId && (t.wordId === syn.negation?.particleWordId || t.wordId === syn.negation?.commandWordId));
   if (negIdx >= 0) used.add(negIdx);
 
@@ -281,6 +281,7 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
   const isComparative = (i: number) => !!cmpRule?.degree && Object.keys(cmpRule.degree).length > 0 && Object.entries(cmpRule.degree).every(([c, v]) => toks[i].bundle?.[c] === v);
   const adjText = (i: number): string => {
     const w = wordAt(i);
+    if (isPronoun(w)) return pronounWord(i, false, true);
     const g = w ? cleanGloss(primaryGloss(w)) : `[${toks[i].text}]`;
     if (!isComparative(i)) return g;
     const than = r.links.filter((l) => l.to === i && l.type === 'comparison');
@@ -309,14 +310,69 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
     }
   }
 
+  // who the clause is about: for "himself" and "his own"
+  const subjectOfClause = (i: number): { person: 1 | 2 | 3; plural: boolean; gender?: 'm' | 'f' | 'n'; personKind: boolean } => {
+    const cl = r.clauses.find((c) => c.toks.includes(i));
+    const vt = cl?.toks.find((k) => toks[k].role === 'verb');
+    const sl = vt !== undefined ? r.links.find((l) => l.to === vt && l.type === 'subject') : undefined;
+    if (sl && sl.from !== i) {
+      const sw = wordAt(sl.from);
+      const b = toks[sl.from].bundle ?? {};
+      const pf = verbFeatures(lang, b);
+      const gender = Object.entries({ ...(sw ? fixedOf(sw) : {}), ...b }).map(([c, v]) => {
+        const cat = lang.grammar.categories.find((x) => x.id === c);
+        return cat ? genderOf(cat, v) : undefined;
+      }).find(Boolean);
+      if (isPronoun(sw) && pf.person) return { person: pf.person, plural: !!pf.plural, gender, personKind: true };
+      return { person: 3, plural: nounNumber(lang, b), gender, personKind: !!sw?.kinds?.includes('person') };
+    }
+    const vf = vt !== undefined ? verbFeatures(lang, toks[vt].bundle ?? {}) : undefined;
+    return { person: vf?.person ?? 3, plural: !!vf?.plural, personKind: false };
+  };
+  const fixedOf = (w: Word) => Object.fromEntries(Object.entries(w.fixed ?? {}).filter(([, v]) => typeof v === 'string')) as Bundle;
+  /** A pronoun with no person of its own, said in English: this / these, that / those, himself, his own… */
+  const pronounWord = (i: number, asObject: boolean, asModifier = false): string => {
+    const w = wordAt(i)!;
+    const g = cleanGloss(primaryGloss(w)).toLowerCase();
+    const plural = nounNumber(lang, toks[i].bundle);
+    if (g === 'this') return plural ? 'these' : 'this';
+    if (g === 'that') return plural ? 'those' : 'that';
+    if (g === 'self' || g === 'own') {
+      const s = subjectOfClause(i);
+      const who = s.person === 1 ? (s.plural ? 'we' : 'I') : s.person === 2 ? 'you' : s.plural ? 'they' : s.gender === 'f' && s.personKind ? 'she' : s.gender === 'm' && s.personKind ? 'he' : s.personKind ? 'he' : 'it';
+      if (g === 'own') return `${{ I: 'my', we: 'our', you: 'your', they: 'their', she: 'her', he: 'his', it: 'its' }[who]} own`;
+      return { I: 'myself', we: 'ourselves', you: s.plural ? 'yourselves' : 'yourself', they: 'themselves', she: 'herself', he: 'himself', it: 'itself' }[who]!;
+    }
+    if (asModifier) return g;
+    if (plural && g === 'someone') return 'some people';
+    if (plural && g === 'something') return 'some things';
+    return asObject ? (OBJ_PRONOUN[g] ?? g) : g;
+  };
+  /** the relative clauses on a noun: "who runs", and a verb joined to it ("and walks") */
+  const relClausesOf = (i: number) => r.clauses.map((c, k) => ({ c, k })).filter(({ c }) => c.kind === 'relative' && c.head !== undefined && linkFrom(c.head, 'relative')?.to === i).map(({ k }) => k);
+  /** who / whom for people, which for things, from the noun the relative clause hangs on */
+  const relativeWord = (i: number, asObject: boolean): string => {
+    const ante = linkFrom(i, 'relative')?.to;
+    const aw = ante !== undefined ? wordAt(ante) : undefined;
+    const ag = aw ? cleanGloss(primaryGloss(aw)).toLowerCase() : '';
+    const personal = !!aw && (aw.kinds?.includes('person') || (isPronoun(aw) && !/^(this|that|something|it)$/.test(ag) && (ag !== 'that' && ag !== 'this')));
+    const thing = !!aw && !personal;
+    return thing ? 'which' : asObject ? 'whom' : 'who';
+  };
   const np = (i: number, asObject = false): string => {
     used.add(i);
     const t = toks[i];
     const w = wordAt(i);
     if (!w) return `[${t.text}]`;
     const base = primaryGloss(w);
-    if (w.special === 'relative') return asObject && /^who$/i.test(base) ? 'whom' : base;
-    if (isPronoun(w)) return englishPronoun(lang, t.bundle, asObject) ?? (asObject ? OBJ_PRONOUN[base.toLowerCase()] ?? base : base);
+    if (w.special === 'relative') return relativeWord(i, asObject);
+    if (isPronoun(w)) {
+      // a pronoun keeps what hangs on it: "someone who runs", "this and that"
+      let s = englishPronoun(lang, t.bundle, asObject) ?? (w.special ? (asObject ? (OBJ_PRONOUN[base.toLowerCase()] ?? base) : base) : pronounWord(i, asObject));
+      for (const k of relClausesOf(i)) s += ' ' + clause(k, true);
+      for (const l of linksTo(i, 'and')) s += ' and ' + np(l.from, asObject);
+      return s;
+    }
     const plural = nounNumber(lang, t.bundle);
     const wdef = w.participleOf ? participleDef(lang, w) : undefined;
     if (wdef?.kind === 'gerund' || wdef?.kind === 'supine') return cleanGloss(base);
@@ -340,16 +396,18 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
     const ands = linksTo(i, 'and').map((l) => np(l.from, asObject));
     // a pronoun owner is "my", "his"…; others follow: "the house of the man"
     const ownerLinks = linksTo(i, 'possessor');
-    const possWord = (j: number) => (isPronoun(wordAt(j)) ? englishPossessive(lang, toks[j].bundle) : undefined);
+    const possWord = (j: number) => (wordAt(j)?.special === 'relative' ? 'whose' : isPronoun(wordAt(j)) ? englishPossessive(lang, toks[j].bundle) : undefined);
     const det = ownerLinks.map((l) => possWord(l.from)).find(Boolean);
     const owners = ownerLinks.filter((l) => !possWord(l.from)).map((l) => np(l.from));
     for (const l of ownerLinks) if (possWord(l.from)) used.add(l.from);
     const proper = /^[A-Z]/.test(base);
-    let s = [det ?? (proper ? '' : 'the'), ...mods, noun].filter(Boolean).join(' ');
+    // "this girl", "his own house": a pronoun before the noun takes the place of "the"
+    const pronMods = linksTo(i, 'modifier').filter((l) => isPronoun(wordAt(l.from))).map((l) => adjText(l.from));
+    const otherMods = mods.filter((m) => !pronMods.includes(m));
+    let s = [det ?? (pronMods.length ? pronMods.join(' ') : proper ? '' : 'the'), ...otherMods, noun].filter(Boolean).join(' ');
     if (owners.length) s += ' of ' + owners.join(' and ');
     // A relative clause follows its noun: "the mother whom the father praises".
-    const rel = r.clauses.findIndex((c) => c.kind === 'relative' && c.head !== undefined && linkFrom(c.head, 'relative')?.to === i);
-    if (rel >= 0) s += ' ' + clause(rel, true);
+    for (const k of relClausesOf(i)) s += ' ' + clause(k, true);
     for (const a of ands) s += ' and ' + a;
     return s;
   };
@@ -411,13 +469,39 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
       subject = person === 1 ? (f.plural ? 'we' : 'I') : person === 2 ? 'you' : f.plural ? 'they' : 'it';
     }
     const relHead = cl.kind === 'relative' && cl.head !== undefined ? cl.head : undefined;
-    const relIsSubject = relHead !== undefined && subjLink?.from === relHead;
-    const mainQuestion = question && !embedded && !cl.kind && !cl.joiner;
+    // what the relative clause starts with: "who", "whom", "to whom", "with whom", "in which", "whose house"
+    const relOwned = relHead !== undefined ? r.links.find((l) => l.from === relHead && l.type === 'possessor')?.to : undefined;
+    const relFrontTok = relOwned ?? relHead;
+    const relIsSubject = relFrontTok !== undefined && subjLink?.from === relFrontTok;
+    let relFront = '';
+    if (relHead !== undefined) {
+      if (relOwned !== undefined) relFront = np(relOwned, !relIsSubject);
+      else {
+        const rl = r.links.find((l) => l.from === relHead && l.to === verbTok);
+        const adp = r.links.find((l) => l.from === relHead && l.type === 'adposition');
+        const prep = adp ? cleanGloss(toks[adp.to].gloss) : rl && ['indirect', 'location', 'instrument', 'oblique'].includes(rl.type) ? (prepOfBundle(lang, syn, toks[relHead].bundle).prep ?? (rl.type === 'indirect' ? 'to' : rl.type === 'location' ? 'in' : 'with')) : '';
+        if (adp) used.add(adp.to);
+        relFront = [prep, np(relHead, !relIsSubject || !!prep)].filter(Boolean).join(' ');
+      }
+    }
+    // a question: the sentence's "?", or a quotation's own
+    const isQ = cl.kind === 'quote' ? cl.marks?.punct === '?' : question;
+    // a question word in it ("who runs?", "whom does the boy see?"): as subject, no inversion; otherwise first
+    const qTok = cl.kind === 'question' && cl.head !== undefined ? cl.head : !embedded && (!cl.kind || cl.kind === 'quote') ? cl.toks.find((i) => wordAt(i)?.special === 'question') : undefined;
+    const qIsSubject = qTok !== undefined && subjLink?.from === qTok;
+    const mainQuestion = isQ && !embedded && (!cl.kind || cl.kind === 'quote') && !cl.joiner && !qIsSubject;
     const vp = englishVerb(v ? primaryGloss(v) : `[${vt.text}]`, { ...f, negative: negIdx >= 0 && cl.toks.includes(negIdx), question: mainQuestion, subordinate: !!cl.kind || (!!cl.joiner && !coordinates(wordAt(cl.joiner)!)) }, v);
     // complements: the object and the rest
     const tail: string[] = [];
+    let qText = '';
+    if (qTok !== undefined && !qIsSubject) {
+      const ql = r.links.find((l) => l.from === qTok && l.to === verbTok);
+      const prep = ql && ['indirect', 'location', 'instrument', 'oblique'].includes(ql.type) ? (prepOfBundle(lang, syn, toks[qTok].bundle).prep ?? (ql.type === 'indirect' ? 'to' : '')) : '';
+      qText = [prep, np(qTok, true)].filter(Boolean).join(' ');
+      used.add(qTok);
+    }
     for (const l of objLinks) {
-      if (l.from === relHead) continue;
+      if (l.from === relHead || l.from === relFrontTok || l.from === qTok) continue;
       if (l.shared) {
         const ow = wordAt(l.from);
         tail.push(nounNumber(lang, toks[l.from].bundle) ? 'them' : ow?.kinds?.includes('person') ? 'them' : 'it');
@@ -428,7 +512,7 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
       else tail.push(np(l.from, true));
     }
     for (const l of r.links.filter((x) => x.to === verbTok && ['indirect', 'location', 'instrument', 'oblique'].includes(x.type))) {
-      if (l.from === relHead) continue;
+      if (l.from === relHead || (l.from === qTok && !qIsSubject)) continue;
       // an impersonal verb's affected person: "it is allowed for the father"
       if (v?.impersonal && l.type === 'indirect') {
         tail.push(pp(l.from, 'for'));
@@ -518,15 +602,17 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
         if (def.english === 'ed') return `after ${noun} ${past ? 'had' : plural ? 'have' : 'has'} been ${ppOf(hv, vw)}${tail}`;
         return `while ${noun} ${past ? (plural ? 'were' : 'was') : plural ? 'are' : 'is'} ${ingOf(hv)}${tail}`;
       });
-    const qWord = cl.kind === 'question' && cl.head !== undefined ? cleanGloss(primaryGloss(wordAt(cl.head)!)) : '';
-    if (cl.kind === 'question' && cl.head !== undefined) used.add(cl.head);
+    // (an indirect question's word goes first, through qText above)
+    const qWord = '';
     let core: string[];
-    if (relHead !== undefined) {
-      const rel = np(relHead, !relIsSubject);
-      core = relIsSubject ? [rel, ...vp.words, ...tail] : [rel, subject, ...vp.words, ...tail];
+    if (relHead !== undefined && !cl.toks.includes(relHead)) {
+      // "…who runs and walks": the joined verb shares the relative word
+      core = [...vp.words, ...tail];
+    } else if (relHead !== undefined) {
+      core = relIsSubject ? [relFront, ...vp.words, ...tail] : [relFront, subject, ...vp.words, ...tail];
     } else {
       const vw = vp.words;
-      core = [...vw.slice(0, vp.subjAt), subject, ...vw.slice(vp.subjAt), ...tail];
+      core = [qText, ...vw.slice(0, vp.subjAt), subject, ...vw.slice(vp.subjAt), ...tail].filter(Boolean);
     }
     if (qWord) core = [qWord, ...core.filter((x) => x !== qWord)];
     const j = cl.joiner !== undefined ? cleanGloss(toks[cl.joiner].gloss) : '';
