@@ -2130,7 +2130,9 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
   }
   // nothing could be built: what stopped it (an unknown verb) is listed, not every other word
   if (!texts.length) return { text: '', gloss: '', missing: [...new Set(missing)] };
-  const t = texts.join(', ');
+  // a clause after the first doesn't start with a capital ("Sid kor gerin, mater kakun"), unless it's a name
+  const nameStart = (x: string) => lang.words.some((w) => /^[A-Z]/.test(spell(w.lemma, lang.orthography)) && x.startsWith(spell(w.lemma, lang.orthography)));
+  const t = texts.map((x, k) => (k === 0 || nameStart(x) ? x : x[0].toLowerCase() + x.slice(1))).join(', ');
   // nothing English vanishes: a word the dictionary has that wasn't used, and isn't a little word English needs, is listed
   {
     const lexAll = lexicon(lang, syn);

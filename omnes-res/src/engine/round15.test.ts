@@ -179,7 +179,7 @@ describe('fixes after testing on Teles', () => {
     ['This and that run.', 'Ero ato aro gert.'],
     ['The boy says that this mother runs.', 'Kor materm erus gerre dikt.'],
     ['The boy says that that mother runs.', 'Kor materm arus gerre dikt.'],
-    ['If the boy runs, the mother sings.', 'Sid kor gert, Mater kakt.'],
+    ['If the boy runs, the mother sings.', 'Sid kor gert, mater kakt.'],
   ];
   for (const [e, want] of cases)
     it(e, () => {
