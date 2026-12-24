@@ -157,6 +157,7 @@ export function alreadyInDictionary(lang: LanguageDoc, ipa: string, exceptId?: s
   const idx = formIndex(lang);
   const out: { wordId: string; spelling: string; gloss: string; form?: string }[] = [];
   const byId = new Map(lang.words.map((w) => [w.id, w]));
+  const bundles = new Map<string, Bundle[]>();
   for (const e of idx.byIpa.get(v) ?? []) {
     if (e.gap) continue;
     const id = e.wordId.split('~')[0];
@@ -164,21 +165,32 @@ export function alreadyInDictionary(lang: LanguageDoc, ipa: string, exceptId?: s
     const w = byId.get(id);
     if (!w) continue;
     const isLemma = !e.bundle || w.lemma === v;
-    const names = isLemma
-      ? undefined
-      : Object.entries(e.bundle ?? {})
-          .map(([c, val]) => lang.grammar.categories.find((x) => x.id === c)?.values.find((x) => x.id === val)?.name.toLowerCase())
-          .filter(Boolean)
-          .join(' ');
-    if (out.some((o) => o.wordId === id && (isLemma ? !o.form : o.form === names))) continue;
-    out.push({ wordId: id, spelling: spell(w.lemma, lang.orthography), gloss: primaryGloss(w), ...(names ? { form: names } : {}) });
+    if (isLemma) {
+      if (!out.some((o) => o.wordId === id && !o.form)) out.push({ wordId: id, spelling: spell(w.lemma, lang.orthography), gloss: primaryGloss(w) });
+      continue;
+    }
+    (bundles.get(id) ?? bundles.set(id, []).get(id)!).push(e.bundle ?? {});
   }
-  // one line per word: the word itself first, then the forms ("accusative singular or accusative plural")
-  const grouped: typeof out = [];
-  for (const o of out) {
-    const g = grouped.find((x) => x.wordId === o.wordId && !!x.form === !!o.form);
-    if (g && o.form) g.form = `${g.form} or ${o.form}`;
-    else if (!g) grouped.push({ ...o });
+  // the forms of one word, said briefly: a category whose every value fits is left out ("nominative plural", any gender)
+  const valueName = (c: string, val: string) => lang.grammar.categories.find((x) => x.id === c)?.values.find((x) => x.id === val)?.name.toLowerCase() ?? val;
+  for (const [id, bs] of bundles) {
+    const w = byId.get(id)!;
+    const cats = [...new Set(bs.flatMap((b) => Object.keys(b)))];
+    const parts: string[] = [];
+    let alts = false;
+    for (const c of cats) {
+      const vals = [...new Set(bs.map((b) => b[c]).filter(Boolean))] as string[];
+      const all = lang.grammar.categories.find((x) => x.id === c)?.values.length ?? 0;
+      if (vals.length === 1) parts.push(valueName(c, vals[0]));
+      else if (vals.length < all) {
+        parts.push(vals.map((x) => valueName(c, x)).join(' or '));
+        alts = true;
+      }
+    }
+    // two categories varying at once can't be said this way: list the forms themselves (at most three)
+    const varying = cats.filter((c) => new Set(bs.map((b) => b[c])).size > 1 && new Set(bs.map((b) => b[c])).size < (lang.grammar.categories.find((x) => x.id === c)?.values.length ?? 0));
+    const form = alts && varying.length > 1 ? bs.slice(0, 3).map((b) => Object.entries(b).map(([c, x]) => valueName(c, x)).join(' ')).join('; ') + (bs.length > 3 ? '…' : '') : parts.join(' ');
+    out.push({ wordId: id, spelling: spell(w.lemma, lang.orthography), gloss: primaryGloss(w), form });
   }
-  return grouped.sort((a, b) => Number(!!a.form) - Number(!!b.form)).slice(0, 4);
+  return out.sort((a, b) => Number(!!a.form) - Number(!!b.form)).slice(0, 4);
 }
