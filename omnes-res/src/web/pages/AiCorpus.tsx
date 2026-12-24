@@ -932,6 +932,41 @@ function SpecialForms({ lang, syn, edit }: { lang: LanguageDoc; syn: ReturnType<
             <option value="none">not marked</option>
           </select>
         </Field>
+        <Field label="Verb second (German)" hint="The verb that carries person comes second in a main clause, the rest of the verb at the end; after a joining word like “that” or “because”, all of it at the end.">
+          <label className="row tight">
+            <input type="checkbox" aria-label="Verb second" checked={!!syn.verbSecond} onChange={(e) => edit((s) => void (e.target.checked ? (s.verbSecond = true) : delete s.verbSecond))} /> verb second
+          </label>
+        </Field>
+        <Field label="Helper for “not” and questions (“does not run”)" hint={`Now: ${(() => { const id = syn.doSupport; if (id === 'none') return 'none'; const w = id ? lang.words.find((x) => x.id === id) : syn.question?.invert ? lang.words.find((x) => x.meanings.some((m) => /^(to )?do$/i.test(m.gloss.trim()))) : undefined; return w ? spell(w.lemma, lang.orthography) : 'none'; })()}. Unset: a verb meaning “do”, when questions turn round.`}>
+          <select className="input sm" aria-label="Helper for not and questions" value={syn.doSupport ?? ''} onChange={(e) => edit((s) => void (e.target.value ? (s.doSupport = e.target.value) : delete s.doSupport))}>
+            <option value="">as the grammar suggests</option>
+            <option value="none">none</option>
+            {lang.words.filter((w) => w.posId === syn.posMap.verb).map((w) => (
+              <option key={w.id} value={w.id}>
+                {spell(w.lemma, lang.orthography)} — {primaryGloss(w)}
+              </option>
+            ))}
+          </select>
+        </Field>
+        {(
+          [
+            ['Word for “there” (“there is a boy”)', 'Word for there', syn.thereWordId, (s: Draft<Syntax>, v?: string) => void (v ? (s.thereWordId = v) : delete s.thereWordId)],
+            ['Word for “let’s” (Russian давай)', 'Word for lets', syn.hortative?.wordId, (s: Draft<Syntax>, v?: string) => void (s.hortative = { ...(s.hortative ?? {}), wordId: v || undefined })],
+            ['Word for “would” (Russian бы)', 'Word for would', syn.unreal?.wordId, (s: Draft<Syntax>, v?: string) => void (s.unreal = { ...(s.unreal ?? {}), wordId: v || undefined })],
+          ] as [string, string, string | undefined, (s: Draft<Syntax>, v?: string) => void][]
+        ).map(([label, aria, value, set]) => (
+          <Field key={aria} label={label} hint="Unset: “there” is never guessed; “let’s” and “would” use a word with that meaning, if there is one.">
+            <select className="input sm" aria-label={aria} value={value ?? ''} onChange={(e) => edit((s) => set(s, e.target.value || undefined))}>
+              <option value="">as the grammar suggests</option>
+              {aria !== 'Word for there' && <option value="none">none</option>}
+              {lang.words.filter((w) => !/^(noun|verb|adjective)$/i.test(lang.grammar.partsOfSpeech.find((p) => p.id === w.posId)?.name ?? '')).map((w) => (
+                <option key={w.id} value={w.id}>
+                  {spell(w.lemma, lang.orthography)} — {primaryGloss(w)}
+                </option>
+              ))}
+            </select>
+          </Field>
+        ))}
         <Field label="English plain past (“made”) builds" hint={`Now: ${(() => { const b = englishPastValue(lang, syn); return b ? bundleLabel(lang, b) : 'the value meaning past'; })()}. With a perfect and an imperfect and no past, the perfect.`}>
           <select
             className="input sm"

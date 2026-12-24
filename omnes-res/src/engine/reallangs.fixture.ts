@@ -215,16 +215,17 @@ export function welsh(): LanguageDoc {
       ['voice', 'Voice', [['act', 'Active', 'ACT'], ['pas', 'Passive', 'PASS']]],
       ['person', 'Person', [['1', '1st', '1'], ['2', '2nd', '2'], ['3', '3rd', '3']]],
       ['number', 'Number', [['sg', 'Singular', 'SG'], ['pl', 'Plural', 'PL']]],
+      ['gender', 'Gender', [['m', 'Masculine', 'M'], ['f', 'Feminine', 'F']]],
     ],
     pos: [
-      { id: 'n', name: 'Noun', abbr: 'n', cats: ['number'] },
+      { id: 'n', name: 'Noun', abbr: 'n', cats: ['number', 'gender'], fixed: ['gender'] },
       { id: 'v', name: 'Verb', abbr: 'v', cats: ['tense', 'voice', 'person', 'number'] },
       { id: 'prep', name: 'Preposition', abbr: 'prep', cats: [] },
     ],
     syntax: { wordOrder: 'VSO', adposition: 'pre' },
     words: [
-      { id: 'boy', lemma: 'bachgen', pos: 'n', gloss: 'boy', kinds: ['person'], forms: [['bachgen', 'number=sg'], ['bechgyn', 'number=pl']] },
-      { id: 'girl', lemma: 'merch', pos: 'n', gloss: 'girl', kinds: ['person'], forms: [['merch', 'number=sg'], ['merched', 'number=pl']] },
+      { id: 'boy', lemma: 'bachgen', pos: 'n', gloss: 'boy', fixed: { gender: 'm' }, kinds: ['person'], forms: [['bachgen', 'number=sg'], ['bechgyn', 'number=pl']] },
+      { id: 'girl', lemma: 'merch', pos: 'n', gloss: 'girl', fixed: { gender: 'f' }, kinds: ['person'], forms: [['merch', 'number=sg'], ['merched', 'number=pl']] },
       { id: 'house', lemma: 'tŷ', pos: 'n', gloss: 'house', kinds: ['place'], forms: [['tŷ', 'number=sg'], ['tai', 'number=pl']] },
       {
         id: 'see', lemma: 'gweld', pos: 'v', gloss: 'see', valency: 'transitive',
@@ -448,5 +449,15 @@ export function latinCases(): LanguageDoc {
       { id: 'quam', lemma: 'quam', pos: 'conj', gloss: 'than' },
     ],
   });
+  return L;
+}
+
+/** Welsh with its article "y" and the soft change after it before a feminine singular noun: y ferch (merch). */
+export function welshMutation(): LanguageDoc {
+  const L = welsh();
+  L.grammar.partsOfSpeech.push({ id: 'art', name: 'Article', abbr: 'art', categoryIds: [] });
+  L.grammar.classes.push({ id: 'c_art', name: 'Articles', posId: 'art', stems: [], boundaryRules: [], slots: [] });
+  L.words.push({ id: 'y', lemma: 'y', posId: 'art', classId: 'c_art', meanings: [{ gloss: 'the' }], tags: [], overrides: {}, stems: {}, origin: { type: 'root' }, created: 0, updated: 0 });
+  L.grammar.initialChanges = [{ id: 'soft', name: 'soft change after "y"', afterWordIds: ['y'], ownValues: { gender: ['f'], number: ['sg'] }, changes: [['m', 'f'], ['b', 'f'], ['p', 'b'], ['t', 'd'], ['c', 'g']] }];
   return L;
 }

@@ -6,7 +6,7 @@
  */
 import { englishParticiple } from './english';
 import { describeNoun, describeRequirement, fits, markKey, requirement, type MeaningRole } from './meanings';
-import { bundleLabel, reduceBundle, effectiveLemma, fixedCategoryIds, fixedValues, helperCell, helperFormFor, inflect, lemmaContext, participleDef, posCategories, primaryGloss, type LemmaContext } from './morphology';
+import { bundleLabel, initialChangeFor, reduceBundle, effectiveLemma, fixedCategoryIds, fixedValues, helperCell, helperFormFor, inflect, lemmaContext, participleDef, posCategories, primaryGloss, type LemmaContext } from './morphology';
 import { glossLines, glossText, type FormEntry } from './gloss';
 import { spell } from './orthography';
 import { casePrep, valueMeans } from './casemeaning';
@@ -547,6 +547,12 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
     }
   }
 
+  // sound changes at the start of a word, set off by the word before ("y ferch" from merch)
+  if (lang.grammar.initialChanges?.length)
+    for (let k = 1; k < words.length; k++) {
+      const changed = initialChangeFor(lang, words[k - 1], { ...words[k], posId: ctx.byId.get(words[k].wordId)?.posId });
+      if (changed) words[k] = { ...words[k], ipa: changed, spelling: spell(changed, lang.orthography) };
+    }
   // absolute phrases go first, each set off by a comma
   const absPhrases = (spec.absolutes ?? []).flatMap((a) => {
     const np = phrase(a.noun, 'complement', a.case);
@@ -1707,7 +1713,7 @@ export function checkSentence(lang: LanguageDoc, text: string, choices: Record<n
     .map((t, i) => (t.readings.some((r) => syn.connectorWordIds.includes(r.wordId)) && t.readings.some((r) => !syn.connectorWordIds.includes(r.wordId)) ? i : -1))
     .filter((i) => i >= 0)
     .slice(0, 3);
-  if (!both.length) return checkSentenceWith(lang, text, choices, new Set());
+  if (!both.length) return initialChangeNotes(lang, checkSentenceWith(lang, text, choices, new Set()));
   // a split that leaves a clause with no verb ("kor | materm lart") is the likelier mistake
   const verbless = (r: CheckResult) => r.clauses.filter((c) => !c.kind && !c.toks.some((i) => r.tokens[i].role === 'verb')).length;
   // "cum amico ambulo" is "I walk with the friend", not "when I walk …" with nothing for "when" to hang on
@@ -1737,7 +1743,29 @@ export function checkSentence(lang: LanguageDoc, text: string, choices: Record<n
       bestCost = c;
     }
   }
-  return best!;
+  return initialChangeNotes(lang, best!);
+}
+
+/** Notes for start-of-word changes: one missing ("y merch" → "y ferch"), or one where nothing sets it off. */
+function initialChangeNotes(lang: LanguageDoc, r: CheckResult): CheckResult {
+  if (!lang.grammar.initialChanges?.length) return r;
+  const ctx = lemmaContext(lang);
+  const notes: SentenceIssue[] = [];
+  const words = r.tokens.map((t, i) => ({ t, i })).filter((x) => x.t.text && x.t.wordId);
+  for (let k = 0; k < words.length; k++) {
+    const { t, i } = words[k];
+    const w = ctx.byId.get(t.wordId!);
+    if (!w) continue;
+    const plain = inflect(lang, w, t.bundle ?? {}, ctx).ipa;
+    const prev = words[k - 1] && words[k - 1].i === i - 1 ? { wordId: words[k - 1].t.wordId!, bundle: words[k - 1].t.bundle ?? {} } : undefined;
+    const want = initialChangeFor(lang, prev, { wordId: w.id, bundle: { ...(t.bundle ?? {}), ...fixedValues(lang, w, ctx) }, ipa: plain, posId: w.posId });
+    const sp = t.text.toLowerCase();
+    if (want && spell(want, lang.orthography).toLowerCase() !== sp && spell(plain, lang.orthography).toLowerCase() === sp)
+      notes.push({ severity: 'warning', token: i, message: `After “${r.tokens[words[k - 1].i].text}”, “${t.text}” changes to “${spell(want, lang.orthography)}”.`, suggestion: spell(want, lang.orthography) });
+    else if (!want && spell(plain, lang.orthography).toLowerCase() !== sp && plain && !(w.overrides && Object.values(w.overrides).some((x) => spell(x, lang.orthography).toLowerCase() === sp)))
+      notes.push({ severity: 'warning', token: i, message: `“${t.text}” is the changed form of “${spell(plain, lang.orthography)}”, but nothing before it changes it here.`, suggestion: spell(plain, lang.orthography) });
+  }
+  return notes.length ? { ...r, issues: [...r.issues, ...notes] } : r;
 }
 
 function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<number, number>, plain: Set<number>): CheckResult {

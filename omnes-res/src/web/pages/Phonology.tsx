@@ -650,6 +650,76 @@ function Orthography({ lang }: { lang: LanguageDoc }) {
   );
 }
 
+/** "Changes at the start of a word": a word's first sound changed by the word before it (Welsh "y ferch" from merch). */
+function InitialChanges() {
+  const lang = useLang();
+  const list = lang.grammar.initialChanges ?? [];
+  const set = (fn: (l: NonNullable<LanguageDoc['grammar']['initialChanges']>) => void) => update((d) => fn((d.grammar.initialChanges ??= [])));
+  const values = lang.grammar.categories.flatMap((c) => c.values.map((v) => ({ key: `${c.id}=${v.id}`, label: `${c.name}: ${v.name}` })));
+  const toRec = (keys: string[]) => {
+    const out: Record<string, string[]> = {};
+    for (const k of keys) {
+      const [c, v] = k.split('=');
+      (out[c] ??= []).push(v);
+    }
+    return Object.keys(out).length ? out : undefined;
+  };
+  const fromRec = (r?: Record<string, string[]>) => Object.entries(r ?? {}).flatMap(([c, vs]) => vs.map((v) => `${c}=${v}`));
+  return (
+    <details className="card stack">
+      <summary className="label">Changes at the start of a word ({list.length})</summary>
+      <span className="hint">A word’s first sound changed by the word before it (Welsh “y ferch” from merch). Applied when building sentences; when reading, a changed word is found under its own form.</span>
+      {list.map((r, i) => (
+        <div key={r.id} className="stack tight" style={{ borderTop: '1px solid var(--line)', paddingTop: 8 }}>
+          <div className="row">
+            <TextInput aria-label="Change name" value={r.name} onChange={(v) => set((l) => void (l[i].name = v))} />
+            <button className="btn ghost icon sm" aria-label="Delete this change" onClick={() => set((l) => void l.splice(i, 1))}>
+              <Trash2 size={14} />
+            </button>
+          </div>
+          <Field label="After the word">
+            <select className="input sm" aria-label="After the word" value={r.afterWordIds?.[0] ?? ''} onChange={(e) => set((l) => void (l[i].afterWordIds = e.target.value ? [e.target.value] : undefined))}>
+              <option value="">any word with the values below</option>
+              {lang.words.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {spell(w.lemma, lang.orthography)} — {w.meanings[0]?.gloss}
+                </option>
+              ))}
+            </select>
+          </Field>
+          {(['afterValues', 'ownValues'] as const).map((which) => (
+            <Field key={which} label={which === 'afterValues' ? 'Or after a word with' : 'On a word with'}>
+              <select
+                multiple
+                className="input sm"
+                aria-label={which === 'afterValues' ? 'After a word with' : 'On a word with'}
+                value={fromRec(r[which])}
+                onChange={(e) => set((l) => void (l[i][which] = toRec([...e.target.selectedOptions].map((o) => o.value))))}
+              >
+                {values.map((v) => (
+                  <option key={v.key} value={v.key}>
+                    {v.label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          ))}
+          <Field label="Sounds that change (first match wins)" hint="Written as m > f, p > b">
+            <TextInput
+              aria-label="Sounds that change"
+              value={r.changes.map(([a, b]) => `${a} > ${b}`).join(', ')}
+              onChange={(v) => set((l) => void (l[i].changes = v.split(',').map((x) => x.split('>').map((y) => y.trim()) as [string, string]).filter(([a, b]) => a && b !== undefined)))}
+            />
+          </Field>
+        </div>
+      ))}
+      <button className="btn sm" onClick={() => set((l) => void l.push({ id: uid('ic_'), name: 'soft change', changes: [] }))}>
+        <Plus size={14} /> Add a change
+      </button>
+    </details>
+  );
+}
+
 export default function Phonology() {
   const lang = useLang();
   const have = useMemo(() => new Set(lang.phonology.phonemes.map((p) => p.ipa)), [lang.phonology.phonemes]);
@@ -663,6 +733,7 @@ export default function Phonology() {
         </div>
       </div>
       <div className="stack loose">
+        <InitialChanges />
         <section className="card stack">
           <div className="card-head">
             <h2>Consonants</h2>

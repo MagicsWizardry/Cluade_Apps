@@ -323,6 +323,24 @@ export interface Grammar {
   compounds: CompoundPattern[];
   /** Phase 2 (AI & corpus): basic syntax, used to build and check sentences. */
   syntax?: Syntax;
+  /** Sound changes at the start of a word, set off by the word before it (Welsh "merch" → "y ferch"). */
+  initialChanges?: InitialChange[];
+}
+
+/** A change to a word's first sound, set off by the word before it, its values, or the word's own values. */
+export interface InitialChange {
+  id: ID;
+  name: string;
+  /** the word before is one of these (an article, "ei" = his) */
+  afterWordIds?: ID[];
+  /** or the word before has these values (category → values, e.g. a feminine singular article) */
+  afterValues?: Record<ID, ID[]>;
+  /** and this word has these values (e.g. gender = feminine) */
+  ownValues?: Record<ID, ID[]>;
+  /** only words of these parts of speech (unset: any) */
+  posIds?: ID[];
+  /** the sounds that change, first match wins (IPA): ["m", "v"], ["p", "b"] */
+  changes: [string, string][];
 }
 
 /**

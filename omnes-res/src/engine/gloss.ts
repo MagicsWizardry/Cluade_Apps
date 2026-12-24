@@ -1,4 +1,5 @@
 /** Reverse form index and interlinear glossing. */
+import { undoInitialChanges } from './morphology';
 import { usableFirst } from './tags';
 import { inventory, segment } from './core';
 import { lemmaContext, Morpheme, paradigm, effectiveLemma, primaryGloss, bundleLabel, formKeyLabel, PTCP } from './morphology';
@@ -89,7 +90,9 @@ export function glossText(lang: LanguageDoc, text: string): GlossToken[] {
   const ix = formIndex(lang);
   const readWord = (word: string, trail: string): GlossToken => {
     const r = read(word.replace(/^['’ʼ\-]+|['’ʼ\-]+$/g, ''), lang.orthography);
-    const readings = ix.byIpa.get(r.ipa.normalize('NFC')) ?? [];
+    let readings = ix.byIpa.get(r.ipa.normalize('NFC')) ?? [];
+    // a word whose first sound was changed by the word before it ("ferch" = merch after "y"): the forms it comes from
+    if (!readings.length && lang.grammar.initialChanges?.length) readings = undoInitialChanges(lang, r.ipa.normalize('NFC')).flatMap((x) => ix.byIpa.get(x) ?? []);
     return { text: word, trail, ipa: r.ipa, readings, unknownChars: r.unknown };
   };
   const clitics = lang.words.filter((w) => w.clitic).map((w) => ({ w, sp: spell(w.lemma, lang.orthography).toLowerCase() })).filter((c) => c.sp);

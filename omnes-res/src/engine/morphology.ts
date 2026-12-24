@@ -814,3 +814,26 @@ export function redundantOverrides(lang: LanguageDoc, w: Word): string[] {
   const ptcp = ctx.participles.filter((p) => p.participleOf?.verbId === w.id).flatMap((p) => same(paradigm(lang, p, ctx)).map((c) => `${PTCP}${p.participleOf!.participleId}:${c.key}`));
   return [...own, ...ptcp];
 }
+
+/** The change at the start of a word after the one before it ("merch" after "y" → "ferch"), or nothing. */
+export function initialChangeFor(lang: LanguageDoc, prev: { wordId: ID; bundle: Bundle } | undefined, word: { wordId: ID; bundle: Bundle; ipa: string; posId?: ID }): string | undefined {
+  if (!prev) return undefined;
+  for (const r of lang.grammar.initialChanges ?? []) {
+    const prevBase = prev.wordId.split('~')[0];
+    const byWord = !!r.afterWordIds?.length && r.afterWordIds.includes(prevBase);
+    const byValues = !!r.afterValues && Object.keys(r.afterValues).length > 0 && Object.entries(r.afterValues).every(([c, vs]) => vs.includes(prev.bundle[c]));
+    if (!byWord && !byValues) continue;
+    if (r.ownValues && !Object.entries(r.ownValues).every(([c, vs]) => vs.includes(word.bundle[c]))) continue;
+    if (r.posIds?.length && word.posId && !r.posIds.includes(word.posId)) continue;
+    const ch = r.changes.find(([from]) => from && word.ipa.startsWith(from));
+    if (ch) return ch[1] + word.ipa.slice(ch[0].length);
+  }
+  return undefined;
+}
+
+/** The forms a changed word could come from ("ferch" ← "merch", "berch"): every rule undone at the start. */
+export function undoInitialChanges(lang: LanguageDoc, ipa: string): string[] {
+  const out = new Set<string>();
+  for (const r of lang.grammar.initialChanges ?? []) for (const [from, to] of r.changes) if (to && ipa.startsWith(to)) out.add(from + ipa.slice(to.length));
+  return [...out];
+}
