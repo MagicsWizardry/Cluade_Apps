@@ -13,7 +13,7 @@ import { installAuth } from './auth';
 import { registerOAuth } from './oauth';
 import { registerCheck } from './check';
 import { exportProject, registerBackups } from './backups';
-import { deleteWithTrash, deviceValid, initSyncTables, registerSync } from './sync';
+import { deleteWithTrash, deviceValid, initSyncTables, registerSync, storeLabelledSnapshot } from './sync';
 
 const PORT = Number(process.env.PORT ?? 8080);
 const DATA_DIR = resolve(process.env.DATA_DIR ?? './data');
@@ -152,6 +152,16 @@ app.put('/api/languages/:id', async (req, reply) => {
   const last = db.prepare('SELECT created FROM snapshots WHERE language_id = ? ORDER BY created DESC LIMIT 1').get(id) as { created: number } | undefined;
   if (!last || now - last.created > 10 * 60 * 1000 || force) storeSnapshot(id, version, wc, json);
   return { version };
+});
+
+// Keep a copy in History with a label: the version a merge replaced where the same word was changed in two places.
+app.post('/api/languages/:id/keep', async (req, reply) => {
+  const { id } = req.params as { id: string };
+  const { doc, label } = req.body as { doc: unknown; label: string };
+  const r = db.prepare('SELECT version FROM languages WHERE id = ?').get(id) as { version: number } | undefined;
+  if (!r) return reply.code(404).send({ error: 'Language not found' });
+  storeLabelledSnapshot(db, id, r.version, JSON.stringify(doc), String(label).slice(0, 200));
+  return { ok: true };
 });
 
 app.delete('/api/languages/:id', async (req) => {

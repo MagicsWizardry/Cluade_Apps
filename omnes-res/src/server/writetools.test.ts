@@ -72,6 +72,23 @@ describe('connector write tools', () => {
     expect(doc().words).toHaveLength(6);
     expect(version()).toBe(6);
   });
+  it('sets definitions, the special word and "written joined to", and keeps definitions when meanings change', async () => {
+    const { call, doc } = await setup();
+    const add = await call(WRITE, 'add_word', { word: 'Tem', meanings: [{ meaning: 'who', definition: 'of people' }, 'which'], part_of_speech: 'noun', special: 'relative' });
+    expect(add.error).toBeUndefined();
+    expect(add.data.saved).toBe(true);
+    const w = () => doc().words.find((x: any) => x.meanings[0]?.gloss === 'who');
+    expect(w()).toMatchObject({ special: 'relative', meanings: [{ gloss: 'who', definition: 'of people' }, { gloss: 'which' }] });
+    // a new list of meanings as plain strings keeps the definition that was there
+    const ed = await call(WRITE, 'edit_word', { word: 'who', set: { meanings: ['who', 'which', 'that'], joined_to: 'before' } });
+    expect(ed.data.meanings).toEqual([{ meaning: 'who', definition: 'of people' }, 'which', 'that']);
+    expect(w()).toMatchObject({ clitic: 'before' });
+    await call(WRITE, 'edit_word', { word: 'who', set: { definition: 'people only', special: null, joined_to: null } });
+    expect(w().meanings[0].definition).toBe('people only');
+    expect(w().special).toBeUndefined();
+    expect(w().clitic).toBeUndefined();
+    expect((await call(WRITE, 'edit_word', { word: 'who', set: { special: 'sometimes' } })).error).toMatch(/"special" is/);
+  });
   it('changes the grammar by path, says which forms change, and refuses changes that don’t fit', async () => {
     const { call, doc, L } = await setup();
     const g = (await call(WRITE, 'get_grammar', { part: 'classes' })).data.classes;

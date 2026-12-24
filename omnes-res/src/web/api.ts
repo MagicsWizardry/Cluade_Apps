@@ -53,6 +53,7 @@ export const api = {
   syncDevices: () => req<{ id: string; name: string; created: number; lastSeen: number | null }[]>('GET', '/api/sync-devices'),
   deleteSyncDevice: (id: string) => req('DELETE', `/api/sync-devices/${id}`),
   snapshot: (sid: number) => req<LanguageDoc>('GET', `/api/snapshots/${sid}`),
+  keepInHistory: (id: string, doc: LanguageDoc, label: string) => req<{ ok: boolean }>('POST', `/api/languages/${id}/keep`, { doc, label }),
   tts: (ipa: string, speed?: number) => req<Blob>('POST', '/api/tts', { ipa, speed }),
   uploadAudio: (languageId: string, wordId: string, blob: Blob) =>
     req<{ id: string }>('POST', `/api/audio?languageId=${encodeURIComponent(languageId)}&wordId=${encodeURIComponent(wordId)}`, undefined, {

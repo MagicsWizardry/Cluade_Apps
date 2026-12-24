@@ -67,8 +67,9 @@ function SyncIndicator() {
     d.status().then(setSt);
     return d.onStatus((s) => {
       setSt(s);
-      const { lang, saveState, reloadFromServer } = useStore.getState();
+      const { lang, saveState, reloadFromServer, toast } = useStore.getState();
       if (lang && s.changed?.includes(lang.id) && saveState === 'saved') reloadFromServer();
+      if (s.merged) toast(s.merged);
     });
   }, []);
   if (!st || st.state === 'off') return null;

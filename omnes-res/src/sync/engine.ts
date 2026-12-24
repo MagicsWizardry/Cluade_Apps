@@ -2,11 +2,20 @@
 //
 // For every item (project, language, recording, quiz progress) we remember the version each side
 // had at the last sync. An item changed on one side only is copied to the other. Changed on both
-// sides: the newer edit wins (edit times are compared on the remote server's clock), and the
-// older language is kept in its history on both sides. A deletion is copied like an edit; when an
+// sides: a language is merged word by word, so both sides' edits are kept; only where the same
+// word was changed on both sides does the newer edit win (edit times are compared on the remote
+// server's clock), and the other version is kept in history on both sides. Other items: the newer wins. A deletion is copied like an edit; when an
 // edit and a deletion meet, the newer one wins and a deleted language stays under "Recently deleted".
 
 import type { ItemKind, Manifest } from '../server/sync';
+import { describeConflicts, mergeLanguages } from '../engine/merge';
+import type { LanguageDoc } from '../engine/types';
+
+/** Each language as it was at the last sync, so edits on both sides can be merged word by word. */
+export interface BaseStore {
+  get(id: string): Promise<LanguageDoc | undefined>;
+  set(id: string, doc: LanguageDoc): Promise<void>;
+}
 
 export interface SyncSide {
   /** shown in history labels: "Replaced by a newer edit from <name>" */
@@ -28,6 +37,8 @@ export interface SyncResult {
   pushed: number;
   pulled: number;
   conflicts: { kind: ItemKind; id: string; winner: 'local' | 'remote' }[];
+  /** languages changed on both sides and merged, with what was changed in both places (empty: nothing) */
+  merged: { id: string; both: string }[];
   errors: string[];
   /** languages this sync wrote or removed on the local side, so an open one can reload */
   changedLocal: string[];
@@ -57,14 +68,14 @@ export function mergeQuiz(a: QuizRow[], b: QuizRow[]): QuizRow[] {
   return [...m.values()];
 }
 
-export async function sync(local: SyncSide, remote: SyncSide, prev: SyncState): Promise<SyncResult> {
+export async function sync(local: SyncSide, remote: SyncSide, prev: SyncState, bases?: BaseStore): Promise<SyncResult> {
   const [lm, rm] = await Promise.all([local.manifest(), remote.manifest()]);
   // local time + offset ≈ remote time, so a PC clock a few minutes off doesn't flip "newer".
   const offset = rm.now - lm.now;
   const L = index(lm);
   const R = index(rm);
   const state: SyncState = { items: { ...prev.items }, lastSync: prev.lastSync };
-  const res: SyncResult = { pushed: 0, pulled: 0, conflicts: [], errors: [], changedLocal: [], state };
+  const res: SyncResult = { pushed: 0, pulled: 0, conflicts: [], merged: [], errors: [], changedLocal: [], state };
   const keys = [...new Set([...L.keys(), ...R.keys()])].sort((a, b) => ORDER.indexOf(a.split(':')[0] as ItemKind) - ORDER.indexOf(b.split(':')[0] as ItemKind));
 
   for (const key of keys) {
@@ -102,15 +113,37 @@ export async function sync(local: SyncSide, remote: SyncSide, prev: SyncState): 
         if (x.v && y.v) state.items[key] = { l: x.v, r: y.v };
         continue;
       }
+      const winner = l.t + offset > r.t ? 'local' : 'remote';
       if (kind === 'language' && lv !== DELETED && rv !== DELETED) {
         // e.g. reconnecting after a disconnect: both copies may already be the same
         const [a, b] = await Promise.all([local.get('language', id), remote.get('language', id)]);
         if (a && b && JSON.stringify(a.doc) === JSON.stringify(b.doc)) {
           state.items[key] = { l: lv, r: rv };
+          await bases?.set(id, a.doc);
+          continue;
+        }
+        if (a?.doc && b?.doc && bases) {
+          // edited on both sides: merge word by word; where the same word changed on both, the newer edit wins
+          const base = await bases.get(id);
+          const m = mergeLanguages(base, a.doc, b.doc, winner === 'local' ? 'mine' : 'theirs');
+          const both = describeConflicts(m.conflicts);
+          if (m.conflicts.length) {
+            const loser = winner === 'local' ? b.doc : a.doc;
+            const label = `Before merging: ${both} changed here and on ${winner === 'local' ? remote.name : local.name}`;
+            await Promise.all([local.snapshot(id, loser, label), remote.snapshot(id, loser, label)]);
+          }
+          const at = Math.max(a.updated ?? 0, (b.updated ?? 0) - offset);
+          const [x, y] = await Promise.all([local.put('language', id, { ...a, doc: m.doc, updated: at }), remote.put('language', id, { ...b, doc: m.doc, updated: Math.round(at + offset) })]);
+          if (!x.v || !y.v) throw new Error(x.error ?? y.error ?? 'no version');
+          state.items[key] = { l: x.v, r: y.v };
+          await bases.set(id, m.doc);
+          res.merged.push({ id, both });
+          res.pushed++;
+          res.pulled++;
+          res.changedLocal.push(id);
           continue;
         }
       }
-      const winner = l.t + offset > r.t ? 'local' : 'remote';
       res.conflicts.push({ kind, id, winner });
       await copy(winner, true);
     } catch (e) {
@@ -160,6 +193,7 @@ export async function sync(local: SyncSide, remote: SyncSide, prev: SyncState): 
       if (out.error === 'language missing') return; // its language was deleted; nothing to attach it to
       if (out.error || !out.v) throw new Error(out.error ?? 'no version');
       record(out.v);
+      if (kind === 'language' && rec.doc) await bases?.set(id, rec.doc);
     }
   }
   state.lastSync = Date.now();

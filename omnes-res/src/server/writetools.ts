@@ -173,6 +173,43 @@ function formChanges(before: LanguageDoc, after: LanguageDoc, max = 8) {
   return { formsChanged: changes.length, wordsChanged: new Set(changes.map((c) => c.wordId)).size, examples: ex };
 }
 
+/** "relative" / "question" / null (none) for a word's "Special word". */
+function specialFrom(v: unknown): Word['special'] | null {
+  if (v === null || v === '' || v === 'none') return null;
+  const t = String(v).toLowerCase();
+  if (/relative/.test(t)) return 'relative';
+  if (/question/.test(t)) return 'question';
+  throw new WriteError('"special" is "relative", "question" or null (none).');
+}
+/** "before" / "after" / null for "Written joined to" (the word before it, as -que; or the word after it). */
+function joinedFrom(v: unknown): Word['clitic'] | null {
+  if (v === null || v === '' || v === 'none') return null;
+  const t = String(v).toLowerCase();
+  if (/before|previous|preceding|enclitic/.test(t)) return 'before';
+  if (/after|next|following|proclitic/.test(t)) return 'after';
+  throw new WriteError('"joined_to" is "before" (written onto the word before it), "after" (onto the word after it) or null.');
+}
+/**
+ * New meanings from a list of strings or { meaning, definition } objects. What a meaning already had
+ * (its definition, the case it takes…) is kept: matched by its English, else by its place.
+ */
+function meaningsFrom(list: unknown[], old: Word['meanings']): Word['meanings'] {
+  const glossOf = (m: unknown) => String(typeof m === 'object' && m ? ((m as any).meaning ?? (m as any).gloss ?? '') : m).trim();
+  const wanted = new Set(list.map((m) => glossOf(m).toLowerCase()));
+  return list.map((m, i) => {
+    const o = typeof m === 'object' && m ? (m as Record<string, unknown>) : {};
+    const gloss = glossOf(m);
+    const byGloss = old.find((x) => x.gloss.trim().toLowerCase() === gloss.toLowerCase());
+    const byPlace = old[i] && !wanted.has(old[i].gloss.trim().toLowerCase()) ? old[i] : undefined;
+    const out = { ...(byGloss ?? byPlace ?? {}), gloss };
+    if (o.definition !== undefined) {
+      if (o.definition === null || o.definition === '') delete out.definition;
+      else out.definition = String(o.definition);
+    }
+    return out;
+  });
+}
+
 const dryProp = { dry_run: { type: 'boolean', description: 'Only say what would change; save nothing.' } };
 const langProp = { language: { type: 'string', description: 'Language name or id. Optional when there is only one language.' } };
 
@@ -252,7 +289,7 @@ export function makeWriteTools(db: DatabaseSync, d: WriteDeps) {
       name: 'add_word',
       write: true,
       description:
-        'Add a word to the dictionary. Give "word" in the language’s spelling (or "ipa"), "meaning" (English), and "part_of_speech". Optional: "class" (inflection class name), "kinds" (noun kinds), "done_by"/"done_to" (verb requirements), "takes_object". Categories not given are filled in from the meaning where the built-in word list knows it.',
+        'Add a word to the dictionary. Give "word" in the language’s spelling (or "ipa"), "meaning" (English), and "part_of_speech". Optional: "definition" (the meaning’s "Definition / notes"), "meanings" (more than one: a list of strings or { meaning, definition }), "class" (inflection class name), "kinds" (noun kinds), "done_by"/"done_to" (verb requirements), "takes_object", "special" ("relative" or "question"), "joined_to" ("before": written onto the word before it, like -que; "after": onto the word after it). Categories not given are filled in from the meaning where the built-in word list knows it.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -260,15 +297,19 @@ export function makeWriteTools(db: DatabaseSync, d: WriteDeps) {
           word: { type: 'string' },
           ipa: { type: 'string' },
           meaning: { type: 'string' },
+          definition: { type: 'string' },
+          meanings: { type: 'array' },
           part_of_speech: { type: 'string' },
           class: { type: 'string' },
+          special: { type: ['string', 'null'] },
+          joined_to: { type: ['string', 'null'] },
           kinds: { type: 'array', items: { type: 'string' } },
           done_by: { type: 'array', items: { type: 'string' } },
           done_to: { type: 'array', items: { type: 'string' } },
           takes_object: { type: 'boolean' },
           ...dryProp,
         },
-        required: ['meaning', 'part_of_speech'],
+        required: ['part_of_speech'],
       },
       run: (a: any, ctx: WriteCtx) => {
         const lang = structuredClone(d.load(a.language));
@@ -281,7 +322,7 @@ export function makeWriteTools(db: DatabaseSync, d: WriteDeps) {
           lemma: ipa,
           posId: pos.id,
           classId: classOf(lang, pos.id, a.class),
-          meanings: [{ gloss: String(a.meaning).trim() }],
+          meanings: Array.isArray(a.meanings) && a.meanings.length ? meaningsFrom(a.meanings, []) : [{ gloss: String(a.meaning ?? '').trim(), ...(a.definition ? { definition: String(a.definition) } : {}) }],
           tags: [],
           overrides: {},
           stems: {},
@@ -293,6 +334,9 @@ export function makeWriteTools(db: DatabaseSync, d: WriteDeps) {
         if (kindsFrom(a.done_by)) w.subjectKinds = kindsFrom(a.done_by);
         if (kindsFrom(a.done_to)) w.objectKinds = kindsFrom(a.done_to);
         if (typeof a.takes_object === 'boolean') w.valency = a.takes_object ? 'transitive' : 'intransitive';
+        if (!w.meanings[0]?.gloss) throw new WriteError('Give the word’s "meaning" (English).');
+        if (a.special !== undefined && specialFrom(a.special)) w.special = specialFrom(a.special)!;
+        if (a.joined_to !== undefined && joinedFrom(a.joined_to)) w.clitic = joinedFrom(a.joined_to)!;
         const k = kindOf(resolveSyntax(lang), w.posId);
         const g = (k === 'noun' || k === 'verb') && guessFromList(w, k);
         if (g) applyGuess(w, g);
@@ -305,7 +349,7 @@ export function makeWriteTools(db: DatabaseSync, d: WriteDeps) {
       name: 'edit_word',
       write: true,
       description:
-        'Change a word. "word" finds it (spelling, English meaning or id). "set" holds what changes: "word"/"ipa" (new form), "meaning" (replaces the first meaning), "meanings" (all, a list of strings), "part_of_speech", "class", "kinds", "done_by", "done_to", "takes_object", "forms" (hand-typed forms: form key → IPA, or null to remove one).',
+        'Change a word. "word" finds it (spelling, English meaning or id). "set" holds what changes: "word"/"ipa" (new form), "meaning" (the first meaning’s English), "definition" (the first meaning’s "Definition / notes"; null removes it), "meanings" (all of them: a list of strings or { meaning, definition }; definitions already there are kept unless given), "part_of_speech", "class", "kinds", "done_by", "done_to", "takes_object", "special" ("relative", "question" or null), "joined_to" ("before", "after" or null: written onto the word before or after it), "forms" (hand-typed forms: form key → IPA, or null to remove one).',
       inputSchema: { type: 'object', properties: { ...langProp, word: { type: 'string' }, set: { type: 'object' }, ...dryProp }, required: ['word', 'set'] },
       run: (a: any, ctx: WriteCtx) => {
         const lang = structuredClone(d.load(a.language));
@@ -313,8 +357,24 @@ export function makeWriteTools(db: DatabaseSync, d: WriteDeps) {
         const s = (a.set ?? {}) as Record<string, any>;
         const before = spell(w.lemma, lang.orthography);
         if (s.word !== undefined || s.ipa !== undefined) w.lemma = ipaOf(lang, { word: s.word, ipa: s.ipa });
+        if (Array.isArray(s.meanings)) w.meanings = meaningsFrom(s.meanings, w.meanings);
         if (s.meaning !== undefined) w.meanings[0] = { ...(w.meanings[0] ?? {}), gloss: String(s.meaning) };
-        if (Array.isArray(s.meanings)) w.meanings = s.meanings.map((m: unknown) => ({ gloss: String(m) }));
+        if (s.definition !== undefined) {
+          const m0 = { ...(w.meanings[0] ?? { gloss: '' }) };
+          if (s.definition === null || s.definition === '') delete m0.definition;
+          else m0.definition = String(s.definition);
+          w.meanings[0] = m0;
+        }
+        if (s.special !== undefined) {
+          const v = specialFrom(s.special);
+          if (v) w.special = v;
+          else delete w.special;
+        }
+        if (s.joined_to !== undefined) {
+          const v = joinedFrom(s.joined_to);
+          if (v) w.clitic = v;
+          else delete w.clitic;
+        }
         if (s.part_of_speech !== undefined) {
           w.posId = posOf(lang, s.part_of_speech).id;
           w.classId = classOf(lang, w.posId, s.class);
@@ -331,10 +391,10 @@ export function makeWriteTools(db: DatabaseSync, d: WriteDeps) {
           }
         if (w.auto && !w.auto.length) delete w.auto;
         w.updated = Date.now();
-        const known = new Set(['word', 'ipa', 'meaning', 'meanings', 'part_of_speech', 'class', 'kinds', 'done_by', 'done_to', 'takes_object', 'forms']);
+        const known = new Set(['word', 'ipa', 'meaning', 'definition', 'meanings', 'part_of_speech', 'class', 'kinds', 'done_by', 'done_to', 'takes_object', 'special', 'joined_to', 'forms']);
         const unknown = Object.keys(s).filter((k) => !known.has(k));
         if (unknown.length) throw new WriteError(`Can’t set ${unknown.join(', ')}. These can be set: ${[...known].join(', ')}.`);
-        return done(lang, `edit_word “${before}”: ${Object.keys(s).join(', ')}`, ctx, !!a.dry_run, { id: w.id, word: spell(w.lemma, lang.orthography), meanings: w.meanings.map((m) => m.gloss) });
+        return done(lang, `edit_word “${before}”: ${Object.keys(s).join(', ')}`, ctx, !!a.dry_run, { id: w.id, word: spell(w.lemma, lang.orthography), meanings: w.meanings.map((m) => (m.definition ? { meaning: m.gloss, definition: m.definition } : m.gloss)), ...(w.special ? { special: w.special } : {}), ...(w.clitic ? { joined_to: w.clitic } : {}) });
       },
     },
     {

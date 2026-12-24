@@ -4,11 +4,11 @@
 import { app, BrowserWindow, ipcMain, safeStorage, shell, dialog } from 'electron';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createServer } from 'node:net';
-import { mkdirSync, readFileSync, writeFileSync, createWriteStream, renameSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, createWriteStream, renameSync, rmSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { autoUpdater } from 'electron-updater';
-import { httpSide, sync, type SyncState } from '../../src/sync/engine';
+import { httpSide, sync, type BaseStore, type SyncState } from '../../src/sync/engine';
 import { Reconnect, UpdateFlow } from './policy';
 
 type State = 'off' | 'synced' | 'syncing' | 'offline' | 'signin' | 'error';
@@ -19,6 +19,8 @@ interface Status {
   lastSync?: number;
   message?: string;
   changed?: string[];
+  /** a one-time notice: a language was edited in both places and merged */
+  merged?: string;
   version: string;
 }
 interface Config {
@@ -38,6 +40,23 @@ const DATA = join(USER, 'data');
 const RES = __dirname;
 const files = { config: join(USER, 'config.json'), state: join(USER, 'sync-state.json'), log: join(USER, 'server.log') };
 const SYNC_EVERY = 5 * 60_000;
+// each language as it was at the last sync, so edits made here and on the server are merged word by word
+const BASES = join(USER, 'sync-bases');
+const bases: BaseStore = {
+  async get(id) {
+    try {
+      return JSON.parse(readFileSync(join(BASES, encodeURIComponent(id) + '.json'), 'utf8'));
+    } catch {
+      return undefined;
+    }
+  },
+  async set(id, doc) {
+    mkdirSync(BASES, { recursive: true });
+    const f = join(BASES, encodeURIComponent(id) + '.json');
+    writeFileSync(f + '.tmp', JSON.stringify(doc));
+    renameSync(f + '.tmp', f);
+  },
+};
 const AFTER_EDIT = 4_000;
 
 const readJson = <T>(f: string, d: T): T => {
@@ -135,7 +154,7 @@ const saveToken = (t: string) => {
 };
 
 function setStatus(s: Partial<Status>) {
-  status = { ...status, changed: undefined, ...s, server: config.server, device: config.device, version: app.getVersion() };
+  status = { ...status, changed: undefined, merged: undefined, ...s, server: config.server, device: config.device, version: app.getVersion() };
   win?.webContents.send('sync:status', status);
 }
 
@@ -162,7 +181,7 @@ function syncNow(): Promise<void> {
       // while quietly reconnecting, the status stays as it was
       if (!reconnect.reconnecting) setStatus({ state: 'syncing' });
       try {
-        const res = await sync(localSide(), remoteSide(), syncState);
+        const res = await sync(localSide(), remoteSide(), syncState, bases);
         syncState = res.state;
         writeJson(files.state, { server: config.server, ...syncState });
         seen = { local: await stampOf(base), remote: await stampOf(config.server!, { authorization: `Bearer ${token()}` }).catch(() => seen.remote) };
@@ -170,7 +189,10 @@ function syncNow(): Promise<void> {
         reconnect.succeeded();
         if (retryTimer) clearTimeout(retryTimer);
         retryTimer = null;
-        setStatus({ state: res.errors.length ? 'error' : 'synced', lastSync: Date.now(), message: msg, changed: res.changedLocal });
+        // say when a language was edited in both places, and which words were changed in both
+        const both = res.merged.filter((m) => m.both).map((m) => m.both);
+        const note = res.merged.length ? (both.length ? `Merged edits from both places. ${both.join('; ')} changed in both: the newer edit is kept, the other is in History.` : 'Merged edits made here and on the server; both are kept.') : undefined;
+        setStatus({ state: res.errors.length ? 'error' : 'synced', lastSync: Date.now(), message: msg ?? note, changed: res.changedLocal, ...(note ? { merged: note } : {}) });
       } catch (e) {
         const m = (e as Error).message;
         if (/Not signed in/.test(m)) setStatus({ state: 'signin', message: undefined });
@@ -236,7 +258,10 @@ async function connect(server: string, password: string, device: string): Promis
   saveToken(t);
   writeJson(files.config, config);
   // a different server starts from scratch: everything on either side is copied to the other
-  if (!same) syncState = { items: {} };
+  if (!same) {
+    syncState = { items: {} };
+    rmSync(BASES, { recursive: true, force: true });
+  }
   void syncNow();
   return { ok: true };
 }

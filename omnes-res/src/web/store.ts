@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { produce, Draft, setAutoFreeze } from 'immer';
-import { migrate, type LanguageDoc } from '../engine';
+import { describeConflicts, mergeLanguages, migrate, type LanguageDoc } from '../engine';
 import { api, ApiError, ProjectWithLangs, Session } from './api';
 
 setAutoFreeze(false);
@@ -62,6 +62,33 @@ function loadPrefs(): UiPrefs {
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let saving: Promise<void> | null = null;
+/** the language as last loaded or saved: what both sides started from, for a merge */
+let base: LanguageDoc | null = null;
+let merged: LanguageDoc | null = null;
+
+/** Merge this window's edits with the server's newer version and save the result; say what happened. */
+async function mergeAndSave(langId: string, mine: LanguageDoc): Promise<{ version: number }> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const { doc, version } = await api.language(langId);
+    const theirs = migrate(doc);
+    const r = mergeLanguages(base ?? undefined, mine, theirs, 'mine');
+    if (r.conflicts.length) await api.keepInHistory(langId, theirs, `Before merging: changed both here and elsewhere (${describeConflicts(r.conflicts)})`).catch(() => {});
+    try {
+      const res = await api.saveLanguage(langId, r.doc, version);
+      merged = r.doc;
+      const st = useStore.getState();
+      st.toast(
+        r.conflicts.length
+          ? `Merged with a change made elsewhere. ${describeConflicts(r.conflicts)} changed in both places: yours is kept, the other is in History.`
+          : 'Merged with a change made elsewhere; both are kept.',
+      );
+      return res;
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 409)) throw e;
+    }
+  }
+  throw new ApiError(409, 'Changed elsewhere');
+}
 let toastId = 0;
 
 export const useStore = create<State>((set, get) => ({
@@ -97,7 +124,9 @@ export const useStore = create<State>((set, get) => ({
     try {
       const { doc, version } = await api.language(id);
       if (get().langId !== id) return;
-      set({ lang: migrate(doc), version, saveState: 'saved' });
+      const m = migrate(doc);
+      base = m;
+      set({ lang: m, version, saveState: 'saved' });
     } catch (e) {
       set({ loadError: e instanceof Error ? e.message : String(e) });
     }
@@ -154,7 +183,25 @@ export const useStore = create<State>((set, get) => ({
     const sent = lang;
     saving = (async () => {
       try {
-        const res = await api.saveLanguage(langId, sent, version, force);
+        let res: { version: number };
+        try {
+          res = await api.saveLanguage(langId, sent, version, force);
+        } catch (e) {
+          // changed elsewhere (a connector, another window): merge word by word instead of overwriting either
+          if (!(e instanceof ApiError && e.status === 409) || force) throw e;
+          res = await mergeAndSave(langId, sent);
+          if (get().langId !== langId) return;
+          // edits made while merging go on top of the merged copy
+          const now = get().lang;
+          if (now === sent) set({ lang: merged! });
+          else if (now) set({ lang: mergeLanguages(sent, now, merged!, 'mine').doc });
+          set({ version: res.version, saveState: get().lang === merged ? 'saved' : 'dirty' });
+          base = merged!;
+          merged = null;
+          if (get().saveState === 'dirty') scheduleSave();
+          return;
+        }
+        base = sent;
         if (get().langId !== langId) return;
         set({ version: res.version, saveState: get().lang === sent ? 'saved' : 'dirty' });
         if (get().lang !== sent) scheduleSave();
@@ -184,13 +231,16 @@ export const useStore = create<State>((set, get) => ({
     const id = get().langId;
     if (!id) return;
     const { doc, version } = await api.language(id);
-    set({ lang: migrate(doc), version, saveState: 'saved', past: [], future: [] });
+    const m = migrate(doc);
+    base = m;
+    set({ lang: m, version, saveState: 'saved', past: [], future: [] });
   },
 
   toast(text) {
     const id = ++toastId;
     set({ toasts: [...get().toasts, { id, text }] });
-    setTimeout(() => set({ toasts: get().toasts.filter((t) => t.id !== id) }), 2600);
+    // longer notices stay long enough to read
+    setTimeout(() => set({ toasts: get().toasts.filter((t) => t.id !== id) }), Math.max(2600, text.length * 70));
   },
 
   setPrefs(p) {

@@ -11,6 +11,8 @@ export interface DesktopStatus {
   message?: string;
   /** languages that the last sync changed here, so an open one can reload */
   changed?: string[];
+  /** a notice: a language was edited here and on the server, and merged */
+  merged?: string;
   version: string;
 }
 

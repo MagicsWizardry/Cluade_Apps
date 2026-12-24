@@ -24,3 +24,4 @@ export * from './learn';
 export * from './autokind';
 export * from './convert';
 export * from './tags';
+export * from './merge';

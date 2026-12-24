@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mergeQuiz, sync, type SyncSide } from './engine';
+import { mergeQuiz, sync, type BaseStore, type SyncSide } from './engine';
 
 /** An in-memory side whose clock runs `skew` ms off. Only languages, for clock tests. */
 function fakeSide(name: string, skew: number) {
@@ -69,6 +69,51 @@ describe('sync engine', () => {
     const res = await sync(pc.side, srv.side, state);
     expect(res.conflicts[0].winner).toBe('remote');
     expect(pc.items.get('l1')!.doc.text).toBe('server edit');
+  });
+
+  it('merges a language edited on both sides word by word, keeping both edits', async () => {
+    const pc = fakeSide('this PC', 0);
+    const srv = fakeSide('the server', 0);
+    const store = new Map<string, any>();
+    const bases: BaseStore = { get: async (id) => store.get(id), set: async (id, d) => void store.set(id, structuredClone(d)) };
+    const w = (id: string, lemma: string, gloss: string) => ({ id, lemma, meanings: [{ gloss }] });
+    srv.items.set('l1', { doc: { words: [w('a', 'ar', 'that'), w('b', 'er', 'this')] }, updated: Date.now(), v: 1 });
+    let { state } = await sync(pc.side, srv.side, { items: {} }, bases);
+    // the connector adds a word on the server; the PC edits another word
+    const sd = structuredClone(srv.items.get('l1')!.doc);
+    sd.words.push(w('c', 'pes', 'own'));
+    srv.items.set('l1', { doc: sd, updated: Date.now(), v: 2 });
+    await new Promise((r) => setTimeout(r, 5));
+    const pd = structuredClone(pc.items.get('l1')!.doc);
+    pd.words[0].meanings = [{ gloss: 'that one' }];
+    pc.items.set('l1', { doc: pd, updated: Date.now(), v: pc.items.get('l1')!.v + 1 });
+    const res = await sync(pc.side, srv.side, state, bases);
+    state = res.state;
+    expect(res.merged).toEqual([{ id: 'l1', both: '' }]);
+    for (const side of [pc, srv]) {
+      const d = side.items.get('l1')!.doc;
+      expect(d.words.map((x: any) => x.id)).toEqual(['a', 'b', 'c']);
+      expect(d.words[0].meanings[0].gloss).toBe('that one');
+    }
+    expect(srv.snaps).toEqual([]);
+    const again = await sync(pc.side, srv.side, state, bases);
+    expect(again.pushed + again.pulled + again.conflicts.length).toBe(0);
+  });
+
+  it('keeps the other version in history when the same word changed on both sides', async () => {
+    const pc = fakeSide('this PC', 0);
+    const srv = fakeSide('the server', 0);
+    const store = new Map<string, any>();
+    const bases: BaseStore = { get: async (id) => store.get(id), set: async (id, d) => void store.set(id, structuredClone(d)) };
+    srv.items.set('l1', { doc: { words: [{ id: 'a', lemma: 'ar', meanings: [{ gloss: 'that' }] }] }, updated: Date.now(), v: 1 });
+    const { state } = await sync(pc.side, srv.side, { items: {} }, bases);
+    srv.items.set('l1', { doc: { words: [{ id: 'a', lemma: 'ar', meanings: [{ gloss: 'server' }] }] }, updated: Date.now(), v: 2 });
+    await new Promise((r) => setTimeout(r, 5));
+    pc.items.set('l1', { doc: { words: [{ id: 'a', lemma: 'ar', meanings: [{ gloss: 'pc' }] }] }, updated: Date.now(), v: pc.items.get('l1')!.v + 1 });
+    const res = await sync(pc.side, srv.side, state, bases);
+    expect(res.merged).toEqual([{ id: 'l1', both: '“ar”' }]);
+    expect(srv.items.get('l1')!.doc.words[0].meanings[0].gloss).toBe('pc');
+    expect(srv.snaps[0]).toMatchObject({ label: 'Before merging: “ar” changed here and on the server', doc: { words: [{ meanings: [{ gloss: 'server' }] }] } });
   });
 
   it('merges quiz progress item by item', () => {
