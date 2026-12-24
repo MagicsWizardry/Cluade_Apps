@@ -177,6 +177,11 @@ export interface ClauseSpec {
   predicate?: PhraseSpec;
   /** what a comparative is compared with ("than the girl"), marked as the language's comparison setting says */
   comparison?: PhraseSpec;
+  /**
+   * An infinitive hanging on the verb: "wants to praise the mother", or with its own subject
+   * (accusative + infinitive: "says the mother to praise"). The verb's bundle holds the infinitive's values.
+   */
+  infinitive?: { verb: PhraseSpec; subject?: PhraseSpec; object?: PhraseSpec };
   /** Absolute phrases set off before the clause: a noun with a participle among its modifiers, in this case. */
   absolutes?: { case: Record<ID, ID>; noun: PhraseSpec }[];
   negative?: boolean;
@@ -348,7 +353,18 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
   const verbGroup = vFinal
     ? [...(loc?.words ?? []), ...(ins?.words ?? []), ...pps, ...obls, ...advs, ...predWords, ...verbWords]
     : [...verbWords, ...predWords, ...advs, ...(loc?.words ?? []), ...(ins?.words ?? []), ...pps, ...obls];
-  const objGroup = [...(ind?.words ?? []), ...(obj?.words ?? [])];
+  // the infinitive and its own subject and object, together in the object's place
+  let infWords: BuiltWord[] = [];
+  if (spec.infinitive) {
+    const iv = get(spec.infinitive.verb.wordId);
+    const comp = vw?.complement;
+    const sc = comp?.subjectCase && Object.keys(comp.subjectCase).length ? comp.subjectCase : syn.roleMarking.object ?? {};
+    const is = spec.infinitive.subject ? phrase(spec.infinitive.subject, 'complement', sc) : null;
+    const io = spec.infinitive.object ? phrase(spec.infinitive.object, 'complement', syn.roleMarking.object ?? {}) : null;
+    const ivw = iv ? [buildWord(lang, ctx, iv, spec.infinitive.verb.bundle ?? {}, 'complement', errors)] : [];
+    infWords = vFinalOrder(spec, syn) ? [...(is?.words ?? []), ...(io?.words ?? []), ...ivw] : [...(is?.words ?? []), ...ivw, ...(io?.words ?? [])];
+  }
+  const objGroup = [...(ind?.words ?? []), ...(obj?.words ?? []), ...infWords];
   const parts: Record<string, BuiltWord[]> = { S: subj?.words ?? [], O: objGroup, V: verbGroup };
   let words = order.split('').flatMap((k) => parts[k]);
 
@@ -452,6 +468,8 @@ export interface CheckedClause {
 }
 
 type Choice = { tok: number; entry: FormEntry; word: Word; kind: WordKind; bundle: Bundle };
+
+const vFinalOrder = (spec: ClauseSpec, syn: ResolvedSyntax) => (spec.order ?? (syn.wordOrder === 'free' ? 'SOV' : syn.wordOrder)).endsWith('V');
 
 /** Whether a verb form has a value meaning one of these (imperative, subjunctive…), by the values' "In English" meanings. */
 export function bundleWants(lang: LanguageDoc, b: Bundle, means: string[]): boolean {

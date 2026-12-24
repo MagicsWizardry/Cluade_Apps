@@ -747,7 +747,8 @@ function PairsCard() {
         setStats(coverage(lang, all));
         const ext = s.format === 'tsv' ? 'tsv' : 'jsonl';
         const out = exportPairs(lang, all, { format: s.format, corpusWeight, withGloss, directions: dirs === 'both' ? ['to-conlang', 'to-english'] : [dirs] });
-        download(`${lang.name.replace(/\W+/g, '-')}-pairs-${all.length}.${ext}`, out, s.format === 'tsv' ? 'text/tab-separated-values' : 'application/jsonl');
+        // a byte order mark so Excel opens the spreadsheet as UTF-8 (curly quotes, ē); JSONL stays without one
+        download(`${lang.name.replace(/\W+/g, '-')}-pairs-${all.length}.${ext}`, s.format === 'tsv' ? '\uFEFF' + out : out, s.format === 'tsv' ? 'text/tab-separated-values;charset=utf-8' : 'application/jsonl');
         if (gen.length < s.count) toast(`Made ${gen.length} distinct sentences; add more words for more variety`);
       } finally {
         setBusy(false);

@@ -8,9 +8,10 @@ import { expandKinds, fits, requirement, type MeaningRole } from './meanings';
 import { englishClause, englishNP, meaningOf, pronoun, sentenceCase, valueMeanings, type EnglishNP, type ValueMeaning } from './english';
 import { lemmaContext, participleDef, posCategories, primaryGloss } from './morphology';
 import { glossText } from './gloss';
-import { settleWithEnglish } from './translate';
+import { englishPronoun, englishVerb, genderOf, settleWithEnglish, verbFeatures } from './translate';
+import { valueMeans } from './casemeaning';
 import { seededRng } from './phonotactics';
-import { buildClause, checkSentence, coordinates, orderRule, resolveSyntax, type ClauseSpec, type PhraseSpec } from './syntax';
+import { buildClause, checkSentence, coordinates, isCopula, orderRule, pronounPos, resolveSyntax, type ClauseSpec, type PhraseSpec } from './syntax';
 import type { Bundle, Category, CorpusLine, GeneratorSettings, ID, LanguageDoc, SentenceType, Text, Word } from './types';
 
 export interface SentencePair {
@@ -57,6 +58,8 @@ interface Pools {
   transitive: Word[];
   adjectives: Word[];
   adverbs: Word[];
+  /** the personal pronoun, said as I / me / she… */
+  pronoun?: Word;
   weight: (w: Word) => number;
 }
 
@@ -73,8 +76,13 @@ function pools(lang: LanguageDoc, topicTagIds: ID[]): Pools {
   };
   const verbs = by(syn.posMap.verb);
   const topics = new Set(topicTagIds);
+  // pronouns are said as I, me, she…: never as a noun with their gloss ("the personal pronouns")
+  const pronPos = pronounPos(lang);
+  const pronIds = new Set(pronPos.map((x) => x.id));
+  const pronoun = by(pronPos.map((x) => x.id)).find((w) => posCategories(lang, pronPos.find((x) => x.id === w.posId)).some((c) => c.values.some((v) => /^[123]/.test(v.abbr) || /^(first|second|third|1st|2nd|3rd)/i.test(v.name))));
   return {
-    nouns: by(syn.posMap.noun),
+    nouns: by(syn.posMap.noun).filter((w) => !pronIds.has(w.posId)),
+    pronoun,
     intransitive: verbs.filter((v) => v.valency !== 'transitive' && v.valency !== 'ditransitive'),
     transitive: verbs.filter((v) => v.valency !== 'intransitive'),
     adjectives: by(syn.posMap.adjective),
@@ -171,6 +179,33 @@ function makeNP(g: GenCtx, o: { adjChance: number; maxAdj: number; possChance: n
   };
 }
 
+/** A personal pronoun in both languages: its form for a person, number and gender, and I / me / she… */
+function makePronoun(g: GenCtx, asObject: boolean, notPerson?: number): { spec: PhraseSpec; en: EnglishNP } | null {
+  const { lang, rng, p, vm } = g;
+  const w = p.pronoun;
+  if (!w) return null;
+  const persons = ([1, 2, 3] as const).filter((x) => x !== notPerson || x === 3);
+  const person = persons[Math.floor(rng() * persons.length)];
+  const plural = rng() < 0.3;
+  const bundle: Bundle = {};
+  const cats = posCategories(lang, lang.grammar.partsOfSpeech.find((x) => x.id === w.posId));
+  for (const c of cats) {
+    const pv = c.values.find((v) => vm.get(`${c.id}=${v.id}`)?.person === person);
+    if (pv) bundle[c.id] = pv.id;
+    const nv = c.values.find((v) => vm.get(`${c.id}=${v.id}`)?.plural === plural && vm.get(`${c.id}=${v.id}`)?.person === undefined);
+    if (nv && !pv) bundle[c.id] = nv.id;
+    const gs = c.values.filter((v) => genderOf(c, v.id));
+    if (gs.length && !pv && !nv) bundle[c.id] = gs[Math.floor(rng() * gs.length)].id;
+  }
+  const text = englishPronoun(lang, bundle, asObject);
+  if (!text) return null;
+  return { spec: { wordId: w.id, bundle }, en: { text, plural, person } };
+}
+
+/** The tense-like values of a category, by their "In English" meaning (future perfect, imperfect…) or their name. */
+const TENSE_MEANS = new Set(['past', 'present', 'future', 'imperfect', 'perfect', 'pluperfect', 'futurePerfect', 'progressive']);
+const PAST_MEANS = new Set(['past', 'imperfect', 'perfect', 'pluperfect']);
+
 /** One clause in both languages. */
 function makeClause(g: GenCtx, type: SentenceType): { spec: ClauseSpec; english: string; mood: ClauseSpec['mood']; ids: ID[] } | null {
   const { lang, rng, p, vm, syn } = g;
@@ -187,13 +222,16 @@ function makeClause(g: GenCtx, type: SentenceType): { spec: ClauseSpec; english:
   // Tense: narration prefers the past; other types vary.
   let tense: 'past' | 'present' | 'future' = 'present';
   for (const c of vcats) {
-    const tenses = valuesWhere(c, vm, (m) => m.tense !== undefined);
+    const means = (v: { id: ID }) => valueMeans(c, v.id);
+    const tenses = c.values.filter((v) => TENSE_MEANS.has(means(v) ?? '') || vm.get(`${c.id}=${v.id}`)?.tense !== undefined);
     if (!tenses.length) continue;
-    const past = tenses.find((v) => vm.get(`${c.id}=${v.id}`)?.tense === 'past');
-    const v = type === 'narration' && past && rng() < 0.8 ? past : mood === 'command' ? tenses.find((x) => vm.get(`${c.id}=${x.id}`)?.tense === 'present') ?? tenses[0] : pick(rng, tenses);
+    const pasts = tenses.filter((v) => PAST_MEANS.has(means(v) ?? '') || vm.get(`${c.id}=${v.id}`)?.tense === 'past');
+    const present = tenses.find((x) => means(x) === 'present' || vm.get(`${c.id}=${x.id}`)?.tense === 'present');
+    const v = type === 'narration' && pasts.length && rng() < 0.8 ? pick(rng, pasts) : mood === 'command' ? present ?? tenses[0] : pick(rng, tenses);
     vb[c.id] = v.id;
     tense = vm.get(`${c.id}=${v.id}`)?.tense ?? 'present';
   }
+  void tense;
   // Only nouns that make sense with this verb (unmarked words are always allowed).
   const fitFor = (role: MeaningRole) => (w: Word) => {
     const f = fits(lang, verb, role, w);
@@ -213,6 +251,15 @@ function makeClause(g: GenCtx, type: SentenceType): { spec: ClauseSpec; english:
       subject = { en: { text: pronoun(person, plural), plural, person } };
     }
   }
+  // sometimes a pronoun said outright: "She praises the man"
+  const objReq = expandKinds(requirement(verb, 'object'));
+  if (!subject && p.pronoun && (!subjReq.size || subjReq.has('person')) && rng() < 0.15) {
+    const pr = makePronoun(g, false);
+    if (pr) {
+      subject = pr;
+      ids.push(p.pronoun.id);
+    }
+  }
   if (!subject) {
     const np = makeNP(g, { adjChance: type === 'description' ? 0.85 : 0.3, maxAdj: type === 'description' ? 2 : 1, possChance: 0.12, avoid, fit: fitFor('subject') });
     if (!np) return null;
@@ -220,7 +267,14 @@ function makeClause(g: GenCtx, type: SentenceType): { spec: ClauseSpec; english:
     ids.push(...np.ids);
   }
   let object: { spec: PhraseSpec; en: string } | undefined;
-  if (transitive) {
+  if (transitive && p.pronoun && (!objReq.size || objReq.has('person')) && rng() < 0.15) {
+    const pr = makePronoun(g, true, subject.en.person);
+    if (pr) {
+      object = { spec: pr.spec, en: pr.en.text };
+      ids.push(p.pronoun.id);
+    }
+  }
+  if (transitive && !object) {
     const np = makeNP(g, { adjChance: type === 'description' ? 0.6 : 0.25, maxAdj: 1, possChance: 0.12, avoid, fit: fitFor('object') });
     if (!np) return null;
     if (np) {
@@ -249,11 +303,49 @@ function makeClause(g: GenCtx, type: SentenceType): { spec: ClauseSpec; english:
     return r.strength === 'free' && rng() < 1 / others.length ? usual : pick(rng, rest);
   };
   const order = mood === 'statement' ? vary('clause', usualOrder, ORDERS) : usualOrder;
+  // "to be" says something of the subject: "the waters are bad", "the child will be a king"
+  let predicate: PhraseSpec | undefined;
+  let predEn = '';
+  if (isCopula(verb)) {
+    const useAdj = p.adjectives.length && (rng() < 0.7 || !p.nouns.length || !subject.spec);
+    if (useAdj) {
+      const a = choose(rng, p.adjectives, p, avoid, true);
+      if (a) {
+        predicate = { wordId: a.id };
+        predEn = primaryGloss(a);
+        ids.push(a.id);
+      }
+    } else {
+      // a noun after "to be" needs a subject said outright, or it would read as the subject itself
+      const n = subject.spec ? choose(rng, p.nouns.filter((x) => !avoid.has(x.id)), p, avoid, true) : undefined;
+      if (n) {
+        const plural = !!subject.en.plural;
+        const nb: Bundle = {};
+        for (const c of posCategories(lang, lang.grammar.partsOfSpeech.find((x) => x.id === n.posId))) {
+          const v = c.values.find((x) => vm.get(`${c.id}=${x.id}`)?.plural === plural);
+          if (v) nb[c.id] = v.id;
+        }
+        predicate = { wordId: n.id, bundle: nb };
+        predEn = englishNP(primaryGloss(n), { plural, article: 'a' }).text;
+        ids.push(n.id);
+      }
+    }
+    if (!predicate) return null; // never a bare "the child will be"
+  }
   const spec: ClauseSpec = {
-    verb: { wordId: verb.id, bundle: vb }, subject: subject.spec, object: object?.spec, adverbs, negative, mood,
+    verb: { wordId: verb.id, bundle: vb }, subject: subject.spec, object: object?.spec, predicate, adverbs, negative, mood,
     order, adjective: vary('adjective', syn.adjective, ['before', 'after'] as const), genitive: vary('genitive', syn.genitive, ['before', 'after'] as const),
   };
-  const english = englishClause({ subject: subject.en, verb: primaryGloss(verb), tense, object: object?.en, adverbs: advEn, negative, mood: mood ?? 'statement' });
+  // the verb's English from its form's "In English" meanings: "will have walked", "had praised", "was singing"
+  const f = verbFeatures(lang, vb, verb);
+  const vf = { ...f, mood: mood === 'command' ? ('imperative' as const) : f.mood, person: subject.en.person ?? 3, plural: !!subject.en.plural, negative, question: mood === 'question' };
+  const vwords = englishVerb(primaryGloss(verb), vf, verb);
+  const tail = [object?.en, predEn, ...advEn].filter(Boolean);
+  const words =
+    mood === 'command' ? [...vwords.words, ...tail]
+    : mood === 'question' && vwords.subjAt > 0 ? [...vwords.words.slice(0, vwords.subjAt), subject.en.text, ...vwords.words.slice(vwords.subjAt), ...tail]
+    : [subject.en.text, ...vwords.words, ...tail];
+  const english = words.join(' ');
   return { spec, english, mood, ids };
 }
 
@@ -270,7 +362,10 @@ export function generatePairs(lang: LanguageDoc, settings: Partial<GeneratorSett
     // English puts a one-word participle before the noun ("the singing bird"); multi-word glosses would read oddly.
     // Only real participles describe nouns (not gerunds, gerundives or supines), and none of a word kept out of translation.
     const kind = participleDef(lang, w)?.kind ?? 'participle';
-    return v && kind === 'participle' && !notForTranslation(lang, v) && /^(to\s+)?\S+$/i.test(primaryGloss(v));
+    // not "the rained mothers" or "the being stone": no impersonal verbs or "to be", and a passive one only of a verb that takes an object
+    const passive = participleDef(lang, w)?.english !== 'ing';
+    const sensible = v && !v.impersonal && !isCopula(v) && !(passive && v.valency === 'intransitive');
+    return v && sensible && kind === 'participle' && !notForTranslation(lang, v) && /^(to\s+)?\S+$/i.test(primaryGloss(v));
   });
   const g: GenCtx = { lang, rng, p: pools(lang, s.topicTagIds), vm: valueMeanings(lang), syn, participles };
   const connectors = (s.connectorWordIds.length ? s.connectorWordIds : syn.connectorWordIds).map((id) => lang.words.find((w) => w.id === id)).filter((w): w is Word => !!w);

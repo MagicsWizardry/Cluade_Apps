@@ -469,6 +469,13 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
         used.add(m.from);
         tail.push(adjText(m.from));
       }
+    else if (v && isCopula(v))
+      // "bono rio": the subject is in the verb's ending, the adjective is what's said of it ("I am good")
+      for (const k of cl.toks) {
+        if (used.has(k) || toks[k].kind !== 'adjective' || r.links.some((l) => l.from === k)) continue;
+        used.add(k);
+        tail.push(adjText(k));
+      }
     // infinitives and accusative + infinitive hang on the verb
     for (const l of r.links.filter((x) => x.to === verbTok && x.type === 'complement')) {
       const inf = l.from;
@@ -487,7 +494,20 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
       const g = iw ? primaryGloss(iw) : `[${toks[inf].text}]`;
       if (isubj) {
         // "says (that) the mother praises …"
-        const sf = { ...verbFeatures(lang, toks[inf].bundle ?? {}), mood: 'indicative' as const, tense: f.tense === 'past' ? ('past' as const) : ('present' as const), person: 3 as const, plural: nounNumber(lang, toks[isubj.from].bundle) };
+        // the infinitive's own tense, told from the main verb: says → runs / ran / will run; said → ran / had run / would run
+        const iv = verbFeatures(lang, toks[inf].bundle ?? {}, iw);
+        const before = iv.aspect === 'perfect' || iv.tense === 'past';
+        const after = iv.tense === 'future';
+        const mainPast = f.tense === 'past';
+        const sp = verbFeatures(lang, toks[isubj.from].bundle ?? {});
+        const sf: VerbFeatures = {
+          tense: after ? (mainPast ? 'present' : 'future') : before || mainPast ? 'past' : 'present',
+          aspect: before && mainPast ? 'perfect' : 'simple',
+          mood: after && mainPast ? 'conditional' : 'indicative',
+          voice: iv.voice,
+          person: isPronoun(wordAt(isubj.from)) ? (sp.person ?? 3) : 3,
+          plural: isPronoun(wordAt(isubj.from)) ? !!sp.plural : nounNumber(lang, toks[isubj.from].bundle),
+        };
         tail.push(['that', np(isubj.from), ...englishVerb(g, sf, iw).words, ...iobj.map((o) => np(o.from, true))].join(' '));
       } else tail.push(['to', head(g).head, head(g).rest, ...iobj.map((o) => np(o.from, true))].filter(Boolean).join(' '));
     }
@@ -633,6 +653,8 @@ export interface EnglishClauseReading {
   nouns: EnglishNoun[];
   /** words that are in the dictionary as something else, or not at all */
   unknown: string[];
+  /** "wants to praise the mother": an infinitive after the verb, with its own nouns */
+  infinitive?: { wordIds: ID[]; text: string; nouns: EnglishNoun[] };
 }
 
 /**
@@ -757,6 +779,7 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
     lang,
     lang.words.filter((w) => wordKind(syn, w) === 'verb' && w.meanings.some((m) => /^(to )?be$/i.test(m.gloss.trim()))),
   ).map((w) => w.id);
+  let infFrom = 0;
   const flush = () => {
     // "the house is good", "the god is": no other verb, so "is" is the verb
     if (!cur.verb && aux.some((a) => BE.includes(a))) {
@@ -779,8 +802,14 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
       first.rel = 'subject';
       if (!/\s/.test(cur.verb.text)) cur.verb.features = /ing$/.test(cur.verb.text) ? { ...cur.verb.features, aspect: 'progressive', voice: 'active' } : { ...cur.verb.features, aspect: 'perfect', voice: 'passive' };
     }
+    if (cur.infinitive) {
+      const from = infFrom;
+      cur.infinitive.nouns = cur.nouns.slice(from).map((n) => (n.rel === 'subject' ? { ...n, rel: 'object' } : n));
+      cur.nouns = cur.nouns.slice(0, from);
+    }
     if (cur.verb || cur.nouns.length) clauses.push(cur);
     cur = { nouns: [], unknown: [] };
+    infFrom = 0;
     verbSeen = false;
     aux = [];
     prep = undefined;
@@ -875,6 +904,25 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
     const nouns = t.lex.filter((l) => l.kind === 'noun');
     const adjs = t.lex.filter((l) => l.kind === 'adj');
     const prevDet = i > 0 && (DET.has(toks[i - 1].text) || toks[i - 1].lex.some((l) => l.kind === 'adj'));
+    // a second verb after the clause's own: "wants to praise", or "says the mother praises" ("that" understood)
+    if (verbs.length && verbSeen && cur.verb && !cur.infinitive && !(nouns.length && prevDet)) {
+      const ids = [...new Set(verbs.map((v) => v.wordId!))];
+      if (prep === 'to' && toks[i - 1]?.text === 'to') {
+        cur.infinitive = { wordIds: ids, text: `to ${t.text}`, nouns: [] };
+        infFrom = cur.nouns.length;
+        prep = undefined;
+        continue;
+      }
+      const finite = verbs.find((v) => v.form === 'third' || v.form === 'past') ?? (lastNoun && lastNoun.rel === 'object' ? verbs[0] : undefined);
+      if (finite && lastNoun && lastNoun.rel === 'object' && cur.nouns[cur.nouns.length - 1] === lastNoun) {
+        const subj = cur.nouns.pop()!;
+        flush();
+        cur.joiner = 'that';
+        cur.nouns.push({ ...subj, rel: 'subject' });
+        lastNoun = cur.nouns[0];
+        // fall through: this verb is the new clause's own
+      }
+    }
     if (verbs.length && !verbSeen && !(nouns.length && (prevDet || prep))) {
       verbSeen = true;
       // "has to read": that "to" belongs to the verb, not to a noun after it
@@ -1168,7 +1216,51 @@ export function englishToConlang(lang: LanguageDoc, english: string): { text: st
   // "after the city had been taken" / "while the father was speaking" with no word of its own for the joiner: an absolute phrase
   const absCase = absoluteCase(lang, syn);
   let pending: NonNullable<ClauseSpec['absolutes']> = [];
-  for (const ec of E) {
+  // "wants to praise" and "says (that) the mother praises": built as an infinitive on the main verb.
+  // The clause it becomes is worked out first, then hung on its main clause.
+  const embeddedIn = new Map<EnglishClauseReading, EnglishClauseReading>();
+  const work: EnglishClauseReading[] = [];
+  for (let k = 0; k < E.length; k++) {
+    const ec = E[k];
+    const vw = ec.verb?.wordIds[0] ? ctx.byId.get(ec.verb.wordIds[0]) : undefined;
+    if (ec.infinitive) {
+      const inf: EnglishClauseReading = { nouns: ec.infinitive.nouns, unknown: [], verb: { wordIds: ec.infinitive.wordIds, text: ec.infinitive.text, features: { tense: 'present' }, negative: false } };
+      embeddedIn.set(inf, ec);
+      work.push(inf);
+    }
+    const next = E[k + 1];
+    if (next && next.joiner === 'that' && vw?.complement?.type === 'accInf' && next.verb?.wordIds.length && !next.infinitive) {
+      embeddedIn.set(next, ec);
+      work.push(next);
+      k++;
+      work.push(ec);
+      continue;
+    }
+    work.push(ec);
+  }
+  const infSpecs = new Map<EnglishClauseReading, { spec: ClauseSpec; features: Partial<VerbFeatures>; text: string }>();
+  // the infinitive's values: its mood, and a tense told from the main verb (says → runs / ran / will run; said → ran / had run / would run)
+  const infBundle = (verbId: ID, emb: Partial<VerbFeatures>, main: Partial<VerbFeatures>): Bundle | undefined => {
+    const w = ctx.byId.get(verbId);
+    const cats = posCategories(lang, lang.grammar.partsOfSpeech.find((p) => p.id === w?.posId));
+    const b: Bundle = {};
+    for (const c of cats) {
+      const iv = c.values.find((v) => valueMeans(c, v.id) === 'infinitive');
+      if (iv) b[c.id] = iv.id;
+    }
+    if (!Object.keys(b).length) return undefined;
+    const mainPast = main.tense === 'past';
+    const before = mainPast ? emb.aspect === 'perfect' : emb.tense === 'past' || emb.aspect === 'perfect';
+    const after = mainPast ? emb.mood === 'conditional' : emb.tense === 'future';
+    const want = after ? ['future'] : before ? ['perfect', 'past', 'pluperfect'] : ['present'];
+    for (const c of cats) {
+      if (b[c.id]) continue;
+      const tv = want.map((m) => c.values.find((v) => valueMeans(c, v.id) === m)).find(Boolean);
+      if (tv) b[c.id] = tv.id;
+    }
+    return b;
+  };
+  for (const ec of work) {
     const joinWord = ec.joiner && lang.words.find((w) => syn.connectorWordIds.includes(w.id) && w.meanings.some((m) => m.gloss.trim().toLowerCase() === ec.joiner));
     const absSubj = ec.nouns.find((n) => n.rel === 'subject' && n.wordIds.length);
     if (absCase && ec.verb?.wordIds.length && absSubj && !joinWord && ec.joiner && [...ABS_JOIN, 'while', 'when', 'as'].includes(ec.joiner)) {
@@ -1191,7 +1283,7 @@ export function englishToConlang(lang: LanguageDoc, english: string): { text: st
     const subjE = ec.nouns.find((n) => n.rel === 'subject');
     // a command: no subject and the plain verb ("Sing!", "Don't praise the mother!"), spoken to "you"
     const vw = ec.verb.text.split(' ');
-    const isCommand = !subjE && !ec.joiner && (vw.length === 1 || (vw[0] === 'do' && vw.length === 2));
+    const isCommand = !subjE && !ec.joiner && !embeddedIn.has(ec) && (vw.length === 1 || (vw[0] === 'do' && vw.length === 2));
     const person = subjE?.pronoun?.person ?? (isCommand ? 2 : 3);
     const plural = subjE ? (subjE.pronoun?.plural ?? subjE.plural) : false;
     const want: VerbFeatures = { tense: ec.verb.features.tense ?? 'present', aspect: ec.verb.features.aspect ?? 'simple', mood: ec.verb.features.mood ?? 'indicative', voice: ec.verb.features.voice ?? 'active', person, plural };
@@ -1296,8 +1388,22 @@ export function englishToConlang(lang: LanguageDoc, english: string): { text: st
         else missing.push(n.text);
       }
     }
+    // an infinitive's clause waits for its main clause
+    if (embeddedIn.has(ec)) {
+      infSpecs.set(embeddedIn.get(ec)!, { spec, features: ec.verb.features, text: ec.verb.text });
+      continue;
+    }
+    const emb = infSpecs.get(ec);
+    if (emb) {
+      const ib = infBundle(emb.spec.verb.wordId, emb.features, ec.verb.features);
+      if (ib) spec.infinitive = { verb: { wordId: emb.spec.verb.wordId, bundle: ib }, subject: emb.spec.subject, object: emb.spec.object };
+      else missing.push(emb.text);
+    }
     const b = buildClause(lang, spec);
-    if (b.errors.length) continue;
+    if (b.errors.length) {
+      missing.push(ec.verb.text);
+      continue;
+    }
     usedIds.push(...b.words.map((w) => w.wordId));
     const joiner = joinWord;
     const body = b.text.slice(0, -1);
