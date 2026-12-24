@@ -78,8 +78,20 @@ export function resolveSyntax(lang: LanguageDoc): ResolvedSyntax {
   const pm = s.posMap ?? {};
   const connectors =
     s.connectorWordIds ?? lang.words.filter((w) => w.meanings.some((m) => /^(and|but|or|because|so|then)$/i.test(m.gloss.trim()))).map((w) => w.id);
+  // "Девочка хорошая": with no present forms of "to be" (most of them marked as not existing), it's left out in the present
+  let copulaDrop = s.copulaDrop;
+  if (copulaDrop === undefined) {
+    const be = lang.words.find((w) => w.meanings.some((m) => /^(to )?be$/i.test(m.gloss.trim())));
+    const tc = lang.grammar.categories.find((c) => c.values.some((v) => valueMeans(c, v.id) === 'present'));
+    const prs = tc?.values.find((v) => valueMeans(tc, v.id) === 'present');
+    if (be && tc && prs) {
+      const cells = Object.entries(be.overrides ?? {}).filter(([k]) => k.split('|').includes(`${tc.id}=${prs.id}`) && !/mood=(imp|inf)/.test(k));
+      if (cells.length >= 3 && cells.filter(([, v]) => v === '').length >= cells.length / 2) copulaDrop = 'present';
+    }
+  }
   return {
     ...s,
+    ...(copulaDrop ? { copulaDrop } : {}),
     nounAgreement: s.nounAgreement ?? {},
     connectorWordIds: connectors,
     posMap: {
@@ -397,7 +409,7 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
     } else verbWords = [buildWord(lang, ctx, vw, vb, 'verb', errors)];
     // "to be" left out ("tiri peni" = the boy is good): in a statement with something said of the subject
     const drop = syn.copulaDrop ?? 'never';
-    if (drop !== 'never' && isCopula(vw) && spec.predicate && !spec.negative && mood === 'statement' && !spec.existential && (drop === 'always' || !bundleWants(lang, vb, ['past', 'future', 'perfect', 'imperative', 'subjunctive', 'infinitive']))) verbWords = [];
+    if (drop !== 'never' && isCopula(vw) && (spec.predicate || spec.adverbs?.length || spec.adpositional?.length) && !spec.object && !spec.negative && mood === 'statement' && !spec.existential && (drop === 'always' || !bundleWants(lang, vb, ['past', 'future', 'perfect', 'imperative', 'subjunctive', 'infinitive']))) verbWords = [];
     // "does not run", "Does the boy see …?": a language that turns questions round and has a verb for "do" says "not" and
     // questions with it, the verb itself in its infinitive (not "to be", a helper form or a modal)
     const doW = syn.doSupport === 'none' ? undefined : (syn.doSupport ? ctx.byId.get(syn.doSupport) : syn.question?.invert ? lang.words.find((w) => wordKind(syn, w) === 'verb' && w.meanings.some((m) => /^(to )?do$/i.test(m.gloss.trim()))) : undefined);
@@ -1163,7 +1175,7 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
       message: `After “${words(v)}”, the subject of the infinitive is in the ${caseName(lang, sc)}.`,
       suggestion: spell(fixed.ipa, lang.orthography),
     });
-  } else if (subj.length > 1) issues.push({ severity: 'warning', token: subj[1].tok, message: `Two subjects in one clause. Join them with a word for “and”, or put one in another case.` });
+  } else if (subj.length > 1 && !(!v && (syn.copulaDrop ?? 'never') !== 'never')) issues.push({ severity: 'warning', token: subj[1].tok, message: `Two subjects in one clause. Join them with a word for “and”, or put one in another case.` });
   // "Marcum consulem fecerunt" (made Marcus consul): the second is what's said of the object
   if (obj.length > 1 && v && linkingOf(v.word) === 'object') {
     for (const pn of obj.splice(1)) {
@@ -2056,7 +2068,7 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
       // "to be" left out: a noun with an adjective, or two nouns in the same case
       const caseIds = Object.keys(syn.roleMarking.subject ?? {});
       const nouns = b.ch.filter((c) => c.kind === 'noun');
-      const dropBe = (syn.copulaDrop ?? 'never') !== 'never' && (b.ch.some((c) => c.kind === 'adjective') || (nouns.length === 2 && caseIds.every((c) => nouns[0].bundle[c] === nouns[1].bundle[c])));
+      const dropBe = (syn.copulaDrop ?? 'never') !== 'never' && (b.ch.some((c) => c.kind === 'adjective' || c.kind === 'adverb' || c.kind === 'adposition') || (nouns.length === 2 && caseIds.every((c) => nouns[0].bundle[c] === nouns[1].bundle[c])));
       const absolute = b.ch.some((c) => c.word.participleOf) || clause.toks.some((k) => links.some((l) => l.from === k && l.type === 'absolute'));
       const fine = !clause.toks.length || clause.kind === 'absolute' || absolute || calling || comparison || sharesVerb || repeated || dropBe || !ends || (exclaim && words <= 2) || b.ch.every((c) => c.kind !== 'noun');
       // "Tara, tiri gerin": calling someone with the subject's form when the language has a vocative ("Tar")

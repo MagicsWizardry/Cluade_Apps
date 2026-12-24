@@ -628,6 +628,24 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
             const pred = adjs.length ? adjWords.join(' and ') : p2.replace(/^the /, /^the [aeiou]/i.test(p2) ? 'an ' : 'a ');
             return `${subjText} ${plural ? 'are' : 'is'} ${pred}`;
           }
+          // "Книга здесь" (the book is here), "Книга для брата" (the book is for the brother)
+          const advs = cl.toks.filter((k) => toks[k].kind === 'adverb' && !used.has(k));
+          const adps = cl.toks.filter((k) => toks[k].role === 'adposition' || toks[k].kind === 'adposition');
+          if (advs.length || adps.length) {
+            const plural = nounNumber(lang, toks[head].bundle);
+            const subjText = np(head);
+            const rest: string[] = [];
+            for (const k of adps) {
+              used.add(k);
+              const n = r.links.find((l) => l.to === k && l.type === 'adposition');
+              if (n && !used.has(n.from)) rest.push(pp(n.from, cleanGloss(toks[k].gloss)));
+            }
+            for (const k of advs) {
+              used.add(k);
+              rest.push(cleanGloss(primaryGloss(wordAt(k)!)));
+            }
+            return `${subjText} ${plural ? 'are' : 'is'} ${rest.join(' ')}`;
+          }
         }
       }
       // no verb: just the phrases. Beside a command it's who is called: "Tir, geris!" = "Boy, run!"
