@@ -187,6 +187,8 @@ export interface ClauseSpec {
   obliques?: { case: Record<ID, ID>; noun: PhraseSpec }[];
   /** What is said of the subject with "to be": an adjective (agreeing with the subject) or a noun (in the subject's case). */
   predicate?: PhraseSpec;
+  /** "made Marcus consul": what's said of the object, in the object's case */
+  objectComplement?: PhraseSpec;
   /** what a comparative is compared with ("than the girl"), marked as the language's comparison setting says */
   comparison?: PhraseSpec;
   /**
@@ -308,7 +310,8 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
       const conjPos = new Set(lang.grammar.partsOfSpeech.filter((x) => /conj|particle/i.test(x.name)).map((x) => x.id));
       const pool = [...syn.connectorWordIds.map((id) => ctx.byId.get(id)), ...lang.words.filter((w) => conjPos.has(w.posId))].filter((x): x is Word => !!x);
       const byGloss = (g: string) => pool.find((x) => x.meanings.some((m) => m.gloss.trim().toLowerCase() === g));
-      const andW = byGloss(join);
+      // no word for "or": joined by "and" (and "or" is listed as missing)
+      const andW = byGloss(join) ?? byGloss('and');
       if (!andW) errors.push(`No word for “${join}” among the words that join clauses`);
       // "neither … nor": a word for "neither" (or the "nor" word again) before the first; "not … but": "not" before the first
       const opener = join === 'nor' ? (byGloss('neither') ?? andW) : join === 'but' && p.notFirst && syn.negation?.particleWordId ? ctx.byId.get(syn.negation.particleWordId) : join === 'or' && p.eitherFirst ? byGloss('either') : undefined;
@@ -438,7 +441,8 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
     const predW = ip && ipw ? (wordKind(syn, ipw) === 'noun' ? (phrase(ip, 'complement', sc)?.words ?? []) : [buildWord(lang, ctx, ipw, agreeWith(lang, ipw, is ? { ...fixedValues(lang, get(spec.infinitive.subject!.wordId)!, ctx), ...is.bundle } : {}, ip.bundle), 'modifier', errors)]) : [];
     infWords = vFinalOrder(spec, syn) ? [...(is?.words ?? []), ...(io?.words ?? []), ...predW, ...ivw] : [...(is?.words ?? []), ...ivw, ...predW, ...(io?.words ?? [])];
   }
-  const objGroup = [...(ind?.words ?? []), ...(obj?.words ?? []), ...infWords];
+  const objCompl = spec.objectComplement ? (phrase(spec.objectComplement, 'object')?.words ?? []) : [];
+  const objGroup = [...(ind?.words ?? []), ...(obj?.words ?? []), ...objCompl, ...infWords];
   const parts: Record<string, BuiltWord[]> = { S: subj?.words ?? [], O: objGroup, V: verbGroup };
   let words = spec.existential ? [...parts.V, ...parts.S, ...parts.O] : order.split('').flatMap((k) => parts[k]);
   if (!vFinal && !spec.existential) words = [...words, ...obliqueWords];
@@ -1466,7 +1470,16 @@ export function checkSentence(lang: LanguageDoc, text: string, choices: Record<n
   if (!both.length) return checkSentenceWith(lang, text, choices, new Set());
   // a split that leaves a clause with no verb ("kor | materm lart") is the likelier mistake
   const verbless = (r: CheckResult) => r.clauses.filter((c) => !c.kind && !c.toks.some((i) => r.tokens[i].role === 'verb')).length;
-  const cost = (r: CheckResult) => r.issues.reduce((t, x) => t + WEIGHT[x.severity], 0) + 1.5 * verbless(r);
+  // "cum amico ambulo" is "I walk with the friend", not "when I walk …" with nothing for "when" to hang on
+  const ctx0 = lemmaContext(lang);
+  const onlySubordinate = (r: CheckResult) => {
+    const top = r.clauses.filter((c) => !c.kind);
+    return top.length > 0 && top.every((c) => {
+      const jw = c.joiner !== undefined ? ctx0.byId.get(r.tokens[c.joiner]?.wordId ?? '') : undefined;
+      return !!jw && !coordinates(jw);
+    });
+  };
+  const cost = (r: CheckResult) => r.issues.reduce((t, x) => t + WEIGHT[x.severity], 0) + 1.5 * verbless(r) + (onlySubordinate(r) ? 2 : 0);
   let best: CheckResult | undefined;
   let bestCost = Infinity;
   for (let mask = 0; mask < 1 << both.length; mask++) {
@@ -1591,7 +1604,13 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
         // "neque puer neque puella", "aut puer aut puella": the same word before the first of a pair starts it
         const r2 = r >= 0 ? near(r, 1) : -1;
         const pairOpen = coordinates(cw) && (l < 0 || isVerbTok(l) || !lc.size) && r >= 0 && r2 >= 0 && toks[r2].readings.some((e) => e.wordId === cw.id) && near(r2, 1) >= 0 && [...nounCases(near(r2, 1))].some((k) => rc.has(k));
+        // "kor le ser mater" (not the boy but the mother): a "not" after the first noun, before "but"
+        const lNeg = l >= 0 && toks[l].readings.some((e) => negIds.has(e.wordId)) ? near(l, -1) : -1;
         if (pairOpen) andToks.add(i);
+        else if (coordinates(cw) && lNeg >= 0 && r >= 0 && [...rc].some((k) => nounCases(lNeg).has(k)) && !isVerbTok(lNeg) && !isVerbTok(r)) {
+          coord.set(r, lNeg);
+          andToks.add(i);
+        }
         else if (coordinates(cw) && l >= 0 && r >= 0 && [...rc].some((k) => lc.has(k)) && !isVerbTok(l) && !isVerbTok(r)) {
           coord.set(r, l);
           andToks.add(i);

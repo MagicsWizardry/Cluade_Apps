@@ -401,7 +401,7 @@ export function latinCases(): LanguageDoc {
       },
       {
         id: 'facio', lemma: 'facere', pos: 'v', gloss: 'make', valency: 'transitive',
-        forms: v3([['facit', 'ind,tense=prs,voice=act,person=3,number=sg'], ['fecerunt', 'ind,tense=perf,voice=act,person=3,number=pl']]),
+        forms: v3([['facit', 'ind,tense=prs,voice=act,person=3,number=sg'], ['fecerunt', 'ind,tense=perf,voice=act,person=3,number=pl'], ['fecit', 'ind,tense=perf,voice=act,person=3,number=sg'], ['faciebant', 'ind,tense=impf,voice=act,person=3,number=pl']]),
       },
       {
         id: 'sum', lemma: 'esse', pos: 'v', gloss: 'be', valency: 'intransitive',
@@ -414,6 +414,9 @@ export function latinCases(): LanguageDoc {
       { id: 'a', lemma: 'a', pos: 'prep', gloss: 'by', governs: { case: 'abl' } },
       { id: 'cum', lemma: 'cum', pos: 'prep', gloss: 'with', governs: { case: 'abl' } },
       { id: 'ex', lemma: 'ex', pos: 'prep', gloss: 'from', governs: { case: 'abl' } },
+      { id: 'cum_c', lemma: 'cum', pos: 'conj', gloss: 'when', extra: { meanings: [{ gloss: 'when', clauseNeeds: {} }] } },
+      { id: 'nuntio', lemma: 'nuntiare', pos: 'v', gloss: 'announce', valency: 'transitive', extra: { complement: { type: 'accInf' } }, forms: v3([['nuntiat', 'ind,tense=prs,voice=act,person=3,number=sg'], ['nuntiavit', 'ind,tense=perf,voice=act,person=3,number=sg']]) },
+      { id: 'maturo', lemma: 'maturare', pos: 'v', gloss: 'hurry', valency: 'intransitive', forms: v3([['maturat', 'ind,tense=prs,voice=act,person=3,number=sg']]) },
       { id: 'et', lemma: 'et', pos: 'conj', gloss: 'and' },
       { id: 'aut', lemma: 'aut', pos: 'conj', gloss: 'or' },
       { id: 'neque', lemma: 'neque', pos: 'conj', gloss: 'nor' },
