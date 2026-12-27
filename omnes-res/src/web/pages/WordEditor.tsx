@@ -1008,8 +1008,8 @@ function WordExtras({ lang, word, edit }: { lang: LanguageDoc; word: W; edit: (f
           <input type="checkbox" aria-label="Written with a capital" checked={word.capital ?? !!pos?.capital} onChange={(e) => edit((w) => void (e.target.checked === !!pos?.capital ? delete w.capital : (w.capital = e.target.checked)))} /> always
         </label>
       </Field>
-      {word.posId === syn.posMap.article && adjCats.length > 0 && (
-        <Field label="Adjectives after it take" hint="“der alte Mann”: after “der” the weak ending. Used when building and checked when reading.">
+      {(word.posId === syn.posMap.article || /pronoun/i.test(pos?.name ?? '')) && !/personal/i.test(pos?.name ?? '') && adjCats.length > 0 && (
+        <Field label="Adjectives after it take" hint="“der alte Mann”: after “der” the weak ending; “mein guter Freund”: after “mein” the mixed. Used when building and checked when reading.">
           <div className="row tight">
             {adjCats.map((c) => (
               <select key={c.id} className="input sm" aria-label={c.name} value={word.adjectiveAfter?.[c.id] ?? ''} onChange={(e) => edit((w) => {

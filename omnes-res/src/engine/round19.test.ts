@@ -102,3 +102,79 @@ describe('1.14.0', () => {
     expect(read(englishDo(), 'The boy sees the girl.')).toBe('The boy sees the girl.');
   });
 });
+
+describe('1.14.0, after testing', () => {
+  const T2 = () => {
+    const T = teles();
+    T.words.push(word('pater2', 'pater', 'n', 'father'));
+    T.words = T.words.filter((w) => w.id !== 'pater2');
+    return T;
+  };
+  it('1. lists of three stay lists; "both" only for two', () => {
+    const T = T2();
+    expect(read(T, 'kor ato mater ato pater gert.')).toBe('The boy and the mother and the father run.');
+    expect(issues(T, 'kor ato mater ato pater gert.')).toEqual([]);
+    expect(read(T, 'ato kor ato mater ato pater gert.')).toBe('The boy and the mother and the father run.');
+    expect(read(T, 'leste kor leste mater leste pater gert.')).toBe('Neither the boy nor the mother nor the father runs.');
+    expect(read(T, 'kor materm ato paterm ato domm put.')).toBe('The boy sees the mother and the father and the house.');
+    expect(englishToConlang(T, 'The boy and the mother and the father run.').text).toBe('Kor ato mater ato pater gert.');
+    const La = latinCases();
+    expect(read(La, 'Rex puerum et puellam et matrem videt.')).toMatch(/sees the boy and the girl and the mother/);
+  });
+  it('2. pairs that are objects', () => {
+    const T = T2();
+    expect(read(T, 'kor ato materm ato paterm put.')).toBe('The boy sees both the mother and the father.');
+    expect(issues(T, 'kor ato materm ato paterm put.')).toEqual([]);
+    expect(read(T, 'kor leste materm leste paterm put.')).toBe('The boy sees neither the mother nor the father.');
+    expect(englishToConlang(T, 'The boy sees both the mother and the father.').text).toBe('Kor ato materm ato paterm put.');
+    const La = latinCases();
+    expect(read(La, 'Rex et puerum et puellam videt.')).toMatch(/sees both the boy and the girl/);
+    expect(read(La, 'Rex neque puerum neque puellam videt.')).toMatch(/sees neither the boy nor the girl/);
+  });
+  it('3. pairs of longer parts, and of whole clauses', () => {
+    const T = T2();
+    expect(englishToConlang(T, 'The boy neither sees the mother nor praises the father.').text).toBe('Kor leste materm put leste paterm lart.');
+    expect(read(T, 'kor leste materm put leste paterm lart.')).toBe('The boy neither sees the mother nor praises the father.');
+    expect(englishToConlang(T, 'The boy both sees the mother and praises the father.').text).toBe('Kor ato materm put ato paterm lart.');
+    expect(englishToConlang(T, 'Neither the boy runs nor the mother sings.').text).toMatch(/^Leste kor gert,? leste mater kakt\.$/);
+    expect(read(T, 'leste kor gert leste mater kakt.')).toBe('Neither the boy runs nor the mother sings.');
+    expect(englishToConlang(T, 'Neither I nor you run.').readBack).toBe('Neither I nor you run.');
+  });
+  it('4. "both boys", "neither boy": listed when there is no word for them', () => {
+    const T = T2();
+    expect(englishToConlang(T, 'Both boys run.').missing).toContain('both');
+    expect(englishToConlang(T, 'The boy sees both mothers.').missing).toContain('both');
+    expect(englishToConlang(T, 'Neither boy runs.').missing).toContain('neither');
+    expect(englishToConlang(T, 'Both the boy and the mother run.').missing).toEqual([]);
+  });
+  it('5. "that is my house", "the house of the father"', () => {
+    const T = liveLike();
+    expect(englishToConlang(T, 'That is my house.').text).toBe('Aroae dom ep rit.');
+    expect(englishToConlang(T, 'The boy is my father.').text).toBe('Kor pater ep rit.');
+    const t = englishToConlang(T, 'That is the house of the father.');
+    expect(t.text).toBe('Aroae dom paterp rit.');
+    expect(t.readBack).toBe('That is the house of the father.');
+  });
+  it('6. a "don\'t use" word leaves a gap, and the rest stays as it is', () => {
+    const T = liveLike();
+    T.tags = [...(T.tags ?? []), { id: 'nt', name: 'Archaic', noTranslate: true } as never];
+    T.words.find((w) => w.id === 'dom')!.tags = ['nt'];
+    const t = englishToConlang(T, 'The house is good.');
+    expect(t.text).toBe('Bono rit.');
+    expect(t.missing).toEqual(['house']);
+    expect(englishToConlang(T, 'The boy sees the house.').text).toBe('Kor put.');
+  });
+  it('7. German: "dieser", "mein" before adjectives, with their own endings', () => {
+    const G = german();
+    const forms = (f: string[]) => Object.fromEntries(f.map((x, k) => [`case=${['nom', 'acc', 'dat'][k % 3]}|gender=${k < 3 ? 'm' : 'n'}|number=sg`, x]));
+    G.words.push(word('dieser', 'dieser', 'pr', 'this', { overrides: forms(['dieser', 'diesen', 'diesem', 'dieses', 'dieses', 'diesem']), adjectiveAfter: { ending: 'weak' } }));
+    G.words.push(word('mein', 'mein', 'pr', 'my', { overrides: forms(['mein', 'meinen', 'meinem', 'mein', 'mein', 'meinem']), adjectiveAfter: { ending: 'mixed' } }));
+    expect(read(G, 'Dieser alte Mann schläft.')).toBe('This old man sleeps.');
+    expect(issues(G, 'Dieser alte Mann schläft.')).toEqual([]);
+    expect(englishToConlang(G, 'This old man sleeps.').text).toBe('Dieser alte Mann schläft.');
+    expect(englishToConlang(G, 'My old man sleeps.').text).toBe('Mein alter Mann schläft.');
+    expect(issues(G, 'Dieser alter Mann schläft.').length).toBeGreaterThan(0);
+    // Teles-like, adjectives after the noun: unchanged
+    expect(englishToConlang(liveLike(), 'This good boy runs.').text).toBe('Kor ero bono gert.');
+  });
+});

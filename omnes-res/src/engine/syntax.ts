@@ -238,6 +238,10 @@ export interface ClauseSpec {
   frontAdverb?: ID;
   /** words right before / after the verb (a word for "let's", for "would") */
   preVerb?: ID[];
+  /** "Neither the boy runs nor …": the word first in the clause */
+  clauseFirst?: ID;
+  /** "neither … nor" with whole parts: the word before all that's said of the subject */
+  pairWord?: ID;
   postVerb?: ID[];
   /** Use this order instead of the language's usual one (the generator varies it in freer languages). */
   order?: 'SOV' | 'SVO' | 'VSO' | 'VOS' | 'OVS' | 'OSV';
@@ -319,7 +323,8 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
     const bundle = completeBundle(lang, w, { ...(p.bundle ?? {}), ...(marking ?? (role === 'complement' ? {} : syn.roleMarking[role]) ?? {}) });
     const head = buildWord(lang, ctx, w, bundle, role, errors);
     // "der alte Mann", "ein alter Mann", "alter Wein": the ending an article (or none) asks of the adjectives
-    const art = (p.modifiers ?? []).map((m) => ctx.byId.get(m.wordId)).find((x) => isArticle(syn, x));
+    // ("dieser", "mein": a pronoun before the noun counts as its article, with its own setting or none)
+    const art = (p.modifiers ?? []).map((m) => ctx.byId.get(m.wordId)).find((x) => isArticle(syn, x) || (!!x && !x.participleOf && pronounPos(lang).some((pp) => pp.id === x.posId)));
     const adjAfter = (art ? art.adjectiveAfter : syn.adjectiveNoArticle) ?? {};
     const mods = (ptcp: boolean) =>
       (p.modifiers ?? []).flatMap((m) => {
@@ -349,7 +354,8 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
     const ptcpSide = spec.participle ?? syn.participle ?? adjSide;
     // an article comes first in its phrase, whichever side adjectives go ("der alte Mann", "el niño bueno")
     const allMods = mods(false);
-    const artWords = allMods.filter((x) => isArticle(syn, ctx.byId.get(x.wordId)));
+    // ("dieser alte Mann", "mein guter Freund": with adjectives before the noun, a pronoun describing it comes first too)
+    const artWords = allMods.filter((x) => isArticle(syn, ctx.byId.get(x.wordId)) || (adjSide === 'before' && x.role === 'modifier' && pronounPos(lang).some((pp) => pp.id === ctx.byId.get(x.wordId)?.posId) && !ctx.byId.get(x.wordId)?.participleOf));
     const adjWords = allMods.filter((x) => !artWords.includes(x));
     let words = adjSide === 'before' ? [...artWords, ...adjWords, head] : [...artWords, head, ...adjWords];
     words = ptcpSide === 'before' ? [...mods(true), ...words] : [...words, ...mods(true)];
@@ -546,6 +552,20 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
       // after a clause of its own ("Wenn der König kommt, laufen die Kinder") that clause is first, so the verb starts this one
       const firstLen = spec.afterSubordinate ? 0 : fa ? 1 : subj && body[0] === subj.words[0] ? subj.words.length : 1;
       words = [...body.slice(0, firstLen), ...finiteGroup, ...body.slice(firstLen), ...rest];
+    }
+  }
+  // "Leste kor gert, leste mater kakt" (neither the boy runs nor the mother sings): the pair word first
+  if (spec.clauseFirst) {
+    const cw = get(spec.clauseFirst);
+    if (cw) words.unshift(buildWord(lang, ctx, cw, {}, 'particle', errors));
+  }
+  // "Kor leste materm put leste paterm lart" (the boy neither sees the mother nor praises the father): the pair word
+  // before all that's said of the subject
+  if (spec.pairWord) {
+    const pw = get(spec.pairWord);
+    if (pw) {
+      const at = subj ? words.indexOf(subj.words[subj.words.length - 1]) + 1 : 0;
+      words.splice(at, 0, buildWord(lang, ctx, pw, {}, 'particle', errors));
     }
   }
   // "Does the boy see the girl?": a question turns round: the first verb word before the subject
@@ -1477,7 +1497,7 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   // 6. Adjectives: linked to the noun they agree with, anywhere in the clause.
   const adjRule = orderRule(syn, 'adjective');
   // "der alte Mann": the article before a noun, for the ending it asks of the adjectives
-  const articleBefore = (headTok: number) => ch.find((x) => isArticle(syn, x.word) && x.tok < headTok && !ch.some((y) => y.tok > x.tok && y.tok < headTok && y.kind !== 'adjective'));
+  const articleBefore = (headTok: number) => ch.find((x) => (isArticle(syn, x.word) || (pronounPos(lang).some((pp) => pp.id === x.word.posId) && x.kind === 'adjective')) && x.tok < headTok && !ch.some((y) => y.tok > x.tok && y.tok < headTok && y.kind !== 'adjective'));
   for (const a of ch.filter((c) => c.kind === 'adjective')) {
     roles.set(a.tok, 'modifier');
     const cats = posCategories(lang, posOf(lang, a.word)).filter((c) => !syn.adjectiveAgreesWith || syn.adjectiveAgreesWith.includes(c.id));
@@ -1541,7 +1561,7 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
       });
     }
     // "Der alter Mann": after "der" the adjective takes the weak ending
-    if (!mm.length && !isArticle(syn, a.word) && !a.word.participleOf && !(v && isCopula(v.word) && head.tok < v.tok && a.tok > v.tok)) {
+    if (!mm.length && !isArticle(syn, a.word) && !a.word.participleOf && !pronounPos(lang).some((pp) => pp.id === a.word.posId) && !(v && isCopula(v.word) && head.tok < v.tok && a.tok > v.tok)) {
       const art = articleBefore(head.tok);
       const want = (art ? art.word.adjectiveAfter : syn.adjectiveNoArticle) ?? {};
       const ownCats = posCategories(lang, posOf(lang, a.word));
@@ -2051,16 +2071,25 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
         const rc = r >= 0 ? nounCases(r) : new Set<string>();
         // "neque puer neque puella", "aut puer aut puella": the same word before the first of a pair starts it
         const r2 = r >= 0 ? near(r, 1) : -1;
-        const pairOpen = coordinates(cw) && (l < 0 || isVerbTok(l) || !lc.size) && r >= 0 && r2 >= 0 && toks[r2].readings.some((e) => e.wordId === cw.id) && near(r2, 1) >= 0 && [...nounCases(near(r2, 1))].some((k) => rc.has(k));
+        // (also after a noun in another case: "Rex et puerum et puellam videt", the king sees both the boy and the girl)
+        const pairOpen = coordinates(cw) && (l < 0 || isVerbTok(l) || !lc.size || ![...rc].some((k) => lc.has(k))) && r >= 0 && r2 >= 0 && toks[r2].readings.some((e) => e.wordId === cw.id) && near(r2, 1) >= 0 && [...nounCases(near(r2, 1))].some((k) => rc.has(k));
         // "kor le ser mater" (not the boy but the mother): a "not" after the first noun, before "but"
         const lNeg = l >= 0 && toks[l].readings.some((e) => negIds.has(e.wordId)) ? near(l, -1) : -1;
         // "diu atque acriter" (long and fiercely): two adverbs joined stay in their clause
         const advTok = (k: number) => k >= 0 && wordsAt(k).length > 0 && wordsAt(k).every((w) => wordKind(syn, w) === 'adverb');
         // "kor es mater es gert" (both the boy and the mother): the same word again after the second of a pair closes it
         const lPartner = l >= 0 ? coord.get(l) : undefined;
-        const pairClose = coordinates(cw) && lPartner !== undefined && toks.slice(lPartner + 1, l).some((x) => x.readings.some((e) => e.wordId === cw.id));
+        // (not "kor ato mater ato pater", a list going on to the next noun)
+        const pairClose = coordinates(cw) && lPartner !== undefined && toks.slice(lPartner + 1, l).some((x) => x.readings.some((e) => e.wordId === cw.id)) && !(r >= 0 && !isVerbTok(r) && [...nounCases(r)].some((k) => lc.has(k)));
         // "kor leste gert leste kakt" (the boy neither runs nor sings): before a verb, with the same word before a later verb
-        const verbPairOpen = coordinates(cw) && r >= 0 && isVerbTok(r) && (l < 0 || !isVerbTok(l)) && !all[at].toks.some((k) => isVerbTok(k)) && toks.slice(r + 1).some((x, k) => x.readings.some((e) => e.wordId === cw.id) && isVerbTok(near(r + 1 + k, 1)));
+        // (also with more than the verb: "kor leste materm put leste paterm lart", the boy neither sees the mother nor
+        // praises the father: the same word again later, a verb between, and a verb after it)
+        // (right after the subject, or at the start: not "a cultu atque humanitate …")
+        const subjCaseKeys = [caseKey(syn.roleMarking.subject ?? {})];
+        const laterSame = r >= 0 ? toks.findIndex((x, k) => k > r && x.readings.some((e) => e.wordId === cw.id)) : -1;
+        const verbBetween = laterSame > r && toks.slice(r, laterSame).some((_, k) => isVerbTok(r + k));
+        const verbAfter = laterSame > 0 && toks.slice(laterSame + 1).some((_, k) => isVerbTok(laterSame + 1 + k));
+        const verbPairOpen = coordinates(cw) && r >= 0 && (l < 0 || !isVerbTok(l)) && !all[at].toks.some((k) => isVerbTok(k)) && (isVerbTok(r) ? toks.slice(r + 1).some((x, k) => x.readings.some((e) => e.wordId === cw.id) && isVerbTok(near(r + 1 + k, 1))) : verbBetween && verbAfter && !pairOpen && (l < 0 || subjCaseKeys.some((k) => lc.has(k))));
         if (coordinates(cw) && advTok(l) && advTok(r)) andToks.add(i);
         else if (pairOpen || pairClose) andToks.add(i);
         else if (verbPairOpen) {

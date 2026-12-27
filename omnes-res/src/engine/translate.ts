@@ -338,14 +338,19 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
       }
     }
     const before = lo - 1;
-    const bw = before >= 0 ? wordAt(before) : undefined;
+    // in a list of three ("kor ato mater ato pater"), only its first pair opens it, and nothing closes a pair mid-list
+    const midList = r.links.some((l) => l.type === 'and' && ((l.from === lo && l.to < lo) || (l.to === lo && l.from < lo)));
+    const bw = before >= 0 && !midList ? wordAt(before) : undefined;
     const after = hi + 1;
+    const listGoesOn = r.links.some((l) => l.type === 'and' && Math.max(l.from, l.to) > after && Math.min(l.from, l.to) <= hi);
+    if (word === 'nor' && midList) return { word };
     if (word === 'nor') return bw && coordinates(bw) && /^(nor|neither)$/i.test(primaryGloss(bw)) ? { word, open: 'neither', openTok: before } : { word, open: 'neither' };
     if (word === 'or' && bw && coordinates(bw) && /^(or|either)$/i.test(primaryGloss(bw))) return { word, open: 'either', openTok: before };
     // "ato kor ato mater" / "kor es mater es": the and-word before the first, or after the second, is "both"
     if (word === 'and') {
-      const aw = wordAt(after) ;
-      if (bw && coordinates(bw) && /^(and|both)$/i.test(primaryGloss(bw))) return { word, open: 'both', openTok: before };
+      const aw = listGoesOn || midList ? undefined : wordAt(after);
+      // ("both" is for two: three or more are just a list)
+      if (bw && coordinates(bw) && /^(and|both)$/i.test(primaryGloss(bw))) return listGoesOn ? { word, openTok: before } : { word, open: 'both', openTok: before };
       if (aw && coordinates(aw) && /^and$/i.test(primaryGloss(aw)) && toks.slice(lo + 1, hi).some((x) => x.wordId === aw.id)) return { word, open: 'both', openTok: after };
     }
     if (word === 'but' && negAt(before)) return { word, open: 'not', openTok: before };
@@ -531,7 +536,7 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
     if (!w) return `[${t.text}]`;
     const base = primaryGloss(w);
     // "Das ist das Haus": a relative word outside a relative clause points at something ("that", "those")
-    if (w.special === 'relative' && linkFrom(i, 'relative') === undefined && !r.clauses.some((c) => c.kind === 'relative' && c.toks.includes(i)) && (() => { const sl = linkFrom(i, 'subject'); const vw = sl && wordAt(sl.to); return !!vw && isCopula(vw) && r.links.some((l) => l.to === sl!.to && l.type === 'complement'); })()) return nounNumber(lang, t.bundle) ? 'those' : 'that';
+    if (w.special === 'relative' && linkFrom(i, 'relative') === undefined && !r.clauses.some((c) => c.kind === 'relative' && c.toks.includes(i)) && (() => { const sl = linkFrom(i, 'subject'); const vw = sl && wordAt(sl.to); return !!vw && isCopula(vw) && (r.links.some((l) => l.to === sl!.to && l.type === 'complement') || r.links.some((l) => l.to === i && l.type === 'modifier' && l.from > sl!.to)); })()) return nounNumber(lang, t.bundle) ? 'those' : 'that';
     if (w.special === 'relative') return relativeWord(i, asObject);
     if (isPronoun(w)) {
       // a pronoun keeps what hangs on it: "someone who runs", "this and that"
@@ -779,13 +784,16 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
     const mainQuestion = isQ && !embedded && (!cl.kind || cl.kind === 'quote') && cl.joiner === undefined && !qIsSubject;
     const vp = englishVerb(v ? primaryGloss(v) : `[${vt.text}]`, { ...f, negative: negIdx >= 0 && cl.toks.includes(negIdx), question: mainQuestion, subordinate: !!cl.kind || (cl.joiner !== undefined && !coordinates(wordAt(cl.joiner)!)) }, v);
     // "kor leste gert leste kakt": a joining word right before the verb opens a pair of verbs (neither / both / either)
-    const pairTok = cl.toks.find((k) => k < verbTok && k !== cl.joiner && !used.has(k) && wordAt(k) && coordinates(wordAt(k)!) && !r.links.some((l) => l.type === 'and' && (l.from > k ? l.to < k : false)) && cl.toks.every((j) => j <= k || j >= verbTok || toks[j].kind !== 'noun'));
+    let clauseOpen = '';
+    const pairTok = cl.toks.find((k) => k < verbTok && k !== cl.joiner && !used.has(k) && wordAt(k) && coordinates(wordAt(k)!) && !r.links.some((l) => l.type === 'and' && (l.from > k ? l.to < k : false)) && !r.links.some((l) => l.type === 'and' && (l.from === k + 1 || l.to === k + 1)));
     if (pairTok !== undefined) {
       const g = cleanGloss(primaryGloss(wordAt(pairTok)!)).toLowerCase();
       const open = g === 'nor' || g === 'neither' ? 'neither' : g === 'or' || g === 'either' ? 'either' : g === 'and' || g === 'both' ? 'both' : undefined;
       if (open) {
         used.add(pairTok);
-        vp.words = [open, ...vp.words];
+        // before the subject: "Neither the boy runs nor the mother sings"
+        if (subjLink && pairTok < subjLink.from && pairTok === Math.min(...cl.toks.filter((k) => k !== cl.joiner))) clauseOpen = open;
+        else vp.words = [open, ...vp.words];
       }
     }
     // "if the boy were good": "to be" in an unreal condition is "were"
@@ -886,7 +894,8 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
       if (toks[inf].kind === 'noun' && !wordAt(inf)?.participleOf) {
         const pw = wordAt(inf);
         // "ist der König" (is the king): the language's own article says which; with none, "a king"
-        const hasArt = r.links.some((x) => x.to === inf && x.type === 'modifier' && isArticle(syn, wordAt(x.from)));
+        // (and "the house of the father": one with an owner is "the")
+        const hasArt = r.links.some((x) => x.to === inf && ((x.type === 'modifier' && isArticle(syn, wordAt(x.from))) || x.type === 'possessor'));
         tail.push(hasArt || nounNumber(lang, toks[inf].bundle) || !pw || /^[A-Z]/.test(primaryGloss(pw)) ? np(inf) : np(inf).replace(/^the /, /^[aeiou]/i.test(primaryGloss(pw)) ? 'an ' : 'a '));
         continue;
       }
@@ -1024,7 +1033,7 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
     const linkWord = !j ? cl.toks.find((k) => !used.has(k) && k !== cl.joiner && wordAt(k) && !coordinates(wordAt(k)!) && /conj/i.test(lang.grammar.partsOfSpeech.find((p) => p.id === wordAt(k)!.posId)?.name ?? '') && !r.links.some((l) => l.from === k || l.to === k)) : undefined;
     if (linkWord !== undefined) used.add(linkWord);
     const lw = linkWord !== undefined ? cleanGloss(primaryGloss(wordAt(linkWord)!)) : '';
-    const main = [j, lw, ...core].filter(Boolean).join(' ');
+    const main = [j, lw, clauseOpen, ...core].filter(Boolean).join(' ');
     return absolutes.length ? `${absolutes.join(', ')}, ${main}` : main;
   };
 
@@ -1105,8 +1114,9 @@ function lexicon(lang: LanguageDoc, syn: ResolvedSyntax): Lex[] {
     const words = phrase.toLowerCase().trim().split(/\s+/).filter(Boolean);
     if (words.length) out.push({ ...l, words });
   };
-  // a word tagged "Don't use when translating" is never built: the meaning is left as a gap
-  for (const w of lang.words.filter((x) => !notForTranslation(lang, x))) {
+  // a word tagged "Don't use when translating" comes last: it's read (so "the house" is still the subject), but never
+  // built: the builder leaves a gap
+  for (const w of usableFirst(lang, lang.words)) {
     const k = wordKind(syn, w);
     w.meanings.forEach((m, mi) => {
       const g = m.gloss.trim();
@@ -1184,6 +1194,8 @@ export interface EnglishClauseReading {
   there?: boolean;
   /** "let's run" */
   letUs?: boolean;
+  /** "Neither the boy runs nor …": the pair word before the whole clause */
+  clausePair?: 'neither' | 'either' | 'both';
   /** "quickly and well": the word joining the adverbs */
   advJoin?: string;
   /** "neither runs nor sings": the pair word before the first of two verbs */
@@ -1417,8 +1429,12 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
       const subjects = cur.nouns.filter((n) => n.rel === 'subject');
       if (!cur.predicate && subjects.length > 1) {
         const pn = subjects[subjects.length - 1];
-        cur.nouns = cur.nouns.filter((n) => n !== pn);
-        cur.predicate = { wordIds: pn.wordIds, text: pn.text, kind: 'noun', plural: pn.plural, ...(pn.adjIds?.length ? { adjIds: pn.adjIds } : {}), ...(pn.pronMods?.length ? { pronMods: pn.pronMods } : {}) };
+        // "That is my house", "the house of the father": a whole noun phrase, with its owner, its "of …" and article
+        if (pn.owner || cur.nouns[cur.nouns.indexOf(pn) + 1]?.rel === 'of') pn.rel = 'subjectComplement';
+        else {
+          cur.nouns = cur.nouns.filter((n) => n !== pn);
+          cur.predicate = { wordIds: pn.wordIds, text: pn.text, kind: 'noun', plural: pn.plural, ...(pn.adjIds?.length ? { adjIds: pn.adjIds } : {}), ...(pn.pronMods?.length ? { pronMods: pn.pronMods } : {}) };
+        }
       }
     }
     // "after the city had been taken", "with the city taken": the noun is the subject of its own little clause
@@ -1681,6 +1697,15 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
     }
     // "neither the boy nor the girl", "either …", "not the boy but the girl": a word before the first of a pair
     const nounAt = (k: number) => !!toks[k] && (DET.has(toks[k].text) || !!PRON[toks[k].text] || toks[k].lex.some((l) => l.kind === 'noun' || l.kind === 'adj'));
+    // "Both boys run", "Neither boy runs": with no "and" / "nor" to come, it's about the noun itself: a word of the
+    // language's own for it, or listed as missing
+    const partner = w === 'both' ? 'and' : w === 'neither' ? 'nor' : 'or';
+    if ((w === 'neither' || w === 'either' || w === 'both') && nounAt(i + 1) && !toks.slice(i + 2).some((x) => x.text === partner)) {
+      const qw = lang.words.find((x) => !notForTranslation(lang, x) && x.meanings.some((m) => cleanGloss(m.gloss).toLowerCase() === w) && !syn.connectorWordIds.includes(x.id));
+      // (with none, the final check lists it)
+      if (qw) pendingMods.push(qw.id);
+      continue;
+    }
     if ((w === 'neither' || w === 'either' || w === 'both') && nounAt(i + 1)) {
       pairWord = w;
       continue;
@@ -1760,6 +1785,11 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
     }
     if (verbs.length && !verbSeen && !(nouns.length && (prevDet || prep))) {
       verbSeen = true;
+      // "Neither the boy runs nor the girl sings": a "neither" before a subject with its own verb belongs to the clause
+      if (pairWord && pairWord !== 'not') {
+        cur.clausePair = pairWord;
+        pairWord = undefined;
+      }
       // "has to read": that "to" belongs to the verb, not to a noun after it
       if (prep === 'to') {
         // back in its place: "has to be read" (has, to, be), not "has be to"
@@ -2344,11 +2374,17 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
     if (hortF?.wordId) spec.preVerb = [hortF.wordId];
     if (unrealB?.wordId) spec.postVerb = [unrealB.wordId];
     // "neither runs nor sings": the joining word (nor / and / or) before the first verb too
+    if (ec.clausePair) {
+      const g = ec.clausePair === 'neither' ? 'nor' : ec.clausePair === 'both' ? 'and' : 'or';
+      const pw = lang.words.find((x) => syn.connectorWordIds.includes(x.id) && x.meanings.some((m) => cleanGloss(m.gloss).toLowerCase() === g || cleanGloss(m.gloss).toLowerCase() === ec.clausePair));
+      if (pw) spec.clauseFirst = pw.id;
+      else missing.push(ec.clausePair);
+    }
     if (ec.verbPair) {
       const g = ec.verbPair === 'neither' ? 'nor' : ec.verbPair === 'both' ? 'and' : 'or';
       const pw = lang.words.find((x) => syn.connectorWordIds.includes(x.id) && x.meanings.some((m) => cleanGloss(m.gloss).toLowerCase() === g || cleanGloss(m.gloss).toLowerCase() === ec.verbPair));
       if (pw) {
-        spec.preVerb = [...(spec.preVerb ?? []), pw.id];
+        spec.pairWord = pw.id;
         pairJoinSpellings.push(spell(pw.lemma, lang.orthography).toLowerCase());
       }
     }
@@ -2601,6 +2637,12 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
       const p = phrase(n)!;
       ownerOf(n, p);
       if (joinTo(n, p)) continue;
+      // "the house of the father": the owner of the noun before it, in the possessor case
+      const ownerOfPrev = n.rel === 'of' && lastPhrase && !lastPhrase.possessor && syn.roleMarking.possessor && Object.keys(syn.roleMarking.possessor).length ? lastPhrase : undefined;
+      if (ownerOfPrev) {
+        ownerOfPrev.possessor = p;
+        continue;
+      }
       lastPhrase = p;
       if (n.rel === 'subject') spec.subject = p;
       else if (n.rel === 'object') spec.object = p;
@@ -2714,6 +2756,31 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
         else missing.push(role);
       }
     }
+    // a word tagged "Don't use when translating" is left out wherever it is, and listed (the rest of the sentence stays
+    // as it is: "The house is good" keeps its 3rd person, it doesn't turn into "Be good!")
+    {
+      const gap = (id: ID | undefined) => {
+        const w = id ? ctx.byId.get(id) : undefined;
+        if (!w || !notForTranslation(lang, w)) return false;
+        missing.push(cleanGloss(primaryGloss(w)).toLowerCase());
+        return true;
+      };
+      const scrub = (p: PhraseSpec | undefined): PhraseSpec | undefined => {
+        if (!p) return p;
+        const and = (p.and ?? []).map(scrub).filter((x): x is PhraseSpec => !!x);
+        if (gap(p.wordId)) return and.length ? { ...and[0], and: and.slice(1) } : undefined;
+        return {
+          ...p,
+          ...(p.modifiers ? { modifiers: p.modifiers.filter((m) => !gap(m.wordId)).map((m) => ({ ...m, ...(m.object ? { object: scrub(m.object) } : {}), ...(m.agent ? { agent: scrub(m.agent) } : {}) })) } : {}),
+          ...(p.possessor ? { possessor: scrub(p.possessor) } : {}),
+          ...(p.and ? { and } : {}),
+        };
+      };
+      for (const k of ['subject', 'object', 'indirect', 'predicate', 'objectComplement', 'comparison'] as const) if (spec[k]) spec[k] = scrub(spec[k]);
+      spec.obliques = (spec.obliques ?? []).map((o) => ({ ...o, noun: scrub(o.noun)! })).filter((o) => o.noun);
+      spec.adpositional = (spec.adpositional ?? []).filter((a) => !gap(a.wordId)).map((a) => ({ ...a, noun: scrub(a.noun)! })).filter((a) => a.noun);
+      if (spec.adverbs) spec.adverbs = spec.adverbs.filter((a) => !gap(a.wordId));
+    }
     // "Regnum tenet" (he holds the kingdom): a subject pronoun left out, as the language's setting says
     {
       const mode = syn.subjectPronouns ?? 'never';
@@ -2797,14 +2864,17 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
     const used = new Set([...usedIds, ...usedIds.filter((x) => x.includes('~')).map((x) => x.split('~')[0])]);
     const LITTLE = new Set(['having', 'been', 'being', 'about', 'able', 'more', 'most', 'there', "let's", 'let', 'if', 'the', 'a', 'an', 'of', 'to', 'not', "don't", "doesn't", "didn't", "isn't", "aren't", "wasn't", "weren't", "can't", 'cannot', "won't", 'that', 'than', 'and', 'my', 'your', 'his', 'her', 'its', 'our', 'their', 'whose', 'who', 'whom', 'which', 'what', ...AUX, ...PREPS, ...Object.keys(PRON)]);
     const reflexive = /^(myself|yourself|himself|herself|itself|ourselves|yourselves|themselves|oneself)$/;
-    for (const word of english.toLowerCase().replace(/[“”"«»„]/g, ' ').match(/[a-z']+/g) ?? []) {
-      if (LITTLE.has(word) || missing.includes(word) || missing.some((m) => m.split(/\s+/).includes(word))) continue;
+    const englishWords = english.toLowerCase().replace(/[“”"«»„]/g, ' ').match(/[a-z']+/g) ?? [];
+    for (const [wi, word] of englishWords.entries()) {
+      if (LITTLE.has(word) || missing.includes(word) || englishBases(word).some((b) => missing.includes(b)) || missing.some((m) => m.split(/\s+/).includes(word))) continue;
       // "no" said by the language's "not"
       if (word === 'no' && syn.negation?.particleWordId) continue;
       // a joining word is fine when the language has one for it ("neither" may be said by the "nor" word)
       if (/^(or|nor|but|neither|either|both)$/.test(word)) {
         const has = (g: string) => lang.words.some((x) => x.meanings.some((m) => m.gloss.trim().toLowerCase() === g));
-        if (!(has(word) || (word === 'neither' && has('nor')) || (word === 'either' && has('or')) || (word === 'both' && has('and')))) missing.push(word);
+        // "Both boys run" (no "and" to come) needs a word of its own for "both"
+        const asPair = word !== 'both' && word !== 'neither' ? true : englishWords.slice(wi + 1).includes(word === 'both' ? 'and' : 'nor');
+        if (!(has(word) || (asPair && ((word === 'neither' && has('nor')) || (word === 'either' && has('or')) || (word === 'both' && has('and')))))) missing.push(word);
         continue;
       }
       const ls = byWord.get(word) ?? [];
