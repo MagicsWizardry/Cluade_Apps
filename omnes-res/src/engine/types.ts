@@ -123,6 +123,8 @@ export interface PartOfSpeech {
   abbr: string;
   categoryIds: ID[];
   generator?: GeneratorProfile;
+  /** Always written with a capital (German nouns). */
+  capital?: boolean;
   /** Categories (from categoryIds) each word HAS rather than inflects for, e.g. a noun's gender. */
   fixed?: FixedCategory[];
   /** Pick the class by syllable count: [one syllable, two, three or more…]; the last entry covers longer words. */
@@ -375,6 +377,8 @@ export interface Syntax {
   joinerPosition?: 'start' | 'end';
   /** How "than" is marked in comparisons. */
   comparison?: ComparisonRule;
+  /** The values adjectives take with no article ("alter Wein": strong). */
+  adjectiveNoArticle?: Bundle;
   /** Leave out subject pronouns when building: never (default), when the verb shows who (a person ending), always. */
   subjectPronouns?: 'never' | 'verbShows' | 'always';
   /** Verb second (German): the verb that carries person second in a main clause, the rest of the verb at the end;
@@ -518,6 +522,12 @@ export interface Word {
   /** Verbs: says something of its subject ("remain", "become": Marcus remains king) or of its object ("make", "call":
    * made Marcus consul), so it takes a second noun in the same case. Unset: told from the English meaning. */
   linking?: 'subject' | 'object' | 'none';
+  /** Always written with a capital (a name); unset: as its part of speech says. */
+  capital?: boolean;
+  /** Verbs: the helper forms it takes where two make the same forms ("kommen" → the perfect with "sein"). */
+  helperIds?: ID[];
+  /** An article: the values adjectives after it take ("der" → weak, "ein" → mixed). */
+  adjectiveAfter?: Bundle;
   /** Verbs: a clause it takes as its object: accusative + infinitive ("say", "think"), an indirect question ("ask"), or an infinitive ("want to run"). */
   complement?: VerbComplement;
   /** English forms the built-in irregular table doesn't know ("sing": past "sang", past participle "sung"; "person": plural "people"). */

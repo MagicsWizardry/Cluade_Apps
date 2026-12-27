@@ -283,10 +283,16 @@ function buildWord(lang: LanguageDoc, ctx: LemmaContext, w: Word, bundle: Bundle
   const b = completeBundle(lang, w, bundle);
   const f = inflect(lang, w, b, ctx);
   if (f.missing) errors?.push(`“${spell(w.lemma, lang.orthography)}” (${primaryGloss(w)}) has no ${bundleLabel(lang, b, 'name') || 'such'} form${f.gap ? `: ${f.gap}` : '.'}`);
-  const tok = { text: spell(f.ipa, lang.orthography), trail: '', ipa: f.ipa, readings: [], unknownChars: [] };
+  const tok = { text: spellWord(lang, w, f.ipa), trail: '', ipa: f.ipa, readings: [], unknownChars: [] };
   const entry: FormEntry = { wordId: w.id, ipa: f.ipa, bundle: b, key: '', morphemes: f.morphemes };
   const gl = glossLines(lang, tok, entry, w, meaning !== undefined ? w.meanings[meaning]?.gloss : undefined);
   return { wordId: w.id, ipa: f.ipa, spelling: tok.text, bundle: b, role, morphs: gl.morphs, gloss: gl.gloss };
+}
+
+/** A form written out: "der Mann", with a capital where the word (or its part of speech) always has one. */
+export function spellWord(lang: LanguageDoc, w: Word, ipa: string): string {
+  const s = spell(ipa, lang.orthography);
+  return (w.capital ?? posOf(lang, w)?.capital) && s ? s[0].toUpperCase() + s.slice(1) : s;
 }
 
 /** Words that agree with a noun copy its values for the categories they share. */
@@ -312,11 +318,16 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
     if (!w) return null;
     const bundle = completeBundle(lang, w, { ...(p.bundle ?? {}), ...(marking ?? (role === 'complement' ? {} : syn.roleMarking[role]) ?? {}) });
     const head = buildWord(lang, ctx, w, bundle, role, errors);
+    // "der alte Mann", "ein alter Mann", "alter Wein": the ending an article (or none) asks of the adjectives
+    const art = (p.modifiers ?? []).map((m) => ctx.byId.get(m.wordId)).find((x) => isArticle(syn, x));
+    const adjAfter = (art ? art.adjectiveAfter : syn.adjectiveNoArticle) ?? {};
     const mods = (ptcp: boolean) =>
       (p.modifiers ?? []).flatMap((m) => {
         const mw = get(m.wordId);
         if (!mw || !!mw.participleOf !== ptcp) return [];
-        const pw = buildWord(lang, ctx, mw, agreeWith(lang, mw, bundle, m.bundle), 'modifier', errors);
+        const ownCats = new Set(posCategories(lang, posOf(lang, mw)).map((c) => c.id));
+        const after = !isArticle(syn, mw) && wordKind(syn, mw) === 'adjective' ? Object.fromEntries(Object.entries(adjAfter).filter(([c]) => ownCats.has(c))) : {};
+        const pw = buildWord(lang, ctx, mw, { ...after, ...agreeWith(lang, mw, bundle, m.bundle) }, 'modifier', errors);
         // "praising the boy", "praised by the boy": the participle's own object or doer, on the side its verb would have it
         const extra: BuiltWord[] = [];
         if (m.object) extra.push(...(phrase(m.object, 'complement', syn.roleMarking.object ?? {})?.words ?? []));
@@ -660,6 +671,23 @@ export interface CheckedClause {
   parent?: number;
 }
 
+/** A value's person and number, by its name or abbreviation (3, PL, 3SG…). */
+export function numberPerson(c: Category, valueId: ID): { plural?: boolean; person?: 1 | 2 | 3 } {
+  const v = c.values.find((x) => x.id === valueId);
+  if (!v) return {};
+  const a = v.abbr.toUpperCase();
+  const n = v.name.toLowerCase();
+  const out: { plural?: boolean; person?: 1 | 2 | 3 } = {};
+  if (a === 'PL' || n.startsWith('plural')) out.plural = true;
+  if (a === 'SG' || n.startsWith('singular')) out.plural = false;
+  if (/^[123]$/.test(a) || /^(first|second|third|1st|2nd|3rd)/.test(n)) out.person = (a === '1' || /^(first|1st)/.test(n) ? 1 : a === '2' || /^(second|2nd)/.test(n) ? 2 : 3) as 1 | 2 | 3;
+  if (/^[123](SG|PL)$/.test(a)) {
+    out.person = Number(a[0]) as 1 | 2 | 3;
+    out.plural = a.endsWith('PL');
+  }
+  return out;
+}
+
 type Choice = { tok: number; entry: FormEntry; word: Word; kind: WordKind; bundle: Bundle };
 
 const vFinalOrder = (spec: ClauseSpec, syn: ResolvedSyntax) => (spec.order ?? (syn.wordOrder === 'free' ? 'SOV' : syn.wordOrder)).endsWith('V');
@@ -772,7 +800,7 @@ export function deponentIn(lang: LanguageDoc, w: Word, b: Bundle): boolean {
 }
 
 /** A participle (or gerundive) and the helper word read together as one verb. */
-type HelperPair = { p: Choice; h: Choice; verb: Choice; obligation: boolean };
+type HelperPair = { p: Choice; h: Choice; verb: Choice; obligation: boolean; wrongHelper?: Word };
 
 function pairHelpers(lang: LanguageDoc, ctx: LemmaContext, ch: Choice[]): HelperPair[] {
   const defs = lang.grammar.partsOfSpeech.flatMap((p) => p.helperForms ?? []);
@@ -798,7 +826,10 @@ function pairHelpers(lang: LanguageDoc, ctx: LemmaContext, ch: Choice[]): Helper
           else if (h.bundle[cat.id] !== undefined && !(d.helperFixed && cat.id in d.helperFixed)) vb[cat.id] = h.bundle[cat.id];
           else if (h.bundle[cat.id] !== undefined) vb[cat.id] = h.bundle[cat.id];
         }
-        out.push({ p, h, verb: { ...p, word: vw, kind: 'verb', bundle: reduceBundle(vpos, vb) }, obligation: false });
+        // "ist gekommen" / "hat gekommen": the helper this verb takes for these forms
+        const own = helperFormFor(lang, vw, completeBundle(lang, vw, vb));
+        const wrongHelper = own && own.helperWordId !== h.word.id ? ctx.byId.get(own.helperWordId) : undefined;
+        out.push({ p, h, verb: { ...p, word: vw, kind: 'verb', bundle: reduceBundle(vpos, vb) }, obligation: false, wrongHelper });
         break;
       }
       if (pdef.kind === 'gerundive') {
@@ -890,6 +921,7 @@ export function coordinates(w: Word): boolean {
 }
 
 function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch: Choice[], joiner?: Joiner, cc: ClauseContext = {}): Parse {
+  const unscored: SentenceIssue[] = [];
   const issues: SentenceIssue[] = [];
   const roles = new Map<number, TokenRole>();
   const links: ParseLink[] = [];
@@ -906,6 +938,7 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     for (const x of pairs) {
       roles.set(x.h.tok, 'auxiliary');
       links.push({ from: x.h.tok, to: x.p.tok, type: 'auxiliary' });
+      if (x.wrongHelper) issues.push({ severity: 'error', token: x.h.tok, message: `“${primaryGloss(x.verb.word)}” takes “${spell(x.wrongHelper.lemma, lang.orthography)}” as its helper here.` });
     }
   }
   // A pronoun beside a noun that agrees with it in gender, number and case describes it: "erus taras" (this girl),
@@ -1059,7 +1092,10 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     const n = nouns.find((x) => !frameTaken.has(x.tok) && matches(x.bundle, m) && matches(x.bundle, syn.roleMarking.possessor) && !hasOwner(x));
     if (n) frameTaken.add(n.tok);
   }
-  const possessors = nouns.filter((n) => !frameTaken.has(n.tok) && !taken.has(n.tok) && matches(n.bundle, syn.roleMarking.possessor));
+  // with no possessor case set (English), a pronoun in a case named genitive or possessive ("my") is one too
+  const genVals = new Set(lang.grammar.categories.flatMap((c) => c.values.filter((v) => /^(genitive|possessive)/i.test(v.name) || /^(GEN|POSS)$/i.test(v.abbr)).map((v) => `${c.id}=${v.id}`)));
+  const possMark = (n: Choice) => matches(n.bundle, syn.roleMarking.possessor) || (!(syn.roleMarking.possessor && Object.keys(syn.roleMarking.possessor).length) && !Object.keys(syn.roleMarking.subject ?? {}).length && !Object.keys(syn.roleMarking.object ?? {}).length && pronounPos(lang).some((p) => p.id === n.word.posId) && Object.entries(n.bundle).some(([c, v]) => genVals.has(`${c}=${v}`)));
+  const possessors = nouns.filter((n) => !frameTaken.has(n.tok) && !taken.has(n.tok) && possMark(n));
   const heads = nouns.filter((n) => !possessors.includes(n));
   for (const g of possessors) {
     roles.set(g.tok, 'possessor');
@@ -1434,6 +1470,8 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
 
   // 6. Adjectives: linked to the noun they agree with, anywhere in the clause.
   const adjRule = orderRule(syn, 'adjective');
+  // "der alte Mann": the article before a noun, for the ending it asks of the adjectives
+  const articleBefore = (headTok: number) => ch.find((x) => isArticle(syn, x.word) && x.tok < headTok && !ch.some((y) => y.tok > x.tok && y.tok < headTok && y.kind !== 'adjective'));
   for (const a of ch.filter((c) => c.kind === 'adjective')) {
     roles.set(a.tok, 'modifier');
     const cats = posCategories(lang, posOf(lang, a.word)).filter((c) => !syn.adjectiveAgreesWith || syn.adjectiveAgreesWith.includes(c.id));
@@ -1481,6 +1519,18 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
         message: `The ${a.word.participleOf ? 'participle' : 'adjective'} should agree with its noun in ${mm.map((c) => c.name.toLowerCase()).join(' and ')}.`,
         suggestion: spell(fixed.ipa, lang.orthography),
       });
+    }
+    // "Der alter Mann": after "der" the adjective takes the weak ending
+    if (!mm.length && !isArticle(syn, a.word) && !a.word.participleOf && !(v && isCopula(v.word) && head.tok < v.tok && a.tok > v.tok)) {
+      const art = articleBefore(head.tok);
+      const want = (art ? art.word.adjectiveAfter : syn.adjectiveNoArticle) ?? {};
+      const ownCats = posCategories(lang, posOf(lang, a.word));
+      const off = ownCats.filter((c) => want[c.id] && a.bundle[c.id] !== want[c.id]);
+      if (off.length) {
+        const fixed = inflect(lang, a.word, { ...a.bundle, ...Object.fromEntries(off.map((c) => [c.id, want[c.id]])) }, ctx);
+        const vals = off.map((c) => c.values.find((x) => x.id === want[c.id])?.name ?? '').join(', ');
+        issues.push({ severity: 'error', token: a.tok, message: art ? `After “${spell(art.entry.ipa, lang.orthography)}” the adjective takes the ${vals} form.` : `With no article the adjective takes the ${vals} form.`, suggestion: spell(fixed.ipa, lang.orthography) });
+      }
     }
     const sev = orderSeverity(adjRule.strength);
     // "eo oppido" (that town): a pronoun describing a noun ("this", "that") isn't held to the adjectives' side
@@ -1637,6 +1687,19 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     // "Corpora militum iacent": a verb that takes no object, with no subject, reads its noun as the subject
     if (v && v.word.valency === 'intransitive' && obj.length && !subj.length && !cc.shared?.subject) penalty += 1.5;
   }
+  // "Die Kinder schläft": no subject, but the first noun has the subject's form in the other number (a warning that
+  // doesn't count against this reading, so a real dative "Dem Kind hilft …" or Latin "rosae" isn't read some other way)
+  if (v && !subj.length && !cc.shared?.subject && !cc.relative && !joiner && Object.keys(syn.roleMarking.subject ?? {}).length) {
+    const sc = syn.roleMarking.subject ?? {};
+    const numCat = posCategories(lang, posOf(lang, v.word)).find((c) => c.values.some((x) => numberPerson(c, x.id).plural !== undefined) && !c.values.some((x) => numberPerson(c, x.id).person !== undefined));
+    const first = nouns.filter((n) => n.tok < v.tok && !pronounPos(lang).some((p) => p.id === n.word.posId)).sort((a, b) => a.tok - b.tok)[0];
+    const third = Object.entries(v.bundle).some(([cid, vid]) => { const c = lang.grammar.categories.find((x) => x.id === cid); return !!c && numberPerson(c, vid).person === 3; });
+    if (numCat && first && third && first.tok === Math.min(...ch.filter((c) => c.kind !== 'adjective').map((c) => c.tok)) && first.bundle[numCat.id] && v.bundle[numCat.id] && first.bundle[numCat.id] !== v.bundle[numCat.id]
+      && inflect(lang, first.word, { ...first.bundle, ...sc }, ctx).ipa === inflect(lang, first.word, first.bundle, ctx).ipa) {
+      const val = numCat.values.find((x) => x.id === first.bundle[numCat.id])?.name.toLowerCase() ?? '';
+      unscored.push({ severity: 'warning', token: v.tok, message: `If “${spellWord(lang, first.word, first.entry.ipa)}” is the subject, the verb should be ${val}.`, suggestion: spellWord(lang, v.word, inflect(lang, v.word, { ...v.bundle, [numCat.id]: first.bundle[numCat.id] }, ctx).ipa) });
+    }
+  }
   // "animalia magna videmus" (we see great animals): a noun is rarely the subject of a 1st or 2nd person verb
   if (v && subj.length && !pronounPos(lang).some((p) => p.id === subj[0].word.posId)) {
     const vp1 = Object.entries(v.bundle)
@@ -1697,7 +1760,7 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   const hard = issues.reduce((t, x) => t + (x.severity === 'note' ? 0 : WEIGHT[x.severity]), 0) + penalty;
   // where a form can be active or passive, active is the likelier reading
   const score = hard + issues.filter((x) => x.severity === 'note').length * WEIGHT.note + (passive && !pairs.length ? WEIGHT.note * 1.01 : 0) + (noSubject ? WEIGHT.note * 1.5 : 0) + (loosePron ? WEIGHT.note * 1.2 : 0);
-  return { ch, issues, roles, links, score, hard, meanings };
+  return { ch, issues: [...issues, ...unscored], roles, links, score, hard, meanings };
 }
 
 function caseName(lang: LanguageDoc, m: Record<ID, ID>): string {

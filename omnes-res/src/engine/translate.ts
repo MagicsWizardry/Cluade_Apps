@@ -11,7 +11,7 @@ import { englishBases } from './vocab';
 import { PAST, PAST_PARTICIPLE, PLURALS, englishParticiple, participleWording } from './english';
 import { englishIng, englishPast, englishPastParticiple, englishPlural, englishThird, IRREGULAR_VERBS, pastIsBase } from './englishforms';
 import { bundleLabel, fixedValues, inflect, lemmaContext, participleDef, posBundles, posCategories, primaryGloss } from './morphology';
-import { checkSentence, existentialMode, hortativeForm, isArticle, linkingOf, passiveAgent, unrealForms, absoluteCase, deponentIn, isCopula, pronounPos, buildClause, coordinates, resolveSyntax, wordKind, type CheckResult, type ClauseSpec, type PhraseSpec, type ResolvedSyntax, type SentenceIssue } from './syntax';
+import { checkSentence, numberPerson, existentialMode, hortativeForm, isArticle, linkingOf, passiveAgent, unrealForms, absoluteCase, deponentIn, isCopula, pronounPos, buildClause, coordinates, resolveSyntax, wordKind, type CheckResult, type ClauseSpec, type PhraseSpec, type ResolvedSyntax, type SentenceIssue } from './syntax';
 import { spell } from './orthography';
 import { casePrep, valueMeans } from './casemeaning';
 import { notForTranslation, usableFirst } from './tags';
@@ -29,21 +29,6 @@ export interface VerbFeatures {
   plural?: boolean;
 }
 
-function numberPerson(c: Category, valueId: ID): { plural?: boolean; person?: 1 | 2 | 3 } {
-  const v = c.values.find((x) => x.id === valueId);
-  if (!v) return {};
-  const a = v.abbr.toUpperCase();
-  const n = v.name.toLowerCase();
-  const out: { plural?: boolean; person?: 1 | 2 | 3 } = {};
-  if (a === 'PL' || n.startsWith('plural')) out.plural = true;
-  if (a === 'SG' || n.startsWith('singular')) out.plural = false;
-  if (/^[123]$/.test(a) || /^(first|second|third|1st|2nd|3rd)/.test(n)) out.person = (a === '1' || /^(first|1st)/.test(n) ? 1 : a === '2' || /^(second|2nd)/.test(n) ? 2 : 3) as 1 | 2 | 3;
-  if (/^[123](SG|PL)$/.test(a)) {
-    out.person = Number(a[0]) as 1 | 2 | 3;
-    out.plural = a.endsWith('PL');
-  }
-  return out;
-}
 
 /** The tense value English's plain past builds: the setting, else a value meaning past, else the perfect when the
  * language has a perfect and an imperfect but no past. */
@@ -534,6 +519,8 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
     const w = wordAt(i);
     if (!w) return `[${t.text}]`;
     const base = primaryGloss(w);
+    // "Das ist das Haus": a relative word outside a relative clause points at something ("that", "those")
+    if (w.special === 'relative' && linkFrom(i, 'relative') === undefined && !r.clauses.some((c) => c.kind === 'relative' && c.toks.includes(i)) && (() => { const sl = linkFrom(i, 'subject'); const vw = sl && wordAt(sl.to); return !!vw && isCopula(vw) && r.links.some((l) => l.to === sl!.to && l.type === 'complement'); })()) return nounNumber(lang, t.bundle) ? 'those' : 'that';
     if (w.special === 'relative') return relativeWord(i, asObject);
     if (isPronoun(w)) {
       // a pronoun keeps what hangs on it: "someone who runs", "this and that"
@@ -875,7 +862,9 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
       const inf = l.from;
       if (toks[inf].kind === 'noun' && !wordAt(inf)?.participleOf) {
         const pw = wordAt(inf);
-        tail.push(nounNumber(lang, toks[inf].bundle) || !pw || /^[A-Z]/.test(primaryGloss(pw)) ? np(inf) : np(inf).replace(/^the /, /^[aeiou]/i.test(primaryGloss(pw)) ? 'an ' : 'a '));
+        // "ist der König" (is the king): the language's own article says which; with none, "a king"
+        const hasArt = r.links.some((x) => x.to === inf && x.type === 'modifier' && isArticle(syn, wordAt(x.from)));
+        tail.push(hasArt || nounNumber(lang, toks[inf].bundle) || !pw || /^[A-Z]/.test(primaryGloss(pw)) ? np(inf) : np(inf).replace(/^the /, /^[aeiou]/i.test(primaryGloss(pw)) ? 'an ' : 'a '));
         continue;
       }
       if (r.clauses.some((c, k) => k !== ci && c.toks.includes(inf))) continue;
@@ -1568,11 +1557,14 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
       continue;
     }
     // this / that / these / those, own: before a noun they describe it; alone they are pronouns
-    const demo = /^(this|these)$/.test(w) ? pronByGloss('this') : /^(that|those)$/.test(w) ? pronByGloss('that') : w === 'own' ? pronByGloss('own') : undefined;
+    // "That is the house": before a verb, at the start, "that" points at something; with no word for it, the relative
+    // word that also points ("das", "der")
+    const thatSubject = /^(that|those)$/.test(w) && !verbSeen && !cur.nouns.length && !!toks[i + 1]?.lex.some((l) => l.kind === 'verb');
+    const demo = /^(this|these)$/.test(w) ? pronByGloss('this') : /^(that|those)$/.test(w) ? (pronByGloss('that') ?? (thatSubject ? lang.words.find((x) => x.special === 'relative' && !notForTranslation(lang, x)) : undefined)) : w === 'own' ? pronByGloss('own') : undefined;
     const nextIsNoun = !!toks[i + 1]?.lex.some((l) => (l.kind === 'noun' || l.kind === 'adj') && !(l.wordId && pronSet.has(lang.words.find((x) => x.id === l.wordId)?.posId ?? ''))) || toks[i + 1]?.text === 'own';
     const joinerThat = w === 'that' && verbSeen && !!toks[i + 1] && (/^(this|that|these|those)$/.test(toks[i + 1].text) || DET.has(toks[i + 1].text) || !!PRON[toks[i + 1].text]);
     const afterAnd = andNext;
-    if (demo && !joinerThat && (w !== 'that' || !toks[i + 1] || nextIsNoun || toks[i + 1]?.punct || afterAnd)) {
+    if (demo && !joinerThat && (w !== 'that' || !toks[i + 1] || nextIsNoun || toks[i + 1]?.punct || afterAnd || thatSubject)) {
       if (nextIsNoun || w === 'own') pendingMods.push(demo.id);
       else {
         const n: EnglishNoun = { wordIds: [demo.id], text: w, plural: /^(these|those)$/.test(w), rel: prep ?? (verbSeen ? 'object' : 'subject'), pronWord: { wordId: demo.id, kind: 'demonstrative' } };
@@ -2213,6 +2205,9 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
   };
   let prevSubject: EnglishNoun | undefined;
   const pairJoinSpellings: string[] = [];
+  // words written with a capital wherever they stand ("Mann")
+  const capWords = new Set<string>();
+  const lowerFirst = (x: string) => (capWords.has(x.split(/[\s,]/)[0]) ? x : x[0].toLowerCase() + x.slice(1));
   let prevWasSubordinate = false;
   for (const ec of work) {
     const joinWord = ec.joiner && lang.words.find((w) => syn.connectorWordIds.includes(w.id) && w.meanings.some((m) => m.gloss.trim().toLowerCase() === ec.joiner));
@@ -2383,6 +2378,14 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
       const degree = ec.predicate.comparative ? syn.comparison?.degree : undefined;
       if (ec.predicate.comparative && !(degree && Object.keys(degree).length)) missing.push(`${ec.predicate.text} (no comparative set up)`);
       if (pw) spec.predicate = { wordId: pw.id, bundle: ec.predicate.kind === 'noun' ? numberFor(pw, !!ec.predicate.plural) : { ...(degree ?? {}), ...(ec.predicate.superlative ? supBundle : {}) } };
+      // "Das ist das Haus": the article the English gives the noun after "to be"
+      if (pw && spec.predicate && ec.predicate.kind === 'noun' && syn.posMap.article) {
+        const det = ec.predicate.text.match(/(?:^|\s)(the|a|an)\s/i)?.[1]?.toLowerCase();
+        const g = det === 'an' ? 'a' : det;
+        const arts = g ? lang.words.filter((x) => x.posId === syn.posMap.article && !notForTranslation(lang, x) && x.meanings.some((m) => cleanGloss(m.gloss).toLowerCase() === g)) : [];
+        const art = arts.find((x) => spell(x.lemma, lang.orthography).toLowerCase() === det) ?? arts[0];
+        if (art) spec.predicate.modifiers = [{ wordId: art.id }, ...(spec.predicate.modifiers ?? [])];
+      }
       if (ec.predicate.superlative && !Object.keys(supBundle).length) missing.push(`${ec.predicate.text} (no superlative set up)`);
       // "the good house" after "is": its adjectives too
       const pm = [...(ec.predicate.pronMods ?? []), ...(ec.predicate.adjIds ?? [])];
@@ -2425,7 +2428,14 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
       }
       const pp = syn.roleMarking.possessor && Object.keys(syn.roleMarking.possessor).length ? pronounPhrase(n.owner) : undefined;
       if (pp) p.possessor = pp;
-      else missing.push(n.owner.text);
+      else {
+        // no possessor case set (English): the pronoun in a case named genitive or possessive, said before the noun
+        const base = pronounPhrase(n.owner);
+        const pw = base && ctx.byId.get(base.wordId);
+        const gen = pw && posCategories(lang, lang.grammar.partsOfSpeech.find((x) => x.id === pw.posId)).flatMap((c) => c.values.filter((v) => /^(genitive|possessive)/i.test(v.name) || /^(GEN|POSS)$/i.test(v.abbr)).map((v) => [c.id, v.id] as const))[0];
+        if (base && gen && !Object.keys(syn.roleMarking.subject ?? {}).length && !Object.keys(syn.roleMarking.object ?? {}).length) p.modifiers = [{ wordId: base.wordId, bundle: { ...base.bundle, [gen[0]]: gen[1] } }, ...(p.modifiers ?? [])];
+        else missing.push(n.owner.text);
+      }
     };
     // a gender value by meaning (m / f / n), for pronoun words
     const genderValue = (want: 'm' | 'f' | 'n') => {
@@ -2736,8 +2746,9 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
     const joiner = joinWord;
     if (joiner) usedIds.push(joiner.id);
     let body = b.text.slice(0, -1);
-    if (vocative) body = `${vocative[0].toUpperCase()}${vocative.slice(1)}, ${body[0].toLowerCase()}${body.slice(1)}`;
-    texts.push(joiner ? `${spell(joiner.lemma, lang.orthography)} ${body[0].toLowerCase()}${body.slice(1)}` : body);
+    for (const x of b.words) if (x.spelling && x.spelling[0] !== x.spelling[0].toLowerCase()) capWords.add(x.spelling);
+    if (vocative) body = `${vocative[0].toUpperCase()}${vocative.slice(1)}, ${lowerFirst(body)}`;
+    texts.push(joiner ? `${spell(joiner.lemma, lang.orthography)} ${lowerFirst(body)}` : body);
     glosses.push(b.gloss);
   }
   // nothing could be built: what stopped it (an unknown verb) is listed, not every other word
@@ -2746,7 +2757,7 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
     return { text: '', gloss: '', missing: [...new Set(missing)], ...(gn.length ? { notes: gn } : {}) };
   }
   // a clause after the first doesn't start with a capital ("Sid kor gerin, mater kakun"), unless it's a name
-  const nameStart = (x: string) => lang.words.some((w) => /^[A-Z]/.test(spell(w.lemma, lang.orthography)) && x.startsWith(spell(w.lemma, lang.orthography)));
+  const nameStart = (x: string) => capWords.has(x.split(/[\s,]/)[0]) || lang.words.some((w) => /^[A-Z]/.test(spell(w.lemma, lang.orthography)) && x.startsWith(spell(w.lemma, lang.orthography)));
   let t = texts.map((x, k) => (k === 0 || nameStart(x) ? x : x[0].toLowerCase() + x.slice(1))).join(', ');
   // "kor leste gert leste kakt": no comma inside a pair of verbs
   for (const sp of pairJoinSpellings) t = t.split(`, ${sp} `).join(` ${sp} `);

@@ -659,7 +659,9 @@ const matchesWhen = (when: Record<ID, ID[]>, b: Bundle) => Object.entries(when).
 /** The helper-verb form that makes this cell, if any. */
 export function helperFormFor(lang: LanguageDoc, verb: Word, b: Bundle): HelperForm | undefined {
   const pos = lang.grammar.partsOfSpeech.find((p) => p.id === verb.posId);
-  return pos?.helperForms?.find((h) => Object.keys(h.when).length && matchesWhen(h.when, b));
+  const all = (pos?.helperForms ?? []).filter((h) => Object.keys(h.when).length && matchesWhen(h.when, b));
+  // "ist gekommen": the helper this verb takes, when there are two for the same forms
+  return all.find((h) => verb.helperIds?.includes(h.id)) ?? all[0];
 }
 
 /** Person/number values of a category: 3rd person and singular, by name or abbreviation. */
