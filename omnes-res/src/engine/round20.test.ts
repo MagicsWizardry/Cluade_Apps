@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { liveLike } from './teleslive.fixture';
 import { german, latinCases } from './reallangs.fixture';
 import { checkEnglish, checkSentence, englishToConlang, renderEnglish } from './index';
+import { bundleKey } from './morphology';
 import type { LanguageDoc, Word } from './types';
 
 const read = (L: LanguageDoc, s: string) => renderEnglish(L, checkSentence(L, s));
@@ -193,5 +194,40 @@ describe('1.15.0', () => {
     both(T, 'Is that house good?', 'Dom arou bona rit?');
     both(T, 'Is that boy your father?', 'Kor aro pater esp rit?');
     both(latinCases(), 'Is that good?', 'Id bonum est?');
+  });
+  it('13. each clause and each infinitive has its own "not"', () => {
+    const T = teles();
+    T.words = T.words.filter((w) => !w.meanings.some((m) => m.gloss === 'say'));
+    const inf = { classId: 'c1', valency: 'transitive', complement: { type: 'accInf' } } as const;
+    T.words.push(word('dik', 'dik', 'v', 'say', inf), word('vol', 'vol', 'v', 'want', inf));
+    both(T, 'If the boy did not run, I would not sing.', 'Sid kor gerabit le, e kakabio le.');
+    expect(read(T, 'Sid kor gerat le, mater kakt le.')).toBe('If the boy did not run, the mother does not sing.');
+    both(T, 'The boy does not run and the mother does not sing.', 'Kor gert le, ato mater kakt le.');
+    expect(read(T, 'Kor gert le ato mater kakt.')).toBe('The boy does not run and the mother sings.');
+    expect(read(T, 'Kor gert ato mater kakt le.')).toBe('The boy runs and the mother does not sing.');
+    both(T, 'The boy who does not run does not sing.', 'Kor, wero gert le, kakt le.');
+    // beside the infinitive it is the infinitive's
+    both(T, 'The boy says that he does not run.', 'Kor is gerre le dikt.');
+    both(T, 'The boy does not say that he runs.', 'Kor is gerre dikt le.');
+    both(T, 'The boy does not say that he does not run.', 'Kor is gerre le dikt le.');
+    both(T, 'The boy wants not to run.', 'Kor gerre le volt.');
+    both(T, 'The boy does not want to run.', 'Kor gerre volt le.');
+    // with "can" it is the whole verb's
+    both(T, 'I cannot run.', 'E gerre taro le.');
+    expect(read(T, 'E gerre le taro.')).toBe('I cannot run.');
+    // before the verb, before the infinitive
+    const La = latinCases();
+    both(La, 'The boy says that the girl does not sing.', 'Puer puellam non cantare dicit.');
+    both(La, 'The boy does not say that the girl sings.', 'Puer puellam cantare non dicit.');
+  });
+  it('14. a tense the infinitive has no form for: the plain infinitive, and listed', () => {
+    const La = latinCases();
+    const tense = La.grammar.categories.find((c) => c.id === 'tense')!;
+    if (!tense.values.some((v) => v.id === 'fut')) tense.values.push({ id: 'fut', name: 'Future', abbr: 'FUT' });
+    const come = La.words.find((w) => w.id === 'venio')!;
+    come.lemma = 'venio';
+    come.overrides = { ...come.overrides, [bundleKey({ mood: 'inf', tense: 'prs', voice: 'act' })]: 'venire' };
+    expect(build(La, 'The boy announced that the king would come.')).toMatchObject({ text: 'Puer regem venire nuntiavit.', missing: ['would'] });
+    expect(build(La, 'The boy says that the king will come.')).toMatchObject({ text: 'Puer regem venire dicit.', missing: ['will'] });
   });
 });

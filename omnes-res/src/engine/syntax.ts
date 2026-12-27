@@ -219,7 +219,7 @@ export interface ClauseSpec {
    * An infinitive hanging on the verb: "wants to praise the mother", or with its own subject
    * (accusative + infinitive: "says the mother to praise"). The verb's bundle holds the infinitive's values.
    */
-  infinitive?: { verb: PhraseSpec; subject?: PhraseSpec; object?: PhraseSpec; predicate?: PhraseSpec };
+  infinitive?: { verb: PhraseSpec; subject?: PhraseSpec; object?: PhraseSpec; predicate?: PhraseSpec; negative?: boolean };
   /** Absolute phrases set off before the clause: a noun with a participle among its modifiers, in this case. */
   absolutes?: { case: Record<ID, ID>; noun: PhraseSpec }[];
   negative?: boolean;
@@ -519,6 +519,9 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
     const is = spec.infinitive.subject ? phrase(spec.infinitive.subject, 'complement', sc) : null;
     const io = spec.infinitive.object ? phrase(spec.infinitive.object, 'complement', syn.roleMarking.object ?? {}) : null;
     const ivw = iv ? [buildWord(lang, ctx, iv, spec.infinitive.verb.bundle ?? {}, 'complement', errors)] : [];
+    // "kor is gerre le dikt" (says that he does not run): the infinitive's own "not", on its side of it
+    const notW = spec.infinitive.negative && syn.negation?.particleWordId ? get(syn.negation.particleWordId) : undefined;
+    if (notW && ivw.length) ivw.splice(syn.negation!.position === 'after-verb' ? 1 : 0, 0, buildWord(lang, ctx, notW, {}, 'particle', errors));
     // "filium bonum esse" (that the son is good): what's said of its subject agrees with it
     const ip = spec.infinitive.predicate;
     const ipw = ip ? get(ip.wordId) : undefined;
@@ -801,6 +804,14 @@ export function bareWould(lang: LanguageDoc, syn: Syntax): { bundle?: Record<ID,
   const ww = wouldWord(lang, syn);
   if (ww && !syn.unreal?.off) return { wordId: ww.id };
   return f && bundleWants(lang, f.mainBundle, ['subjunctive', 'conditional']) ? { bundle: f.mainBundle } : undefined;
+}
+
+/**
+ * Whether the "not" at this token is an infinitive's own: right after it, or right before it, by the side the language
+ * puts "not" on ("is gerre le dikt" = says that he does not run; "is gerre dikt le" = does not say).
+ */
+export function infinitiveNot(syn: Syntax, tok: number, isInfinitive: (tok: number) => boolean): boolean {
+  return isInfinitive(syn.negation?.position === 'after-verb' ? tok - 1 : tok + 1);
 }
 
 /** Whether a verb form has a value meaning one of these (imperative, subjunctive…), by the values' "In English" meanings. */
@@ -1717,7 +1728,8 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     const wouldish = cmdish && !!would && Object.keys(would).length > 0 && Object.entries(would).every(([c, x]) => v.bundle[c] === x);
     for (const c of wouldish ? [] : ch) {
       const wrong = cmdish ? c.word.id === negSet.particleWordId : c.word.id === negSet.commandWordId;
-      if (!wrong) continue;
+      // (an infinitive's own "not" is a statement's, whatever the main verb is)
+      if (!wrong || (cmdish && infinitiveNot(syn, c.tok, (k) => links.some((l) => l.from === k && l.to === v.tok && l.type === 'complement')))) continue;
       const right = ctx.byId.get(cmdish ? negSet.commandWordId : negSet.particleWordId);
       issues.push({
         severity: 'error',

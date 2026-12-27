@@ -10,8 +10,8 @@
 import { englishBases } from './vocab';
 import { PAST, PAST_PARTICIPLE, PLURALS, englishParticiple, participleWording } from './english';
 import { englishIng, englishPast, englishPastParticiple, englishPlural, englishThird, IRREGULAR_VERBS, pastIsBase } from './englishforms';
-import { bundleLabel, fixedValues, inflect, lemmaContext, participleDef, posBundles, posCategories, primaryGloss } from './morphology';
-import { checkSentence, numberPerson, existentialMode, bareWould, bundleWants, hortativeForm, isArticle, linkingOf, passiveAgent, unrealForms, absoluteCase, deponentIn, isCopula, pronounPos, buildClause, coordinates, resolveSyntax, wordKind, type CheckResult, type ClauseSpec, type PhraseSpec, type ResolvedSyntax, type SentenceIssue } from './syntax';
+import { bundleLabel, effectiveLemma, fixedValues, inflect, lemmaContext, participleDef, posBundles, posCategories, primaryGloss } from './morphology';
+import { checkSentence, numberPerson, existentialMode, bareWould, bundleWants, completeBundle, infinitiveNot, hortativeForm, isArticle, linkingOf, passiveAgent, unrealForms, absoluteCase, deponentIn, isCopula, pronounPos, buildClause, coordinates, resolveSyntax, wordKind, type CheckResult, type ClauseSpec, type PhraseSpec, type ResolvedSyntax, type SentenceIssue } from './syntax';
 import { spell } from './orthography';
 import { casePrep, valueMeans } from './casemeaning';
 import { notForTranslation, usableFirst } from './tags';
@@ -375,8 +375,20 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
       if (j.open === 'not') nounNot.add(j.openTok);
     }
   }
-  const negIdx = toks.findIndex((t, k) => !nounNot.has(k) && negAt(k));
-  if (negIdx >= 0) used.add(negIdx);
+  const nots = toks.flatMap((_, k) => (!nounNot.has(k) && negAt(k) ? [k] : []));
+  if (nots.length) used.add(nots[0]);
+  // "kor is gerre le dikt" (says that he does not run): a "not" beside the infinitive is the infinitive's own; with "can"
+  // and "must" it is the whole verb's ("cannot run")
+  const infNot = new Map<number, number>();
+  for (const k of nots)
+    infinitiveNot(syn, k, (i) => {
+      const l = r.links.find((x) => x.from === i && x.type === 'complement' && toks[i]?.kind === 'verb');
+      const mw = l && wordAt(l.to);
+      if (!l || !mw || MODAL_GLOSS.test(cleanGloss(primaryGloss(mw)))) return false;
+      infNot.set(i, k);
+      return true;
+    });
+  const infNots = new Set(infNot.values());
 
   // a comparative adjective ("better") and what it's compared with ("than the girl")
   const cmpRule = resolveSyntax(lang).comparison;
@@ -814,7 +826,11 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
     const qTok = qOwned ?? qTok0;
     const qIsSubject = qTok !== undefined && subjLink?.from === qTok;
     const mainQuestion = isQ && !embedded && (!cl.kind || cl.kind === 'quote') && cl.joiner === undefined && !qIsSubject;
-    const vp = englishVerb(v ? primaryGloss(v) : `[${vt.text}]`, { ...f, negative: negIdx >= 0 && cl.toks.includes(negIdx), question: mainQuestion, subordinate: !!cl.kind || (cl.joiner !== undefined && !coordinates(wordAt(cl.joiner)!)) }, v);
+    // each clause has its own "not"
+    const negTok = nots.find((k) => cl.toks.includes(k) && !infNots.has(k));
+    const negative = negTok !== undefined;
+    if (negTok !== undefined) used.add(negTok);
+    const vp = englishVerb(v ? primaryGloss(v) : `[${vt.text}]`, { ...f, negative, question: mainQuestion, subordinate: !!cl.kind || (cl.joiner !== undefined && !coordinates(wordAt(cl.joiner)!)) }, v);
     // "kor leste gert leste kakt": a joining word right before the verb opens a pair of verbs (neither / both / either)
     let clauseOpen = '';
     const pairTok = cl.toks.find((k) => k < verbTok && k !== cl.joiner && !used.has(k) && wordAt(k) && coordinates(wordAt(k)!) && !r.links.some((l) => l.type === 'and' && (l.from > k ? l.to < k : false)) && !r.links.some((l) => l.type === 'and' && (l.from === k + 1 || l.to === k + 1)));
@@ -834,7 +850,7 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
     const modalInf = v && MODAL_GLOSS.test(cleanGloss(primaryGloss(v))) && (v.complement?.type === 'infinitive' || v.complement?.type === 'accInf') ? r.links.find((l) => l.to === verbTok && l.type === 'complement' && toks[l.from].kind === 'verb') : undefined;
     let modalTo = false;
     if (modalInf && v) {
-      const m = modalWords(cleanGloss(primaryGloss(v)), { ...f, negative: negIdx >= 0 && cl.toks.includes(negIdx), question: mainQuestion });
+      const m = modalWords(cleanGloss(primaryGloss(v)), { ...f, negative, question: mainQuestion });
       vp.words = m.words;
       vp.subjAt = m.subjAt;
       modalTo = m.to;
@@ -942,6 +958,9 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
       const isubj = r.links.find((x) => x.to === inf && x.type === 'subject');
       const iobj = r.links.filter((x) => x.to === inf && x.type === 'object');
       const g = iw ? primaryGloss(iw) : `[${toks[inf].text}]`;
+      const ownNot = infNot.has(inf);
+      if (ownNot) used.add(infNot.get(inf)!);
+      const not = ownNot ? ['not'] : [];
       if (isubj) {
         // "says (that) the mother praises …"
         // the infinitive's own tense, told from the main verb: says → runs / ran / will run; said → ran / had run / would run
@@ -965,14 +984,14 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
         const seeMake = !!v && !before && !after && v.meanings.some((m) => /^(to )?(see|hear|watch|feel|notice|make|let|observe)$/i.test(m.gloss.trim()));
         // "orders the boy to read", "wants the girl to come"
         const toVerb = !!v && !before && !after && v.meanings.some((m) => /^(to )?(order|command|tell|want|wish|force|compel|allow|permit|forbid|urge|ask|persuade|teach)$/i.test(m.gloss.trim()));
-        if (seeMake) tail.push([np(isubj.from, true), head(g).head, head(g).rest, ...iobj.map((o) => np(o.from, true))].filter(Boolean).join(' '));
-        else if (toVerb && iv.voice !== 'passive') tail.push([np(isubj.from, true), 'to', head(g).head, head(g).rest, ...iobj.map((o) => np(o.from, true))].filter(Boolean).join(' '));
-        else tail.push(['that', np(isubj.from), ...englishVerb(g, sf, iw).words, ...ipred.map((x) => adjText(x.from)), ...iobj.map((o) => np(o.from, true))].join(' '));
+        if (seeMake) tail.push([np(isubj.from, true), ...not, head(g).head, head(g).rest, ...iobj.map((o) => np(o.from, true))].filter(Boolean).join(' '));
+        else if (toVerb && iv.voice !== 'passive') tail.push([np(isubj.from, true), ...not, 'to', head(g).head, head(g).rest, ...iobj.map((o) => np(o.from, true))].filter(Boolean).join(' '));
+        else tail.push(['that', np(isubj.from), ...englishVerb(g, { ...sf, negative: ownNot }, iw).words, ...ipred.map((x) => adjText(x.from)), ...iobj.map((o) => np(o.from, true))].join(' '));
       } else if (modalInf && inf === modalInf.from) {
         // the modal's verb: "must run", "has to run"
         vp.words = [...vp.words, ...(modalTo ? ['to'] : []), head(g).head, head(g).rest].filter(Boolean);
         tail.unshift(...iobj.map((o) => np(o.from, true)));
-      } else tail.push(['to', head(g).head, head(g).rest, ...iobj.map((o) => np(o.from, true))].filter(Boolean).join(' '));
+      } else tail.push([...not, 'to', head(g).head, head(g).rest, ...iobj.map((o) => np(o.from, true))].filter(Boolean).join(' '));
     }
     // prepositions / postpositions in this clause
     for (const i of cl.toks) {
@@ -1048,7 +1067,7 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
       core = relIsSubject ? [relFront, ...vp.words, ...tail] : [relFront, subject, ...vp.words, ...tail];
     } else if (letUs) {
       // "Gerest!": "Let's run!", "Let's not run!"
-      core = ["let's", ...(negIdx >= 0 && cl.toks.includes(negIdx) ? ['not'] : []), head(v ? primaryGloss(v) : vt.text).head, head(v ? primaryGloss(v) : '').rest, ...tail].filter(Boolean);
+      core = ["let's", ...(negative ? ['not'] : []), head(v ? primaryGloss(v) : vt.text).head, head(v ? primaryGloss(v) : '').rest, ...tail].filter(Boolean);
     } else if (thereIs) {
       // "Rin dulaeb tiri": "There is a boy in the house"
       const vw = vp.words;
@@ -1224,7 +1243,7 @@ export interface EnglishClauseReading {
   /** words that are in the dictionary as something else, or not at all */
   unknown: string[];
   /** "wants to praise the mother": an infinitive after the verb, with its own nouns */
-  infinitive?: { wordIds: ID[]; text: string; nouns: EnglishNoun[] };
+  infinitive?: { wordIds: ID[]; text: string; nouns: EnglishNoun[]; negative?: boolean };
   /** "put" with I / you / we / they: present or past? */
   tenseNote?: string;
   /** "there is a boy in the house" */
@@ -1532,6 +1551,9 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
   // the dictionary's "to be", the ones usable for translation first
   const beIds = lang.words.filter((w) => !notForTranslation(lang, w) && wordKind(syn, w) === 'verb' && w.meanings.some((m) => /^(to )?be$/i.test(m.gloss.trim()))).map((w) => w.id);
   let infFrom = 0;
+  // whether the clause's verb was negative before a "not" that comes after it; a "not" before "to run"
+  let notBefore = false;
+  let infinitiveNegative = false;
   const flush = () => {
     // "the house is good", "the god is": no other verb, so "is" is the verb
     // the same when "is" was read as the dictionary's own "to be" ("that the son is good")
@@ -1885,8 +1907,12 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
       continue;
     }
     if (w === 'not') {
-      if (cur.verb) cur.verb.negative = true;
-      else aux.push('not');
+      // "wants not to run"
+      if (cur.verb && verbSeen && toks[i + 1]?.text === 'to' && toks[i + 2]?.lex.some((l) => l.kind === 'verb')) infinitiveNegative = true;
+      else if (cur.verb) {
+        notBefore = !!cur.verb.negative;
+        cur.verb.negative = true;
+      } else aux.push('not');
       continue;
     }
     const verbs = t.lex.filter((l) => l.kind === 'verb');
@@ -1922,7 +1948,8 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
     if (verbs.length && verbSeen && cur.verb && !cur.infinitive && !(nouns.length && prevDet)) {
       const ids = [...new Set(verbs.map((v) => v.wordId!))];
       if ((prep === 'to' && toks[i - 1]?.text === 'to') || / to$/.test(cur.verb.text)) {
-        cur.infinitive = { wordIds: ids, text: `to ${t.text}`, nouns: [] };
+        cur.infinitive = { wordIds: ids, text: `to ${t.text}`, nouns: [], ...(infinitiveNegative ? { negative: true } : {}) };
+        infinitiveNegative = false;
         infFrom = cur.nouns.length;
         prep = undefined;
         continue;
@@ -1930,9 +1957,10 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
       const finite = verbs.find((v) => v.form === 'third' || v.form === 'past') ?? (lastNoun && lastNoun.rel === 'object' ? verbs[0] : undefined);
       if (finite && lastNoun && lastNoun.rel === 'object' && cur.nouns[cur.nouns.length - 1] === lastNoun) {
         const subj = cur.nouns.pop()!;
-        // "says (that) he would run": the helpers before this verb are its own ("not" is already on the main verb)
+        // "says (that) he would run", "says he does not run": the helpers before this verb are its own
         const own: string[] = [];
-        for (let k = i - 1; AUX.has(toks[k]?.text ?? '') && toks[k].text !== 'to'; k--) if (toks[k].text !== 'not') own.unshift(toks[k].text);
+        for (let k = i - 1; AUX.has(toks[k]?.text ?? '') && toks[k].text !== 'to'; k--) own.unshift(toks[k].text);
+        if (own.includes('not')) cur.verb.negative = notBefore;
         flush();
         aux = own;
         cur.joiner = 'that';
@@ -2389,7 +2417,7 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
     addRelatives(ec);
     const vw = ec.verb?.wordIds[0] ? ctx.byId.get(ec.verb.wordIds[0]) : undefined;
     if (ec.infinitive) {
-      const inf: EnglishClauseReading = { nouns: ec.infinitive.nouns, unknown: [], verb: { wordIds: ec.infinitive.wordIds, text: ec.infinitive.text, features: { tense: 'present' }, negative: false } };
+      const inf: EnglishClauseReading = { nouns: ec.infinitive.nouns, unknown: [], verb: { wordIds: ec.infinitive.wordIds, text: ec.infinitive.text, features: { tense: 'present' }, negative: !!ec.infinitive.negative } };
       embeddedIn.set(inf, ec);
       work.push(inf);
     }
@@ -2417,13 +2445,20 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
     }
     if (!Object.keys(b).length) return undefined;
     const mainPast = main.tense === 'past';
+    // a tense this infinitive has no form of its own for: without this the dictionary form would stand in ("venio dixit")
+    const hasForm = (x: Bundle) => {
+      const r = w && inflect(lang, w, completeBundle(lang, w, x), ctx);
+      return !!w && !!r && !r.missing && (r.overridden || r.ipa !== effectiveLemma(w, ctx));
+    };
     const before = mainPast ? emb.aspect === 'perfect' : emb.tense === 'past' || emb.aspect === 'perfect';
     const after = mainPast ? emb.mood === 'conditional' : emb.tense === 'future';
     const want = after ? ['future'] : before ? ['perfect', 'past', 'pluperfect'] : ['present'];
     for (const c of cats) {
       if (b[c.id]) continue;
-      const tv = want.map((m) => c.values.find((v) => valueMeans(c, v.id) === m)).find(Boolean);
-      if (tv) b[c.id] = tv.id;
+      const values = (ms: string[]) => ms.flatMap((m) => c.values.filter((v) => valueMeans(c, v.id) === m).slice(0, 1));
+      const wanted = values(want);
+      const tv = wanted.find((v) => hasForm({ ...b, [c.id]: v.id })) ?? values(['present'])[0] ?? wanted[0];
+      if (tv && wanted.length) b[c.id] = tv.id;
     }
     return b;
   };
@@ -2868,7 +2903,12 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
       const future = !!ib && bundleWants(lang, ib, ['future']);
       if (ib && emb.features.mood === 'conditional' && !(ec.verb.features.tense === 'past' && future)) missing.push('would');
       if (ib && emb.features.tense === 'future' && !future) missing.push('will');
-      if (ib) spec.infinitive = { verb: { wordId: emb.spec.verb.wordId, bundle: ib }, subject: emb.spec.subject, object: emb.spec.object, ...(emb.spec.predicate ? { predicate: emb.spec.predicate } : {}) };
+      const had = emb.features.aspect === 'perfect' ? emb.text.split(' ').find((x) => /^(had|has|have)$/.test(x)) : undefined;
+      if (ib && had && bundleWants(lang, ib, ['present'])) missing.push(had);
+      // "says that he does not run": the infinitive's own "not"
+      const ownNot = !!emb.spec.negative && !!syn.negation?.particleWordId;
+      if (ib && emb.spec.negative && !ownNot) missing.push('not');
+      if (ib) spec.infinitive = { verb: { wordId: emb.spec.verb.wordId, bundle: ib }, ...(ownNot ? { negative: true } : {}), subject: emb.spec.subject, object: emb.spec.object, ...(emb.spec.predicate ? { predicate: emb.spec.predicate } : {}) };
       else missing.push(emb.text);
     }
     // "can run", "must run", "has to run": the language's verb for can / must with the verb as its infinitive
