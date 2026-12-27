@@ -932,6 +932,31 @@ function SpecialForms({ lang, syn, edit }: { lang: LanguageDoc; syn: ReturnType<
             <option value="none">not marked</option>
           </select>
         </Field>
+        {syn.posMap.article && (() => {
+          const adjPos = lang.grammar.partsOfSpeech.find((p) => p.id === syn.posMap.adjective);
+          const artPos = lang.grammar.partsOfSpeech.find((p) => p.id === syn.posMap.article);
+          const cats = adjPos ? lang.grammar.categories.filter((c) => adjPos.categoryIds.includes(c.id) && !(artPos?.categoryIds ?? []).includes(c.id)) : [];
+          return cats.length ? (
+            <Field label="Adjectives with no article take" hint="“alter Wein”: the strong ending. Each article sets its own in the word editor.">
+              <div className="row tight">
+                {cats.map((c) => (
+                  <select key={c.id} className="input sm" aria-label={`With no article: ${c.name}`} value={syn.adjectiveNoArticle?.[c.id] ?? ''} onChange={(e) => edit((s) => {
+                    const b = { ...(s.adjectiveNoArticle ?? {}) };
+                    if (e.target.value) b[c.id] = e.target.value;
+                    else delete b[c.id];
+                    if (Object.keys(b).length) s.adjectiveNoArticle = b;
+                    else delete s.adjectiveNoArticle;
+                  })}>
+                    <option value="">{c.name}: any</option>
+                    {c.values.map((v) => (
+                      <option key={v.id} value={v.id}>{c.name}: {v.name}</option>
+                    ))}
+                  </select>
+                ))}
+              </div>
+            </Field>
+          ) : null;
+        })()}
         <Field label="Leave out subject pronouns when building" hint="“Regnum tenet” for “he holds the kingdom”. A pronoun joined to another (“he and I”) stays.">
           <select className="input sm" aria-label="Leave out subject pronouns" value={syn.subjectPronouns ?? 'never'} onChange={(e) => edit((s) => void (e.target.value === 'never' ? delete s.subjectPronouns : (s.subjectPronouns = e.target.value as Syntax['subjectPronouns'])))}>
             <option value="never">never</option>

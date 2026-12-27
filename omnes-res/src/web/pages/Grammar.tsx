@@ -531,11 +531,19 @@ function bundleLabelMulti(lang: LanguageDoc, r?: Record<string, string[]>): stri
 /** Pick a word's class by its number of syllables. */
 function AutoClass({ p, pi, g, edit }: { p: GrammarT['partsOfSpeech'][number]; pi: number; g: GrammarT; edit: Edit }) {
   const classes = g.classes.filter((c) => c.posId === p.id);
-  if (!classes.length) return null;
+  const capital = (
+    <label className="row" style={{ gap: 6 }}>
+      <input type="checkbox" aria-label="Always written with a capital" checked={!!p.capital} onChange={(e) => edit((d) => void (e.target.checked ? (d.partsOfSpeech[pi].capital = true) : delete d.partsOfSpeech[pi].capital))} />
+      <span>Always written with a capital</span>
+      <span className="hint">(German nouns: “der Mann”)</span>
+    </label>
+  );
+  if (!classes.length) return capital;
   const auto = p.autoClass ?? [];
   const label = (i: number) => (i === auto.length - 1 ? `${i + 1}${i ? ' or more syllables' : '+ syllables'}` : `${i + 1} syllable${i ? 's' : ''}`);
   return (
     <div className="stack tight">
+      {capital}
       <label className="row" style={{ gap: 6 }}>
         <input
           type="checkbox"

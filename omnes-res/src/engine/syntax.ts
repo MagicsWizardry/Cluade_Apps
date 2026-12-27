@@ -1484,6 +1484,8 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     const ranked = [...pool].sort((x, y) => mismatches(x).length - mismatches(y).length || Number(sideOk(y)) - Number(sideOk(x)) || dist(x) - dist(y));
     // an article goes with the next noun after it ("der Mann hat kein Haus"), past any adjectives
     const artHead = isArticle(syn, a.word) ? [...pool].filter((n) => n.tok > a.tok && !ch.some((x) => x.tok > a.tok && x.tok < n.tok && x.kind !== 'adjective')).sort((x, y) => x.tok - y.tok)[0] : undefined;
+    // "Das ist das Haus": an article with no noun after it is likelier another word ("das" = that)
+    if (isArticle(syn, a.word) && !artHead) penalty += 2;
     const head = absolutes.find((x) => x.p === a)?.n ?? artHead ?? ranked[0];
     if (!head) {
       // with "to be" and no subject said ("Lararo ris!" = be praised!) it's what's said of the one meant
@@ -1795,8 +1797,16 @@ function describeParse(lang: LanguageDoc, toks: { text: string }[], p: Parse): s
   return (parts.join(', ') || 'no links') + ` (${gl})`;
 }
 
-const signature = (p: Parse) =>
-  [...p.roles].map(([t, r]) => `${t}:${r}`).sort().join(',') + '|' + p.links.map((l) => `${l.from}>${l.to}:${l.type}`).sort().join(',') + '|' + p.ch.map((c) => c.entry.key + c.word.id).join(',');
+// (kept per reading: with many equal readings it's asked for again and again)
+const sigCache = new WeakMap<Parse, string>();
+const signature = (p: Parse) => {
+  let s = sigCache.get(p);
+  if (s === undefined) {
+    s = [...p.roles].map(([t, r]) => `${t}:${r}`).sort().join(',') + '|' + p.links.map((l) => `${l.from}>${l.to}:${l.type}`).sort().join(',') + '|' + p.ch.map((c) => c.entry.key + c.word.id).join(',');
+    sigCache.set(p, s);
+  }
+  return s;
+};
 
 /**
  * Check a sentence (or several) against the dictionary, the grammar and the syntax settings.

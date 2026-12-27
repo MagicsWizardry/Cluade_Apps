@@ -638,6 +638,7 @@ export function WordEditor({ word, onBack }: { word: Word; onBack?: () => void }
             </Field>
           )}
           {word.posId === resolveSyntax(lang).posMap.verb && <VerbKinds lang={lang} word={word} edit={edit} />}
+          <WordExtras lang={lang} word={word} edit={edit} />
           <Field label="Written joined to" hint="A clitic like -que (and) or -ne (question) is written onto its neighbour">
             <select className="input" aria-label="Written joined to" value={word.clitic ?? ''} onChange={(e) => edit((w) => void (w.clitic = (e.target.value || undefined) as W['clitic']))}>
               <option value="">nothing (a separate word)</option>
@@ -982,6 +983,66 @@ function VerbKinds({ lang, word, edit }: { lang: LanguageDoc; word: W; edit: (fn
           </label>
         </div>
       </Field>
+    </>
+  );
+}
+
+/** Capitals (names), the ending an article asks of adjectives, and the helper a verb takes where there are two. */
+function WordExtras({ lang, word, edit }: { lang: LanguageDoc; word: W; edit: (fn: (w: W) => void) => void }) {
+  const syn = resolveSyntax(lang);
+  const pos = lang.grammar.partsOfSpeech.find((p) => p.id === word.posId);
+  const adjPos = lang.grammar.partsOfSpeech.find((p) => p.id === syn.posMap.adjective);
+  const adjCats = adjPos ? lang.grammar.categories.filter((c) => adjPos.categoryIds.includes(c.id) && !(pos?.categoryIds ?? []).includes(c.id)) : [];
+  // helper forms that make the same forms as another: the verb picks one
+  const helpers = pos?.helperForms ?? [];
+  const groups = helpers.filter((h, i) => helpers.some((o, j) => j !== i && JSON.stringify(o.when) === JSON.stringify(h.when)));
+  const byWhen = [...new Set(groups.map((h) => JSON.stringify(h.when)))].map((k) => groups.filter((h) => JSON.stringify(h.when) === k));
+  const helperName = (id: string) => {
+    const w = lang.words.find((x) => x.id === id);
+    return w ? w.lemma : id;
+  };
+  return (
+    <>
+      <Field label="Written with a capital" hint={pos?.capital ? `Every ${pos.name.toLowerCase()} is; untick for this word only.` : 'A name: “Marcus”, “Roma”.'}>
+        <label className="row tight">
+          <input type="checkbox" aria-label="Written with a capital" checked={word.capital ?? !!pos?.capital} onChange={(e) => edit((w) => void (e.target.checked === !!pos?.capital ? delete w.capital : (w.capital = e.target.checked)))} /> always
+        </label>
+      </Field>
+      {word.posId === syn.posMap.article && adjCats.length > 0 && (
+        <Field label="Adjectives after it take" hint="“der alte Mann”: after “der” the weak ending. Used when building and checked when reading.">
+          <div className="row tight">
+            {adjCats.map((c) => (
+              <select key={c.id} className="input sm" aria-label={c.name} value={word.adjectiveAfter?.[c.id] ?? ''} onChange={(e) => edit((w) => {
+                const b = { ...(w.adjectiveAfter ?? {}) };
+                if (e.target.value) b[c.id] = e.target.value;
+                else delete b[c.id];
+                if (Object.keys(b).length) w.adjectiveAfter = b;
+                else delete w.adjectiveAfter;
+              })}>
+                <option value="">{c.name}: any</option>
+                {c.values.map((v) => (
+                  <option key={v.id} value={v.id}>{c.name}: {v.name}</option>
+                ))}
+              </select>
+            ))}
+          </div>
+        </Field>
+      )}
+      {byWhen.map((hs) => (
+        <Field key={hs[0].id} label={`Helper for the ${hs[0].name}`} hint="Where two helpers make the same forms (“hat gelesen”, “ist gekommen”). The first is the default.">
+          <select className="input sm" aria-label={`Helper for the ${hs[0].name}`} value={hs.find((h) => word.helperIds?.includes(h.id))?.id ?? ''} onChange={(e) => edit((w) => {
+            const others = (w.helperIds ?? []).filter((id) => !hs.some((h) => h.id === id));
+            const next = e.target.value ? [...others, e.target.value] : others;
+            if (next.length) w.helperIds = next;
+            else delete w.helperIds;
+          })}>
+            <option value="">{helperName(hs[0].helperWordId)} (the default)</option>
+            {hs.slice(1).map((h) => (
+              <option key={h.id} value={h.id}>{helperName(h.helperWordId)} ({h.name})</option>
+            ))}
+          </select>
+        </Field>
+      ))}
     </>
   );
 }

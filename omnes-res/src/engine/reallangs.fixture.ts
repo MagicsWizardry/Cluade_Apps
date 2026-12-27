@@ -499,3 +499,56 @@ export function englishDo(): LanguageDoc {
     ],
   });
 }
+
+// ------------------------------------------------------------------- German
+
+/** German (a little): verb second, articles with case and gender, adjective endings set by the article, nouns with
+ * capitals; "das" is also the relative word that points ("Das ist das Haus"). */
+export function german(): LanguageDoc {
+  const art = (forms: string[]) => forms.flatMap((f, k) => (k < 6 ? [[f, `case=${['nom', 'acc', 'dat'][k % 3]},number=sg,gender=${k < 3 ? 'm' : 'n'}`]] : ['m', 'n'].map((g) => [f, `case=${['nom', 'acc', 'dat'][k % 3]},number=pl,gender=${g}`])) as [string, string][]);
+  const adj = (stem: string) => {
+    const out: [string, string][] = [];
+    const ends: Record<string, string[]> = { weak: ['e', 'en', 'en', 'e', 'e', 'en'], mixed: ['er', 'en', 'en', 'es', 'es', 'en'], strong: ['er', 'en', 'em', 'es', 'es', 'em'] };
+    for (const [e, fs] of Object.entries(ends))
+      fs.forEach((x, k) => out.push([stem + x, `case=${['nom', 'acc', 'dat'][k % 3]},number=sg,gender=${k < 3 ? 'm' : 'n'},ending=${e}`]));
+    for (const e of Object.keys(ends)) for (const c of ['nom', 'acc', 'dat']) for (const g of ['m', 'n']) out.push([stem + (e === 'strong' ? (c === 'dat' ? 'en' : 'e') : 'en'), `case=${c},number=pl,gender=${g},ending=${e}`]);
+    return out;
+  };
+  const verb = (sg: string, pl: string, extra: [string, string][] = []): [string, string][] => [[sg, 'tense=prs,person=3,number=sg'], [pl, 'tense=prs,person=3,number=pl'], ...extra];
+  const L = build({
+    name: 'German',
+    letters: 'abcdefghijklmnopqrstuvwxyzäöüß',
+    cats: [
+      ['case', 'Case', [['nom', 'Nominative', 'NOM'], ['acc', 'Accusative', 'ACC'], ['dat', 'Dative', 'DAT']]],
+      ['number', 'Number', [['sg', 'Singular', 'SG'], ['pl', 'Plural', 'PL']]],
+      ['gender', 'Gender', [['m', 'Masculine', 'M'], ['n', 'Neuter', 'N']]],
+      ['ending', 'Ending', [['weak', 'weak', 'WK'], ['mixed', 'mixed', 'MX'], ['strong', 'strong', 'ST']]],
+      ['tense', 'Tense', [['prs', 'Present', 'PRS']]],
+      ['person', 'Person', [['1', '1st', '1'], ['2', '2nd', '2'], ['3', '3rd', '3']]],
+    ],
+    pos: [
+      { id: 'n', name: 'Noun', abbr: 'n', cats: ['case', 'number', 'gender'], fixed: ['gender'] },
+      { id: 'v', name: 'Verb', abbr: 'v', cats: ['tense', 'person', 'number'] },
+      { id: 'a', name: 'Adjective', abbr: 'adj', cats: ['case', 'number', 'gender', 'ending'] },
+      { id: 'art', name: 'Article', abbr: 'art', cats: ['case', 'number', 'gender'] },
+      { id: 'pr', name: 'Pronoun', abbr: 'pron', cats: ['case', 'number', 'gender'] },
+    ],
+    syntax: { wordOrder: 'SVO', verbSecond: true, adjective: 'before', roleMarking: { subject: { case: 'nom' }, object: { case: 'acc' }, indirect: { case: 'dat' } }, verbAgreesWith: ['person', 'number'], adjectiveNoArticle: { ending: 'strong' } },
+    words: [
+      { id: 'mann', lemma: 'mann', pos: 'n', gloss: 'man', fixed: { gender: 'm' }, kinds: ['person'], forms: nounCells(['nom', 'acc', 'dat'], ['mann', 'mann', 'mann', 'männer', 'männer', 'männern']) },
+      { id: 'kind', lemma: 'kind', pos: 'n', gloss: 'child', fixed: { gender: 'n' }, kinds: ['person'], forms: nounCells(['nom', 'acc', 'dat'], ['kind', 'kind', 'kind', 'kinder', 'kinder', 'kindern']) },
+      { id: 'haus', lemma: 'haus', pos: 'n', gloss: 'house', fixed: { gender: 'n' }, forms: nounCells(['nom', 'acc', 'dat'], ['haus', 'haus', 'haus', 'häuser', 'häuser', 'häusern']) },
+      { id: 'der', lemma: 'der', pos: 'art', gloss: 'the', forms: art(['der', 'den', 'dem', 'das', 'das', 'dem', 'die', 'die', 'den']), extra: { adjectiveAfter: { ending: 'weak' } } },
+      { id: 'ein', lemma: 'ein', pos: 'art', gloss: 'a', forms: art(['ein', 'einen', 'einem', 'ein', 'ein', 'einem']), extra: { adjectiveAfter: { ending: 'mixed' } } },
+      { id: 'der_rel', lemma: 'der', pos: 'pr', gloss: ['who', 'which'], forms: art(['der', 'den', 'dem', 'das', 'das', 'dem', 'die', 'die', 'denen']), extra: { special: 'relative' } },
+      { id: 'alt', lemma: 'alt', pos: 'a', gloss: 'old', forms: adj('alt') },
+      { id: 'kommen', lemma: 'kommen', pos: 'v', gloss: 'come', valency: 'intransitive', forms: verb('kommt', 'kommen') },
+      { id: 'schlafen', lemma: 'schlafen', pos: 'v', gloss: 'sleep', valency: 'intransitive', forms: verb('schläft', 'schlafen') },
+      { id: 'sehen', lemma: 'sehen', pos: 'v', gloss: 'see', valency: 'transitive', forms: verb('sieht', 'sehen') },
+      { id: 'sein', lemma: 'sein', pos: 'v', gloss: 'be', forms: verb('ist', 'sind') },
+    ],
+  });
+  L.grammar.partsOfSpeech.find((p) => p.id === 'n')!.capital = true;
+  L.grammar.syntax!.posMap = { article: 'art' } as never;
+  return L;
+}
