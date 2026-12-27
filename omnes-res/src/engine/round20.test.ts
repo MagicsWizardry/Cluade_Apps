@@ -105,7 +105,7 @@ describe('1.15.0', () => {
       ['Kor, mater es pater es gert.', 'The boy, the mother and the father run.'],
       ['Kor es mater es gert.', 'Both the boy and the mother run.'],
       ['Kor materm es paterm es put.', 'The boy sees both the mother and the father.'],
-      ['Mater es put.', 'The mother sees me.'],
+      ['Mater es put.', 'The mother sees you.'],
     ]) {
       expect(read(T, s)).toBe(e);
       expect(issues(T, s)).toEqual([]);

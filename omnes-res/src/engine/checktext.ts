@@ -2,9 +2,9 @@
 // positions in the input, as UTF-16 offsets (JavaScript string indices).
 
 import { tokenize, glossText, type FormEntry } from './gloss';
-import { checkSentence, type CheckResult, type IssueKind, type SentenceIssue } from './syntax';
-import { englishToConlang, renderWith, settleWithEnglish, type SubjectSaid } from './translate';
-import { primaryGloss } from './morphology';
+import { addressesSomebody, checkSentence, isThing, settlePronouns, type CheckResult, type IssueKind, type SentenceIssue } from './syntax';
+import { englishToConlang, leftOutWords, renderWith, settleWithEnglish, type SubjectSaid } from './translate';
+import { primaryGloss, sentenceContext } from './morphology';
 import { apostropheLetter } from './orthography';
 import type { ID, LanguageDoc } from './types';
 
@@ -28,6 +28,39 @@ export interface TextSentence {
   ambiguities: { clause: number; options: string[]; chosen: number }[];
 }
 
+type Span = { start: number; end: number; text: string };
+
+/**
+ * Speech with more than one sentence in it, told by somebody ("“Do you see it? The girl comes,” the boy said."), is one
+ * sentence with its narration. A quotation standing alone keeps a sentence for each of its own.
+ */
+function joinSpeech(text: string, spans: Span[]): Span[] {
+  if (spans.length < 2 || !/[“”«»„"‘']/.test(text)) return spans;
+  const quotes: { from: number; to: number }[] = [];
+  for (const re of [/“[^”\n]*”/g, /„[^“”\n]*[“”]/g, /«[^»\n]*»/g, /"[^"\n]*"/g, /(^|[\s(—–:])[‘'](?=\p{L})[^\n]*?[.,!?…][’'](?![\p{L}\p{M}])/gu])
+    for (const m of text.matchAll(re)) quotes.push({ from: m.index! + (m[1]?.length ?? 0), to: m.index! + m[0].length });
+  const join = new Set<number>(); // the piece goes on in the next one
+  for (const q of quotes) {
+    const a = spans.findIndex((s) => s.end > q.from);
+    let b = spans.length - 1;
+    while (b > 0 && spans[b].start >= q.to) b--;
+    if (a < 0 || b < a) continue;
+    const told = /\p{L}/u.test(text.slice(spans[a].start, q.from).replace(/“[^”]*”|«[^»]*»|"[^"]*"/g, ''));
+    const goesOn = /^[ \t]*[—–-]?[ \t]*\p{Ll}/u.test(text.slice(q.to)) || /,.$/.test(text.slice(q.from, q.to));
+    if (!told && !goesOn) continue;
+    for (let k = a; k < b; k++) join.add(k);
+    if (goesOn && spans[b].end <= q.to && spans[b + 1] && !text.slice(spans[b].end, spans[b + 1].start).includes('\n')) join.add(b);
+  }
+  const out: Span[] = [];
+  spans.forEach((s, k) => {
+    if (k && join.has(k - 1)) {
+      const last = out[out.length - 1];
+      out[out.length - 1] = { start: last.start, end: s.end, text: text.slice(last.start, s.end) };
+    } else out.push(s);
+  });
+  return out;
+}
+
 /** Sentences of a text with their offsets: up to and including the closing punctuation, or a line end. */
 export function splitSentences(text: string): { start: number; end: number; text: string }[] {
   const out: { start: number; end: number; text: string }[] = [];
@@ -45,7 +78,7 @@ export function splitSentences(text: string): { start: number; end: number; text
     if (/\p{L}/u.test(body)) out.push({ start: m.index + lead, end: m.index + lead + body.length, text: body });
     if (re.lastIndex >= text.length) break;
   }
-  return out;
+  return joinSpeech(text, out);
 }
 
 /**
@@ -87,7 +120,7 @@ export function checkText(lang: LanguageDoc, text: string, choices: Record<numbe
 
 /** For each word: is it a form of a word in the language, and of which? Case doesn't matter. */
 export function knownWords(lang: LanguageDoc, words: string[]): { word: string; known: boolean; lemmas: { id: ID; gloss: string }[] }[] {
-  const byId = new Map(lang.words.map((w) => [w.id, w]));
+  const byId = sentenceContext(lang).byId;
   return words.map((word) => {
     const look = (w: string) => glossText(lang, w).find((t) => t.text)?.readings ?? [];
     const readings = look(word).length ? look(word) : look(word.toLowerCase());
@@ -105,14 +138,14 @@ export function knownWords(lang: LanguageDoc, words: string[]): { word: string; 
 /** Sentences with where they sit in the text, so one can be replaced in place. */
 export function sentenceSpans(s: string): { start: number; end: number; text: string }[] {
   const out: { start: number; end: number; text: string }[] = [];
-  for (const m of s.matchAll(/[^.!?…\n]+[.!?…]*["”’)]*/g)) {
+  for (const m of s.matchAll(/[^.!?…\n]+[.!?…]*["”’'»)]*/g)) {
     const raw = m[0];
     const lead = raw.length - raw.trimStart().length;
     const t = raw.trim();
     if (!/\p{L}/u.test(t)) continue;
     out.push({ start: m.index! + lead, end: m.index! + lead + t.length, text: t });
   }
-  return out;
+  return joinSpeech(s, out);
 }
 
 const kept = new WeakMap<LanguageDoc, Map<string, unknown>>();
@@ -138,6 +171,8 @@ export interface PassageSentence {
   result: CheckResult;
   /** the checker's reading in English */
   rendered: string;
+  /** words of the sentence that reading says nothing of */
+  leftOut: string[];
 }
 
 /** Picks of readings for one sentence: −(token + 1) → reading, clause → option. */
@@ -149,16 +184,20 @@ export function checkPassage(lang: LanguageDoc, body: string, translation: strin
   const es = sentenceSpans(translation);
   const paired = cs.length === es.length;
   let before: { key: string; result: CheckResult; end: number; subject?: SubjectSaid; prev?: { key: string; result: CheckResult } } | undefined;
+  // somebody has been spoken to in this paragraph
+  let addressed = false;
   return cs.map((c, i) => {
     const english = paired ? es[i] : undefined;
     const own = picks[c.text];
     const key = JSON.stringify([c.text, english?.text ?? null, own ?? null]);
-    const result = keep(lang, 'c' + key, () => checkSentence(lang, c.text, english ? settleWithEnglish(lang, c.text, english.text, own) : own));
+    const read = keep(lang, 'c' + key, () => checkSentence(lang, c.text, english ? settleWithEnglish(lang, c.text, english.text, own) : own));
     // a new line is a new paragraph: nothing carries over
     const prev = before && !body.slice(before.end, c.start).includes('\n') ? before : undefined;
-    const { text: rendered, subject } = keep(lang, `r${key}\n${prev?.key ?? ''}\n${prev?.prev?.key ?? ''}\n${JSON.stringify(prev?.subject ?? null)}`, () => renderWith(lang, result, prev && { ...prev.result, before: prev.prev?.result, subject: prev.subject ?? null }));
+    if (prev) { addressed ||= addressesSomebody(lang, prev.result); } else addressed = false;
+    const result = english || !prev ? read : keep(lang, `p${key}\n${addressed}\n${prev.key}`, () => settlePronouns(lang, read, { addressed, thing: prev.result.tokens.some((t) => isThing(lang, t)) }, own));
+    const { text: rendered, subject } = keep(lang, `r${key}\n${addressed}\n${prev?.key ?? ''}\n${prev?.prev?.key ?? ''}\n${JSON.stringify(prev?.subject ?? null)}`, () => renderWith(lang, result, prev && { ...prev.result, before: prev.prev?.result, subject: prev.subject ?? null }));
     before = { key, subject, result, end: c.end, prev: prev && { key: prev.key, result: prev.result } };
-    return { ...c, conlang: c.text, english, result, rendered };
+    return { ...c, conlang: c.text, english, result, rendered, leftOut: leftOutWords(lang, result, rendered).map((k) => result.tokens[k].text) };
   });
 }
 

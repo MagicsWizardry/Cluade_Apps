@@ -12,6 +12,7 @@ export interface EnglishPair {
   conlang: string;
   english?: { start: number; end: number; text: string };
   rendered: string;
+  leftOut: string[];
   issues: EnglishIssue[];
 }
 
@@ -29,7 +30,7 @@ export function usePassage(text: Text, ms = 300): PassageSentence[] {
 export function useEnglishPairs(text: Text): EnglishPair[] {
   const lang = useEngineLang();
   const passage = usePassage(text);
-  return useMemo(() => passage.map((p) => ({ conlang: p.conlang, english: p.english, rendered: p.rendered, issues: p.english ? checkEnglish(lang, p.result, p.english.text) : [] })), [lang, passage]);
+  return useMemo(() => passage.map((p) => ({ conlang: p.conlang, english: p.english, rendered: p.rendered, leftOut: p.leftOut, issues: p.english ? checkEnglish(lang, p.result, p.english.text) : [] })), [lang, passage]);
 }
 
 /** The free-translation field with the checker's reading faded in, and the conlang suggested from English. */
@@ -71,6 +72,13 @@ export function TranslationField({ text, edit }: { text: Text; edit: Edit }) {
             </button>
           ) : null,
         )}
+      {pairs.map((p, i) =>
+        p.leftOut.length ? (
+          <span key={'left' + i} className="hint">
+            The reading “{p.rendered}” leaves out: {p.leftOut.map((w, k) => <span key={k}>{k ? ', ' : ''}<b className="lang">{w}</b></span>)}.
+          </span>
+        ) : null,
+      )}
     </div>
   );
 }

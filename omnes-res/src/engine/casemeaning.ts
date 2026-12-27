@@ -39,12 +39,29 @@ const MEANS_GUESS: [RegExp, EnglishMeans][] = [
   [/^(SUP|SUPL|SPRL)$|^superlative/i, 'superlative'],
 ];
 
-/** A case value's English preposition: the author's setting, else a guess from its name. */
-export function casePrep(c: Category, valueId: ID): string | undefined {
+// what else a case usually says, for building only when the author has set nothing ("for the girl": the dative)
+const CASE_ALSO: Record<string, string[]> = { DAT: ['for'], LOC: ['at'], INS: ['by'] };
+
+/** A case value's English prepositions, the usual one first: the author's setting ("to; for"), else a guess from its name. */
+export function casePreps(c: Category, valueId: ID): string[] {
   const v = c.values.find((x) => x.id === valueId);
-  if (!v) return undefined;
-  if (v.english?.prep !== undefined) return v.english.prep || undefined;
-  return CASE_GUESS.find(([re]) => re.test(v.abbr) || re.test(v.name))?.[1];
+  if (!v) return [];
+  if (v.english?.prep !== undefined) return splitPreps(v.english.prep);
+  const g = guessCasePrep(v.abbr, v.name);
+  return g ? [g] : [];
+}
+
+export const splitPreps = (s: string) => [...new Set(s.split(/[;,/]/).map((x) => x.trim().toLowerCase()).filter(Boolean))];
+
+/** A case value's usual English preposition. */
+export const casePrep = (c: Category, valueId: ID): string | undefined => casePreps(c, valueId)[0];
+
+/** Whether a case with no English set can say this preposition too, from its name. */
+export function caseMayMean(c: Category, valueId: ID, prep: string): boolean {
+  const v = c.values.find((x) => x.id === valueId);
+  if (!v || v.english?.prep !== undefined) return false;
+  const k = /^dat(ive)?$/i.test(v.abbr) || /^dative/i.test(v.name) ? 'DAT' : /^LOC$/i.test(v.abbr) || /^locative/i.test(v.name) ? 'LOC' : /^INS(TR?)?$/i.test(v.abbr) || /^instrumental/i.test(v.name) ? 'INS' : '';
+  return !!CASE_ALSO[k]?.includes(prep);
 }
 
 // (asked for thousands of times while a sentence is read)
@@ -60,5 +77,23 @@ export function valueMeans(c: Category, valueId: ID): EnglishMeans | undefined {
   return meansGuessed.get(k);
 }
 
+/** Every English meaning of a verb value, the usual one first. */
+export function valueMeansAll(c: Category, valueId: ID): EnglishMeans[] {
+  const m = valueMeans(c, valueId);
+  const also = c.values.find((x) => x.id === valueId)?.english?.also ?? [];
+  return m ? [m, ...also.filter((x) => x !== m)] : [];
+}
+
 export const guessCasePrep = (abbr: string, name: string) => CASE_GUESS.find(([re]) => re.test(abbr) || re.test(name))?.[1];
 export const guessMeans = (abbr: string, name: string) => MEANS_GUESS.find(([re]) => re.test(abbr) || re.test(name))?.[1];
+
+/** Whether a category value is masculine, feminine or neuter, by its abbreviation or name (not "First"). */
+export function genderOf(c: Category, vid: ID): 'm' | 'f' | 'n' | undefined {
+  const v = c.values.find((x) => x.id === vid);
+  if (!v) return undefined;
+  const a = v.abbr.toUpperCase();
+  if (a === 'M' || a === 'MASC' || /^masc/i.test(v.name)) return 'm';
+  if (a === 'F' || a === 'FEM' || /^fem/i.test(v.name)) return 'f';
+  if (a === 'N' || a === 'NEUT' || /^neut/i.test(v.name)) return 'n';
+  return undefined;
+}

@@ -17,8 +17,9 @@ describe('pronouns', () => {
     expect(checkSentence(L, 'e es put.').issues.some((i) => /agree/.test(i.message))).toBe(true);
   });
   it('read as I, me, he, she …', () => {
-    expect(en('kor es put.')).toBe('The boy sees me.');
-    expect(en('is es put.')).toBe('He sees me.');
+    // ("es" = me, you or it: "you", unless a thing was just mentioned)
+    expect(en('kor es put.')).toBe('The boy sees you.');
+    expect(en('is es put.')).toBe('He sees you.');
     expect(en('e korm puo.')).toBe('I see the boy.');
   });
   it('are built from English, and never dropped', () => {
@@ -48,10 +49,10 @@ describe('words that are a joiner and something else', () => {
 describe('saying when a word could mean something else', () => {
   it('lists the other meanings in English, and keeps the author’s pick', () => {
     const r = checkSentence(L, 'kor es put.');
-    expect(alternativeEnglish(L, r, 1).map((a) => a.text)).toEqual(expect.arrayContaining(['you', 'it']));
-    expect(alternativeEnglish(L, r, 1).map((a) => a.text)).not.toContain('me');
-    const you = alternativeEnglish(L, r, 1).find((a) => a.text === 'you')!;
-    expect(en('kor es put.', { [-2]: you.reading })).toBe('The boy sees you.');
+    expect(alternativeEnglish(L, r, 1).map((a) => a.text)).toEqual(expect.arrayContaining(['me', 'it']));
+    expect(alternativeEnglish(L, r, 1).map((a) => a.text)).not.toContain('you');
+    const me = alternativeEnglish(L, r, 1).find((a) => a.text === 'me')!;
+    expect(en('kor es put.', { [-2]: me.reading })).toBe('The boy sees me.');
   });
 });
 
@@ -108,7 +109,7 @@ describe('two different words with the same form', () => {
   it('are settled by the sentence’s own English', () => {
     const ch = settleWithEnglish(B, 'kor balm put.', 'The boy sees the queen.');
     expect(renderEnglish(B, checkSentence(B, 'kor balm put.', ch))).toBe('The boy sees the queen.');
-    expect(settleWithEnglish(B, 'kor es put.', 'The boy sees me.')).toEqual({});
+    expect(settleWithEnglish(B, 'kor es put.', 'The boy sees you.')).toEqual({});
     expect(corpusLines(B, { body: 'Kor balm put.', translation: 'The boy sees the queen.' })[0].wordIds).toContain('bal2');
   });
 });

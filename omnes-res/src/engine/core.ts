@@ -54,8 +54,22 @@ export function inventory(lang: Pick<LanguageDoc, 'phonology'>): Inventory {
   return inv;
 }
 
+const segmented = new WeakMap<Inventory, Map<string, string[]>>();
+
 /** Split an IPA string into segments: longest inventory match, else one char plus modifiers. */
 export function segment(ipa: string, inv: Inventory): string[] {
+  // (the same stems and endings are split again for every form)
+  let had = segmented.get(inv);
+  if (!had) segmented.set(inv, (had = new Map()));
+  let out = had.get(ipa);
+  if (!out) {
+    if (had.size > 5000) had.clear();
+    had.set(ipa, (out = splitSounds(ipa, inv)));
+  }
+  return out.slice();
+}
+
+function splitSounds(ipa: string, inv: Inventory): string[] {
   const s = ipa.normalize('NFC');
   const out: string[] = [];
   let i = 0;

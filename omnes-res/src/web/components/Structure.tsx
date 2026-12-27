@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { Draft } from 'immer';
 import {
-  alternativeEnglish, formEnglish, guessSyntax, resolveSyntax, type CheckResult, type ClauseRole, type LanguageDoc, type ParseLink, type Syntax, type TokenRole, type UnderlineStyle,
+  alternativeEnglish, englishSenses, formEnglish, guessSyntax, resolveSyntax, type CheckResult, type ClauseRole, type LanguageDoc, type ParseLink, type Syntax, type TokenRole, type UnderlineStyle,
 } from '../../engine';
 import { update } from '../store';
 
@@ -47,6 +47,8 @@ const LINK_LABEL: Record<ParseLink['type'], string> = {
   auxiliary: 'aux',
   agent: 'by',
   time: 'when',
+  beside: 'says more of',
+  headless: 'object',
 };
 
 export const editSyntax = (fn: (s: Draft<Syntax>) => void, key?: string) =>
@@ -177,9 +179,11 @@ export function StructureView({ lang, result, onChoose, compact }: { lang: Langu
       ))}
       {!compact &&
         words.map(({ t, i }) => {
-          const alts = alternativeEnglish(lang, result, i);
+          // (the other meanings its author gave the form, then the other forms it could be)
+          const senses = englishSenses(lang, result, i);
+          const alts = [...senses.filter((x) => !x.chosen).map((x) => ({ text: x.text, reading: x.pick })), ...alternativeEnglish(lang, result, i)];
           if (!alts.length) return null;
-          const mine = englishOf(lang, result, i);
+          const mine = senses.find((x) => x.chosen)?.text ?? englishOf(lang, result, i);
           return (
             <div key={'alt' + i} className="ambiguity small row" style={{ gap: 6, alignItems: 'baseline' }}>
               <span>

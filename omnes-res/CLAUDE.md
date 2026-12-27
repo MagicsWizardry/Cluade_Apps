@@ -127,6 +127,21 @@ Quick probes: write a throwaway `src/engine/zz.test.ts` that builds a fixture, c
   around a sentence, and never when a sound is spelled with an apostrophe (`apostropheLetter`).
 - **"Gallia est omnis divisa"** (`ptcpPredicate`): "to be" and a participle apart are "is divided", never "has been".
 - **"Hastens to …"** (`TAKES_INF`): hasten, begin, dare and the like take an infinitive with no setting.
+- **Several meanings of one value** (`CategoryValue.english`: `prep` "to; for", `also`): `casePreps` / `valueMeansAll` list them, `englishSenses` says
+  what a token can mean here, and `settleWithEnglish` / `settleSenses` pick by the English beside it. A pick is `choices[−(token + 1)] = reading + 1000 × meaning`
+  (`CheckedToken.sense`). The same number also picks "needs to" for `needsAsMust`, and "the girl in the house" (`placeOf`), which come after the author's own meanings.
+- **"es" = me / you / it** (`settlePronouns`): only when the readings tie; `checkPassage` carries `addressed` through a paragraph and `thing` from the sentence before. With no English
+  beside it, the default is "you". Gender never decides between "me" and "you".
+- **Speech** (`joinSpeech` in checktext.ts): sentences inside marks are joined to their narration when it is attached (a comma before the last mark, or a small letter after it).
+  In the checker each sentence of the quotation is a clause with `end`.
+- **No noun** (`headless`, `standsAlone`, `looseInf`): "who comes is good", "omnia bona sunt", "to sing is good". An adjective takes the role its case gives it only when nothing else has it.
+- **Noun beside noun** (`beside` links): "the man, a king", "Lucius Brutus". `nouns` leaves the second one out; `allNouns` is what adjectives look through.
+- **"Like"** (`likeAt`): a joining word for like / as beside a noun in the subject's case is read as a preposition, but never when it starts its piece ("ut hoc spectes").
+- **Two places** (`ppPair`): not when "to be" is written like the postposition and a verb there takes an infinitive ("said that the girl was good and the boy was great").
+- **Lent verbs**: "then", "therefore" and the like beside a noun don't make it a clause with its verb left out.
+- **Adverbs of adjectives** (`LemmaContext.adverbs`, id "word~adv"): never stored; look words up with `sentenceContext(lang).byId`, not `lang.words`, or they aren't found.
+- **Left-out words** (`leftOutWords`) compares the words of the English with the meanings of each token, not with what the renderer marked as used.
+- Forms are kept per word (`keptWords`): a change to one word redoes only that word. The key is the grammar without its syntax settings and English meanings; add to it anything new that changes a form.
 - Speed: `sentenceContext` keeps the index of forms for as long as the language is the same object, and `once` what the
   readings of a sentence share. The app reads sentences through `useEngineLang()`, which stays the same object while a text
   is typed, and `checkPassage` / `buildPassage` (checktext.ts), which keep each sentence. Never give the checker `useLang()` on
@@ -134,7 +149,7 @@ Quick probes: write a throwaway `src/engine/zz.test.ts` that builds a fixture, c
 
 ## Settings each language can have (where to find them)
 
-Grammar → parts of speech: categories, fixed categories, switch-offs, form gaps, class by syllables,
+Grammar → parts of speech: categories, fixed categories, switch-offs, form gaps, class by syllables, adverbs made from adjectives,
 "Always written with a capital", participles, helper forms (participle or infinitive + helper word).
 Syntax: word order (+ strength), adjective/genitive/adposition side, role marking (cases), verb agreement, noun
 agreement, negation, questions (invert / particle), comparison, passive agent, absolutes, relative clauses,
@@ -146,7 +161,7 @@ helper per verb, tags (incl. "Don't use when translating"). Phonology: start-of-
 
 ## Testing
 
-- `src/engine/*.test.ts`: `round12`…`round22` are per version; fixtures: `telesbig.fixture.ts` (the next one with more words), `teleslive.fixture.ts` (a Teles-like
+- `src/engine/*.test.ts`: `round12`…`round23` are per version; fixtures: `telesbig.fixture.ts` (the next one with more words), `teleslive.fixture.ts` (a Teles-like
   conlang: kor boy, mater mother, pater father, dom house, ato and, case endings -m / -p), `latin.fixture.ts`,
   `reallangs.fixture.ts` (`latin`, `latinCases`, `russian`, `welsh`, `english`, `englishDo`, `german`).
 - On every change: run the whole suite, and probe the same sentence in the Teles-like fixture **and** a real
@@ -158,6 +173,9 @@ helper per verb, tags (incl. "Don't use when translating"). Phonology: start-of-
 
 ## Known still wrong (by pattern)
 
+- Planned for 1.19.0: "can run and to sing"; could / must / might have run; "as if", "no matter how"; "hoped she would come", "never had the boy sung", "ran all night",
+  "came home, which was good", "has been running"; "he'd", "the boy's good"; "Dixit illi", "et venit et vidit", a colon, "ex quo intellego", "quam magnus est!"; "mecum", "domi", "milites ruere".
+- "Paratus est pugnare" pairs as a passive verb; "The boy did not" reads "does not", with no tense to go by; "openus" in the fixture is both "each other" and "whom".
 - "Arae dulae pene rin" (this/that first, noun, adjective, "to be") reads "That house is good", though the builder makes the
   same order for "That is a good house". The owner chose to leave it. "Dulae erae rin" stays "This house is".
 - "Would" after "that" / "because" is listed as missing when the language has no conditional, and so is "would" / "will" in

@@ -2,7 +2,7 @@
 import { undoInitialChanges } from './morphology';
 import { usableFirst } from './tags';
 import { inventory, segment } from './core';
-import { lemmaContext, Morpheme, paradigm, effectiveLemma, primaryGloss, bundleLabel, formKeyLabel, PTCP } from './morphology';
+import { lemmaContext, Morpheme, paradigmBundles, paradigmCell, saidWithHelper, keptWords, effectiveLemma, primaryGloss, bundleLabel, formKeyLabel, PTCP, type KeptWord, type LemmaContext } from './morphology';
 import { apostropheLetter, read, spell } from './orthography';
 import type { Bundle, LanguageDoc, Word } from './types';
 
@@ -17,50 +17,75 @@ export interface FormEntry {
 }
 
 export interface FormIndex {
-  byIpa: Map<string, FormEntry[]>;
-  /** fold(spelling) → entries, for loose matching */
+  /** every reading of a form, by its sounds */
+  byIpa: { get(ipa: string): FormEntry[] | undefined };
   count: number;
 }
 
 const idxCache = new WeakMap<LanguageDoc, FormIndex>();
+/** more forms than any word has */
+const CELLS = 1_000_000;
+
+/** A word's forms for the index, by the place of each in its table. */
+function indexedForms(lang: LanguageDoc, w: Word, ctx: LemmaContext): NonNullable<KeptWord['forms']> {
+  const out: NonNullable<KeptWord['forms']> = { ipa: [], cell: [], gapIpa: [], gapCell: [] };
+  const lemma = effectiveLemma(w, ctx);
+  let hasLemma = false;
+  // an adverb made from an adjective has one form
+  if (w.adverbOf) return { ...out, ipa: [lemma], cell: [-1] };
+  paradigmBundles(lang, w, ctx).forEach((b, i) => {
+    const { form } = paradigmCell(lang, w, b, ctx);
+    if (form.ipa === lemma) hasLemma = true;
+    // two-word forms ("amatus est") are read from their two words, not as one
+    if (saidWithHelper(lang, w, b, ctx)) return;
+    if (form.missing) {
+      // Forms that don't exist are still recognised (so the checker can say so), after every real reading.
+      if (form.gap && form.regular) { out.gapIpa.push(form.regular); out.gapCell.push(i); }
+      return;
+    }
+    for (const x of new Set([form.ipa, ...(form.alternatives ?? [])])) { out.ipa.push(x); out.cell.push(i); }
+  });
+  if (!w.participleOf && !hasLemma) { out.ipa.push(lemma); out.cell.push(-1); }
+  return out;
+}
 
 export function formIndex(lang: LanguageDoc): FormIndex {
   const hit = idxCache.get(lang);
   if (hit) return hit;
   const ctx = lemmaContext(lang);
-  const inv = ctx.inv;
-  const byIpa = new Map<string, FormEntry[]>();
-  let count = 0;
-  const add = (e: FormEntry) => {
-    const k = e.ipa;
-    const list = byIpa.get(k);
-    if (list) {
-      if (!list.some((x) => x.wordId === e.wordId && x.key === e.key)) list.push(e);
-    } else byIpa.set(k, [e]);
-    count++;
-  };
-  // Forms that don't exist are still recognised (so the checker can say so), after every real reading.
-  const gaps: FormEntry[] = [];
+  const kept = keptWords(lang);
   // Participles ("verbId~participleId") are indexed with their own forms, as forms of their verb.
   // words kept out of translation (an archaic double) come after the others, so their reading is offered second
-  for (const w of usableFirst(lang, [...lang.words, ...ctx.participles])) {
-    const lemma = effectiveLemma(w, ctx);
-    const cells = paradigm(lang, w, ctx);
-    for (const c of cells) {
-      // two-word forms ("amatus est") are read from their two words, not as one
-      if (c.helper) continue;
-      if (c.form.missing) {
-        if (c.form.gap && c.form.regular) gaps.push({ wordId: w.id, ipa: c.form.regular, bundle: c.bundle, key: c.key, morphemes: c.form.morphemes, gap: c.form.gap });
-        continue;
-      }
-      add({ wordId: w.id, ipa: c.form.ipa, bundle: c.bundle, key: c.key, morphemes: c.form.morphemes });
-      for (const alt of c.form.alternatives ?? []) add({ wordId: w.id, ipa: alt, bundle: c.bundle, key: c.key, morphemes: c.form.morphemes });
-    }
-    if (!w.participleOf && !cells.some((c) => c.form.ipa === lemma))
-      add({ wordId: w.id, ipa: lemma, bundle: null, key: '', morphemes: [{ segs: segment(lemma, inv), gloss: primaryGloss(w), kind: 'stem' }] });
-  }
-  for (const g of gaps) add(g);
-  const ix = { byIpa, count };
+  const words = usableFirst(lang, [...lang.words, ...ctx.participles, ...ctx.adverbs]);
+  // each form as a number, word × CELLS + cell, below zero for a gap: a language has tens of thousands of them, and a text uses a few
+  const at = new Map<string, number | number[]>();
+  let count = 0;
+  const add = (ipa: string, ref: number) => {
+    const had = at.get(ipa);
+    if (had === undefined) at.set(ipa, ref);
+    else if (typeof had === 'number') at.set(ipa, [had, ref]);
+    else had.push(ref);
+    count++;
+  };
+  const forms = words.map((w) => (kept.of(w, effectiveLemma(w, ctx)).forms ??= indexedForms(lang, w, ctx)));
+  forms.forEach((f, wi) => f.ipa.forEach((x, k) => add(x, wi * CELLS + f.cell[k] + 1)));
+  forms.forEach((f, wi) => f.gapIpa.forEach((x, k) => add(x, -(wi * CELLS + f.gapCell[k] + 1))));
+  kept.trim();
+  const entry = (ipa: string, ref: number): FormEntry => {
+    const w = words[Math.floor(Math.abs(ref) / CELLS)], cell = (Math.abs(ref) % CELLS) - 1;
+    if (cell < 0) return { wordId: w.id, ipa, bundle: null, key: '', morphemes: [{ segs: segment(ipa, ctx.inv), gloss: primaryGloss(w), kind: 'stem' }] };
+    const c = paradigmCell(lang, w, paradigmBundles(lang, w, ctx)[cell], ctx);
+    return { wordId: w.id, ipa, bundle: c.bundle, key: c.key, morphemes: c.form.morphemes, ...(ref < 0 ? { gap: c.form.gap } : {}) };
+  };
+  const made = new Map<string, FormEntry[]>();
+  const get = (ipa: string) => {
+    const refs = at.get(ipa);
+    if (refs === undefined) return undefined;
+    let list = made.get(ipa);
+    if (!list) made.set(ipa, (list = (typeof refs === 'number' ? [refs] : refs).map((r) => entry(ipa, r))));
+    return list;
+  };
+  const ix = { byIpa: { get }, count };
   idxCache.set(lang, ix);
   return ix;
 }
@@ -83,11 +108,14 @@ export function tokenize(text: string, letters = false): { word: string; trail: 
   const marks = new Set<number>();
   if (!letters)
     for (const m of text.matchAll(/(^|[^\p{L}\p{M}])‘(?=[\p{L}\p{M}])[^‘]*?(?:[.,!?…]’(?![\p{L}\p{M}])|\s[\p{L}\p{M}'\-]+’(?=[.,!?;:]))/gu)) marks.add(m.index! + m[1].length).add(m.index! + m[0].length - 1);
-  const src = [...marks].reduce((s, k) => s.slice(0, k) + (s[k] === '‘' ? '\u0001' : '\u0002') + s.slice(k + 1), text);
+  // ('Go,' he said: the same with straight ones, only with a mark before the last)
+  if (!letters)
+    for (const m of text.matchAll(/(^|[^\p{L}\p{M}])'(?=[\p{L}\p{M}])[^\n]*?[.,!?…]'(?![\p{L}\p{M}])/gu)) marks.add(m.index! + m[1].length).add(m.index! + m[0].length - 1);
+  const src = [...marks].reduce((s, k) => s.slice(0, k) + (s[k] === '‘' ? '\u0001' : s[k] === '’' ? '\u0002' : '\u0003') + s.slice(k + 1), text);
   // (an apostrophe or a hyphen on its own is no word)
   const re = /(['’ʼʻ‘\-]*[\p{L}\p{M}][\p{L}\p{M}'’ʼʻ‘\-]*)((?:(?!['’ʼʻ‘\-]*[\p{L}\p{M}])[^])*)/gu;
   const lead = src.match(/^(?:(?!['’ʼʻ‘\-]*[\p{L}\p{M}])[^])*/u)?.[0] ?? '';
-  const back = (x: string) => x.replace(/\u0001/g, '‘').replace(/\u0002/g, '’');
+  const back = (x: string) => x.replace(/\u0001/g, '‘').replace(/\u0002/g, '’').replace(/\u0003/g, "'");
   if (lead) out.push({ word: '', trail: back(lead) });
   let m: RegExpExecArray | null;
   while ((m = re.exec(src))) out.push({ word: m[1], trail: back(m[2]) });

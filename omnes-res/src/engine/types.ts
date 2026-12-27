@@ -79,8 +79,11 @@ export interface CategoryValue {
   name: string;
   /** Leipzig-style gloss abbreviation, e.g. ACC, PL. */
   abbr: string;
-  /** What it means in English: a case's preposition ("in", "to"), or a verb form's meaning. Missing: guessed from the name. */
-  english?: { prep?: string; means?: EnglishMeans };
+  /**
+   * What it means in English: a case's preposition ("in", "to"; several as "to; for", the usual one first), or a verb
+   * form's meaning, with others it can have in `also` ("was running", also "used to run"). Missing: guessed from the name.
+   */
+  english?: { prep?: string; means?: EnglishMeans; also?: EnglishMeans[] };
 }
 
 /** What a verb form means in English. */
@@ -90,6 +93,7 @@ export type EnglishMeans =
   | 'past'
   | 'future'
   | 'imperfect'
+  | 'habitual'
   | 'progressive'
   | 'perfect'
   | 'pluperfect'
@@ -137,6 +141,9 @@ export interface PartOfSpeech {
   layout?: Record<ID, LayoutPlace>;
   /** Forms tables: add the inflection class to each table's title ("Indicative · Active · 2nd conjugation") */
   layoutClassInTitle?: boolean;
+  /** Adjectives: an ending that makes an adverb of each one ("quick" → "quickly"), in the place of the endings that agree
+   * with a noun. With a comparative ending set, "more quickly" and "most quickly" are made the same way. */
+  adverbs?: { op: Operation };
   /** Verbs: participles, part of each verb and declined like an adjective. */
   participles?: ParticipleDef[];
   /** Forms made of two words: a participle and a helper word (Latin "amatus est"). */
@@ -509,6 +516,8 @@ export interface Word {
   origin: WordOrigin;
   /** Only on the participles the app makes from verbs (never stored): which verb and participle. */
   participleOf?: { verbId: ID; participleId: ID };
+  /** Only on the adverbs the app makes from adjectives (never stored): which adjective, and in which degree. */
+  adverbOf?: { adjectiveId: ID; degree?: 'comparative' | 'superlative' };
   /** passive forms with active meaning; semi-deponent: only in these tense values */
   deponent?: boolean | { tense: ID; values: ID[] };
   /** no subject: only the 3rd person singular ("it rains") */

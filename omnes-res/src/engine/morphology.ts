@@ -108,9 +108,9 @@ export function bundleLabel(lang: LanguageDoc, b: Bundle, style: 'abbr' | 'name'
 }
 
 function whenMatches(rule: InflectionRule, b: Bundle): boolean {
-  for (const [cat, vals] of Object.entries(rule.when)) {
-    if (!vals || vals.length === 0) continue;
-    if (!vals.includes(b[cat])) return false;
+  for (const cat in rule.when) {
+    const vals = rule.when[cat];
+    if (vals && vals.length && !vals.includes(b[cat])) return false;
   }
   return true;
 }
@@ -333,21 +333,159 @@ export interface LemmaContext {
   inv: Inventory;
   /** the participles of every verb, as adjective-like words */
   participles: Word[];
+  /** the adverbs made from adjectives ("quickly", "more quickly"), when the part of speech has an ending for them */
+  adverbs: Word[];
   /** how many words the language had (see sentenceContext) */
   words?: number;
+  /** what all forms of a word share, worked out once */
+  facts: WeakMap<Word, WordFacts>;
+}
+
+interface WordFacts {
+  lemma: string;
+  cls?: InflectionClass;
+  pos?: PartOfSpeech;
+  fixed: Bundle;
+  vowel?: string;
+  /** irregular forms stored under an older, fuller key (see olderOverrides) */
+  older?: Map<string, string>;
+}
+
+function wordFacts(lang: LanguageDoc, w: Word, c: LemmaContext): WordFacts {
+  let f = c.facts.get(w);
+  if (!f) {
+    const lemma = effectiveLemma(w, c);
+    const pos = posOfWord(lang, w);
+    f = { lemma, cls: wordClass(lang, w, c.inv), pos, fixed: fixedValues(lang, w, c), vowel: baseVowel(lemma, c.inv) };
+    if (pos?.switchOffs?.length && Object.keys(w.overrides ?? {}).length) f.older = olderOverrides(lang, w, pos, f.fixed);
+    c.facts.set(w, f);
+  }
+  return f;
 }
 
 export function lemmaContext(lang: LanguageDoc): LemmaContext {
-  const ctx: LemmaContext = { lang, byId: new Map(lang.words.map((w) => [w.id, w])), memo: new Map(), inv: inventory(lang), participles: [] };
-  if (lang.grammar.partsOfSpeech.some((p) => p.participles?.length))
-    for (const w of lang.words)
-      for (const d of posOfWord(lang, w)?.participles ?? []) {
-        const pw = participleWord(lang, w, d, ctx);
-        if (!pw) continue;
+  const ctx: LemmaContext = { lang, byId: new Map(lang.words.map((w) => [w.id, w])), memo: new Map(), inv: inventory(lang), participles: [], adverbs: [], facts: new WeakMap() };
+  if (lang.grammar.partsOfSpeech.some((p) => p.participles?.length)) {
+    const kept = keptWords(lang);
+    for (const w of lang.words) {
+      const defs = posOfWord(lang, w)?.participles;
+      if (!defs?.length) continue;
+      const k = kept.of(w, effectiveLemma(w, ctx));
+      k.participles ??= defs.map((d) => participleWord(lang, w, d, ctx)).filter((x): x is Word => !!x);
+      for (const pw of k.participles) {
         ctx.byId.set(pw.id, pw);
         ctx.participles.push(pw);
       }
+    }
+  }
+  const makes = new Set(lang.grammar.partsOfSpeech.filter((p) => p.adverbs?.op).map((p) => p.id));
+  const advPos = makes.size ? (lang.grammar.syntax?.posMap?.adverb ?? lang.grammar.partsOfSpeech.find((p) => /^adverb/i.test(p.name))?.id) : undefined;
+  if (advPos) {
+    const cmp = lang.grammar.syntax?.comparison?.degree;
+    const degCat = cmp && lang.grammar.categories.find((c) => c.id in cmp);
+    const best = degCat?.values.find((v) => /^super|^elative/i.test(v.name) || /^SUP/i.test(v.abbr));
+    const key = JSON.stringify([advPos, cmp ?? null, best?.id ?? null]);
+    const kept = keptWords(lang);
+    for (const w of lang.words) {
+      if (!makes.has(w.posId)) continue;
+      const k = kept.of(w, effectiveLemma(w, ctx));
+      if (k.adverbs?.key !== key) k.adverbs = { key, words: adverbsOf(lang, w, advPos, cmp, best && degCat ? { [degCat.id]: best.id } : undefined, ctx) };
+      for (const a of k.adverbs.words) {
+        ctx.byId.set(a.id, a);
+        ctx.adverbs.push(a);
+      }
+    }
+  }
   return ctx;
+}
+
+/** "good" → "well", "quick" → "quickly", "happy" → "happily"; none for "wooden" said in several words */
+export function englishAdverb(adj: string): string | undefined {
+  const a = adj.trim().toLowerCase();
+  if (!a || /\s/.test(a) || /^(one|two|three|all|every|each|no|some|any|other|another|many|few|this|that|my|your|own)$/.test(a)) return undefined;
+  const OWN: Record<string, string> = { good: 'well', fast: 'fast', hard: 'hard', early: 'early', late: 'late', high: 'high', low: 'low', near: 'near', long: 'long', far: 'far', straight: 'straight', much: 'much', little: 'little', whole: 'wholly', true: 'truly', due: 'duly', public: 'publicly' };
+  if (OWN[a]) return OWN[a];
+  if (/[^aeiou]y$/.test(a)) return a.slice(0, -1) + 'ily';
+  if (/[^aeiou]le$/.test(a)) return a.slice(0, -1) + 'y';
+  if (/ll$/.test(a)) return a + 'y';
+  if (/ic$/.test(a)) return a + 'ally';
+  return a + 'ly';
+}
+/** "well" → "better", "best"; "quickly" → "more quickly", "most quickly" */
+export function adverbDegree(adv: string, degree: 'comparative' | 'superlative'): string {
+  const more = degree === 'comparative';
+  const OWN: Record<string, [string, string]> = { well: ['better', 'best'], badly: ['worse', 'worst'], far: ['farther', 'farthest'], little: ['less', 'least'], much: ['more', 'most'], greatly: ['more', 'most'], 'too little': ['less', 'least'], early: ['earlier', 'earliest'], late: ['later', 'latest'] };
+  if (OWN[adv]) return OWN[adv][more ? 0 : 1];
+  if (/\s/.test(adv)) return adv; // "by far"
+  if (/ly$/.test(adv)) return `${more ? 'more' : 'most'} ${adv}`;
+  return adv + (/e$/.test(adv) ? '' : 'e') + (more ? 'r' : 'st');
+}
+
+/** The adverbs of an adjective: its own ending in the place of the ones that agree, after or before the degree's as in the class. */
+function adverbsOf(lang: LanguageDoc, w: Word, posId: ID, cmp: Bundle | undefined, sup: Bundle | undefined, ctx: LemmaContext): Word[] {
+  const def = posOfWord(lang, w)?.adverbs;
+  const glosses = w.meanings.map((m) => englishAdverb(m.gloss)).filter((g): g is string => !!g);
+  if (!def || !glosses.length) return [];
+  const { lemma, cls, vowel } = wordFacts(lang, w, ctx);
+  const made = (deg: Bundle | undefined): string => {
+    const morphs: Morpheme[] = [{ segs: segment(lemma, ctx.inv), gloss: primaryGloss(w), kind: 'stem' }];
+    const ph: Placeholders = { V: vowel, ...(cls?.vowel ? { X: cls.vowel } : {}) };
+    const cats = Object.keys({ ...cmp, ...sup });
+    let done = false;
+    const ending = () => { if (!done) applyOperation(def.op, morphs, 'ADV', lang, ctx.inv, ph); done = true; };
+    for (const slot of cls?.slots ?? []) {
+      if (!slot.rules.some((r) => cats.some((c) => r.when[c]?.length))) { ending(); continue; }
+      const rule = deg && slot.rules.find((r) => Object.entries(r.when).every(([c, vs]) => !vs?.length || !cats.includes(c) || vs.includes(deg[c])) && cats.some((c) => r.when[c]?.includes(deg[c])));
+      if (rule) applyOperation(rule.op, morphs, '', lang, ctx.inv, ph);
+    }
+    ending();
+    const rules = [...(cls?.boundaryRules ?? []), ...lang.grammar.sandhi];
+    return join(flatten(rules.length ? runBoundary(rules, morphs, lang, ctx.inv).morphs : morphs));
+  };
+  const plain = made(undefined);
+  const word = (lemma: string, id: string, degree?: 'comparative' | 'superlative'): Word => ({
+    id: `${w.id}${PTCP}adv${id}`, lemma, posId, tags: w.tags, overrides: {}, stems: {}, origin: { type: 'root' }, created: w.created, updated: w.updated,
+    meanings: [...new Set(glosses)].map((g) => ({ gloss: degree ? adverbDegree(g, degree) : g })), adverbOf: { adjectiveId: w.id, ...(degree ? { degree } : {}) },
+  });
+  const c = cmp && made(cmp), s = sup && made(sup);
+  return [word(plain, ''), ...(c && c !== plain ? [word(c, '.cmp', 'comparative')] : []), ...(s && s !== plain ? [word(s, '.sup', 'superlative')] : [])];
+}
+
+// ---------------------------------------------- work kept from one version of a language to the next
+
+/** What was worked out for one word. It holds as long as the word and the grammar are the same, so a change to one word redoes only that word. */
+export interface KeptWord {
+  participles?: Word[];
+  adverbs?: { key: string; words: Word[] };
+  /** its forms for the index: the sounds, and which cell of its table they are (−1: the dictionary form; gaps apart) */
+  forms?: { ipa: string[]; cell: number[]; gapIpa: string[]; gapCell: number[] };
+}
+
+const keptGrammars = new Map<string, Map<string, KeptWord>>();
+
+/** What's kept for a language's words. By content, not by object: the server reads a language from the database again after each change. */
+export function keptWords(lang: LanguageDoc): { of(w: Word, lemma: string): KeptWord; trim(): void } {
+  const g = lang.grammar;
+  // (neither the syntax settings nor what a value means in English changes a form)
+  const sig = JSON.stringify([lang.phonology, lang.phonotactics, { ...g, syntax: undefined, categories: g.categories.map((c) => [c.id, c.values.map((v) => [v.id, v.name, v.abbr])]) }]);
+  const all = keptGrammars.get(sig) ?? new Map<string, KeptWord>();
+  keptGrammars.delete(sig);
+  keptGrammars.set(sig, all);
+  if (keptGrammars.size > 4) keptGrammars.delete(keptGrammars.keys().next().value!);
+  const used = new Set<string>();
+  return {
+    of(w: Word, lemma: string) {
+      const k = `${lemma}\n${JSON.stringify(w)}`;
+      used.add(k);
+      let x = all.get(k);
+      if (!x) all.set(k, (x = {}));
+      return x;
+    },
+    // words as they were many edits ago
+    trim() {
+      if (all.size > used.size * 1.5 + 200) for (const k of all.keys()) if (!used.has(k)) all.delete(k);
+    },
+  };
 }
 
 const engineContexts = new WeakMap<LanguageDoc, LemmaContext>();
@@ -415,6 +553,7 @@ export function participleWord(lang: LanguageDoc, verb: Word, def: ParticipleDef
 export function formKeyLabel(lang: LanguageDoc, verb: Word, key: string): string {
   if (!key.startsWith(PTCP)) return bundleLabel(lang, parseBundleKey(key));
   const [pid, rest] = key.slice(1).split(/:(.*)/s);
+  if (/^adv(\.|$)/.test(pid)) return pid === 'adv.cmp' ? 'ADV CMPR' : pid === 'adv.sup' ? 'ADV SUP' : 'ADV';
   const d = posOfWord(lang, verb)?.participles?.find((x) => x.id === pid);
   return [d?.abbr || 'PTCP', bundleLabel(lang, parseBundleKey(rest ?? ''))].filter(Boolean).join(' ');
 }
@@ -565,12 +704,9 @@ export function stemFor(cls: InflectionClass, stemId: string, w: Word, lemma: st
 export function inflect(lang: LanguageDoc, w: Word, b: Bundle, ctx?: LemmaContext): FormResult {
   const c = ctx ?? lemmaContext(lang);
   const inv = c.inv;
-  const lemma = effectiveLemma(w, c);
-  const cls = wordClass(lang, w, inv);
+  // (its fixed values, e.g. a noun's gender, always win over the asked-for bundle)
+  const { lemma, cls, pos, fixed, vowel, older } = wordFacts(lang, w, c);
   const errors: string[] = [];
-  const pos = posOfWord(lang, w);
-  // The word's own fixed values (e.g. its gender) always win over the asked-for bundle.
-  const fixed = fixedValues(lang, w, c);
   // Categories a value switches off (an infinitive's person) are dropped before any rule sees them.
   b = reduceBundle(pos, { ...b, ...fixed });
   for (const k of Object.keys(fixed)) delete b[k];
@@ -582,7 +718,7 @@ export function inflect(lang: LanguageDoc, w: Word, b: Bundle, ctx?: LemmaContex
   if (cls) {
     // Placeholders come from the dictionary form, once, before any affix: {V} = its last vowel,
     // {X} = the class's vowel for the word's value of the gendered category.
-    const ph: Placeholders = { V: baseVowel(lemma, inv) };
+    const ph: Placeholders = { V: vowel };
     if (cls.gendered) {
       const x = cls.gendered.vowels[full[cls.gendered.categoryId]];
       if (x) ph.X = x;
@@ -608,8 +744,8 @@ export function inflect(lang: LanguageDoc, w: Word, b: Bundle, ctx?: LemmaContex
   }
   morphs = morphs.filter((m) => m.segs.length > 0 || m.kind === 'stem');
   const regular = join(flatten(morphs));
-  const key = bundleKey(inflectedPart(lang, w, b));
-  const ov = w.overrides?.[key] ?? (pos?.switchOffs?.length ? olderOverride(lang, w, pos, key) : undefined);
+  const key = Object.keys(w.overrides ?? {}).length ? bundleKey(inflectedPart(lang, w, b)) : '';
+  const ov = w.overrides?.[key] ?? older?.get(key);
   const gap = ov === undefined ? gapFor(pos, full) : undefined;
   if (gap) return { ipa: '', regular, morphemes: morphs, overridden: false, missing: true, gap: gapMessage(lang, pos, gap.values), steps, errors };
   if (ov !== undefined) {
@@ -635,14 +771,17 @@ export function inflect(lang: LanguageDoc, w: Word, b: Bundle, ctx?: LemmaContex
  * (e.g. the infinitive under "3rd singular"). Use it for the single form, preferring one that a
  * "forms that don't exist" rule didn't remove.
  */
-function olderOverride(lang: LanguageDoc, w: Word, pos: PartOfSpeech, key: string): string | undefined {
-  let found: string | undefined;
+function olderOverrides(lang: LanguageDoc, w: Word, pos: PartOfSpeech, fixed: Bundle): Map<string, string> {
+  const found = new Map<string, string>(), sure = new Set<string>();
   for (const [k, v] of Object.entries(w.overrides ?? {})) {
+    if (k.startsWith(PTCP)) continue;
     const kb = parseBundleKey(k);
-    const reduced = reduceBundle(pos, { ...kb, ...fixedValues(lang, w) });
-    if (bundleKey(inflectedPart(lang, w, reduced)) !== key || bundleKey(kb) === key) continue;
-    if (!gapFor(pos, kb) && v !== '') return v;
-    found ??= v;
+    const key = bundleKey(inflectedPart(lang, w, reduceBundle(pos, { ...kb, ...fixed })));
+    if (bundleKey(kb) === key || sure.has(key)) continue;
+    if (!gapFor(pos, kb) && v !== '') {
+      found.set(key, v);
+      sure.add(key);
+    } else if (!found.has(key)) found.set(key, v);
   }
   return found;
 }
@@ -739,32 +878,54 @@ export function helperCell(lang: LanguageDoc, verb: Word, def: HelperForm, b: Bu
 }
 
 export function paradigm(lang: LanguageDoc, w: Word, ctx?: LemmaContext): ParadigmCell[] {
-  const pos = lang.grammar.partsOfSpeech.find((p) => p.id === w.posId);
-  const cats = posCategories(lang, pos);
   const c = ctx ?? lemmaContext(lang);
-  if (!wordClass(lang, w, c.inv) || cats.length === 0) return [];
-  const fixed = fixedValues(lang, w, c);
-  const def = w.participleOf ? participleDef(lang, w) : undefined;
-  // key: the inflected categories only (what overrides use); bundle: with the word's fixed values, for agreement.
-  return posBundles(lang, pos)
-    .filter((b) => !w.impersonal || impersonalCell(lang, b))
-    .map((b) => {
-      const cell: ParadigmCell = { bundle: { ...b, ...fixed }, key: bundleKey(b), form: inflect(lang, w, b, c) };
-      // a gerund or supine has only some cases
-      if (def?.cases?.length) {
-        const caseCat = lang.grammar.categories.find((cat) => cat.values.some((v) => def.cases!.includes(v.id)));
-        if (caseCat && b[caseCat.id] && !def.cases.includes(b[caseCat.id])) {
-          const v = caseCat.values.find((x) => x.id === b[caseCat.id]);
-          cell.form = { ...cell.form, missing: true, gap: `The ${def.name} has no ${v?.name.toLowerCase() ?? 'such'} form.`, regular: '' };
-        }
-      }
-      const h = !w.participleOf && helperFormFor(lang, w, b);
-      if (h) {
-        const hc = helperCell(lang, w, h, b, c);
-        if (hc) cell.helper = hc;
-      }
-      return cell;
-    });
+  return paradigmBundles(lang, w, c).map((b) => {
+    const cell = paradigmCell(lang, w, b, c);
+    const h = !w.participleOf && helperFormFor(lang, w, b);
+    if (h) {
+      const hc = helperCell(lang, w, h, b, c);
+      if (hc) cell.helper = hc;
+    }
+    return cell;
+  });
+}
+
+const posBundlesOf = new WeakMap<LemmaContext['memo'], Map<string, Bundle[]>>();
+/** The forms in a word's table: the inflected categories only (what overrides are keyed by). */
+export function paradigmBundles(lang: LanguageDoc, w: Word, c: LemmaContext): Bundle[] {
+  const { cls, pos } = wordFacts(lang, w, c);
+  if (!cls) return [];
+  let had = posBundlesOf.get(c.memo);
+  if (!had) posBundlesOf.set(c.memo, (had = new Map()));
+  let all = had.get(pos?.id ?? '');
+  if (!all) had.set(pos?.id ?? '', (all = posCategories(lang, pos).length ? posBundles(lang, pos) : []));
+  return w.impersonal ? all.filter((b) => impersonalCell(lang, b)) : all;
+}
+
+/** One cell of the table (without its helper verb). `bundle` has the word's fixed values too, for agreement. */
+export function paradigmCell(lang: LanguageDoc, w: Word, b: Bundle, c: LemmaContext): ParadigmCell {
+  const cell: ParadigmCell = { bundle: { ...b, ...wordFacts(lang, w, c).fixed }, key: bundleKey(b), form: inflect(lang, w, b, c) };
+  const def = w.participleOf ? participleDefOf(lang, w, c) : undefined;
+  // a gerund or supine has only some cases
+  if (def?.cases?.length) {
+    const caseCat = lang.grammar.categories.find((cat) => cat.values.some((v) => def.cases!.includes(v.id)));
+    if (caseCat && b[caseCat.id] && !def.cases.includes(b[caseCat.id])) {
+      const v = caseCat.values.find((x) => x.id === b[caseCat.id]);
+      cell.form = { ...cell.form, missing: true, gap: `The ${def.name} has no ${v?.name.toLowerCase() ?? 'such'} form.`, regular: '' };
+    }
+  }
+  return cell;
+}
+
+const participleDefOf = (lang: LanguageDoc, w: Word, c: LemmaContext) => {
+  const verb = c.byId.get(w.participleOf!.verbId);
+  return verb ? posOfWord(lang, verb)?.participles?.find((d) => d.id === w.participleOf!.participleId) : undefined;
+};
+
+/** Whether this form of a verb is written with a helper verb ("amatus est"): two words, not one. */
+export function saidWithHelper(lang: LanguageDoc, w: Word, b: Bundle, c: LemmaContext): boolean {
+  const h = w.participleOf ? undefined : helperFormFor(lang, w, b);
+  return !!h && c.byId.has(h.helperWordId) && (!!h.infinitive || c.byId.has(`${w.id}${PTCP}${h.participleId}`));
 }
 
 // --------------------------------------------------------- change previews

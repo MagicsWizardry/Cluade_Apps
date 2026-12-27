@@ -14,7 +14,7 @@ import { confirmDialog, Field, Modal, Seg, TextInput, useDebounced } from '../co
 import { RuleListEditor } from '../components/RuleEditor';
 import { ParadigmTable } from '../components/Paradigm';
 import { OpEditor } from '../components/OpEditor';
-import { FormsLayout, HelperForms, Participles } from '../components/PosForms';
+import { AdverbEnding, FormsLayout, HelperForms, Participles } from '../components/PosForms';
 import { SoundInput } from '../components/lang';
 import { ConvertInfixes } from '../components/ConvertInfixes';
 
@@ -33,6 +33,7 @@ const MEANS: { value: EnglishMeans; label: string }[] = [
   { value: 'past', label: 'past (walked)' },
   { value: 'future', label: 'future (will walk)' },
   { value: 'imperfect', label: 'imperfect (was walking)' },
+  { value: 'habitual', label: 'habit in the past (used to walk)' },
   { value: 'progressive', label: 'ongoing (is walking)' },
   { value: 'perfect', label: 'perfect (has walked)' },
   { value: 'pluperfect', label: 'pluperfect (had walked)' },
@@ -47,6 +48,17 @@ const MEANS: { value: EnglishMeans; label: string }[] = [
   { value: 'active', label: 'active' },
   { value: 'passive', label: 'passive (is walked)' },
 ];
+
+/** Meanings a verb form can have beside another: “is walking” beside “walks”. */
+const TIMES = new Set<EnglishMeans>(['present', 'past', 'future', 'imperfect', 'habitual', 'progressive', 'perfect', 'pluperfect', 'futurePerfect', 'subjunctive', 'conditional']);
+
+/** The other meanings of a value, in the author's order; the first one is the usual one. */
+function setAlso(val: Draft<GrammarT['categories'][number]['values'][number]>, also: EnglishMeans[]) {
+  const en = { ...(val.english ?? {}) };
+  if (also.length) en.also = also;
+  else delete en.also;
+  val.english = Object.keys(en).length ? en : undefined;
+}
 
 /** Which kind of English meaning a category's values take: a preposition (cases), a verb meaning, or none. */
 function englishKind(g: GrammarT, c: GrammarT['categories'][number], caseCats: Set<string>): 'prep' | 'means' | null {
@@ -110,7 +122,7 @@ function Categories({ g, edit }: { g: GrammarT; edit: Edit }) {
                     <TextInput
                       className="sm"
                       value={v.english?.prep ?? ''}
-                      placeholder={guessCasePrep(v.abbr, v.name) ? `${guessCasePrep(v.abbr, v.name)} (guessed)` : 'no preposition'}
+                      placeholder={guessCasePrep(v.abbr, v.name) ? `${guessCasePrep(v.abbr, v.name)} (guessed)` : 'no preposition (several: to; for)'}
                       onChange={(x) =>
                         edit((d) => {
                           const val = d.categories[ci].values[vi];
@@ -151,12 +163,38 @@ function Categories({ g, edit }: { g: GrammarT; edit: Edit }) {
                   </select>
                 </div>
               )}
+              {english[c.id] && englishKind(g, c, caseCats) === 'means' && TIMES.has((v.english?.means ?? guessMeans(v.abbr, v.name)) as EnglishMeans) && (
+                <div className="row small" style={{ paddingLeft: 12, gap: 6 }}>
+                  <span className="faint" style={{ width: 70 }}>or also</span>
+                  {(v.english?.also ?? []).map((m) => (
+                    <button key={m} className="btn sm ghost" title="Take this meaning away" aria-label={`Take away ${MEANS.find((x) => x.value === m)?.label ?? m} from ${v.name}`} onClick={() => edit((d) => setAlso(d.categories[ci].values[vi], (v.english?.also ?? []).filter((x) => x !== m)))}>
+                      {MEANS.find((x) => x.value === m)?.label ?? m} ×
+                    </button>
+                  ))}
+                  <select className="input sm" style={{ width: 'auto' }} value="" aria-label={`Another meaning of ${v.name} in English`} onChange={(e) => { const m = e.target.value as EnglishMeans; if (m) edit((d) => setAlso(d.categories[ci].values[vi], [...(v.english?.also ?? []), m])); }}>
+                    <option value="">add another meaning</option>
+                    {MEANS.filter((m) => TIMES.has(m.value) && m.value !== (v.english?.means ?? guessMeans(v.abbr, v.name)) && !v.english?.also?.includes(m.value)).map((m) => (
+                      <option key={m.value} value={m.value}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               </div>
             ))}
             {englishKind(g, c, caseCats) && (
+              <>
+              {english[c.id] && (
+                <span className="hint">
+                  {englishKind(g, c, caseCats) === 'prep' ? 'A case can have several, with a semicolon between them (“to; for”). ' : 'A form can have several meanings. '}
+                  The first is the usual one; another is read when something in the sentence shows it, and you can pick it under the gloss. All of them build this form.
+                </span>
+              )}
               <button className="btn sm ghost" style={{ alignSelf: 'flex-start' }} onClick={() => setEnglish((x) => ({ ...x, [c.id]: !x[c.id] }))} aria-expanded={!!english[c.id]}>
                 {english[c.id] ? 'Hide' : 'In English…'}
               </button>
+              </>
             )}
             <button
               className="btn sm ghost"
@@ -202,7 +240,8 @@ function Categories({ g, edit }: { g: GrammarT; edit: Edit }) {
 // ------------------------------------------------------------ parts of speech
 
 function PartsOfSpeech({ g, edit, lang }: { g: GrammarT; edit: Edit; lang: LanguageDoc }) {
-  const verbPos = resolveSyntax(lang).posMap.verb;
+  const posMap = resolveSyntax(lang).posMap;
+  const verbPos = posMap.verb;
   return (
     <div className="stack">
       <p className="hint">Pick which categories each part of speech inflects for. How its Forms are laid out is under “Forms layout”.</p>
@@ -262,6 +301,7 @@ function PartsOfSpeech({ g, edit, lang }: { g: GrammarT; edit: Edit; lang: Langu
             <FormGaps p={p} pi={pi} g={g} edit={edit} />
             <AutoClass p={p} pi={pi} g={g} edit={edit} />
             <FormsLayout p={p} pi={pi} g={g} edit={edit} />
+            {p.id === posMap.adjective && <AdverbEnding p={p} pi={pi} edit={edit} hasAdverbs={!!posMap.adverb || g.partsOfSpeech.some((x) => /^adverb/i.test(x.name))} />}
             <Participles p={p} pi={pi} g={g} edit={edit} isVerb={p.id === verbPos} />
             {p.id === verbPos && <HelperForms p={p} pi={pi} g={g} lang={lang} edit={edit} />}
           </div>

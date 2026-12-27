@@ -3,13 +3,14 @@
  * sentence pairs from the dictionary and grammar, turns approved texts into
  * aligned corpus lines, and exports both as JSONL or TSV for fine-tuning.
  */
+import { sentenceSpans } from './checktext';
 import { notForTranslation } from './tags';
 import { expandKinds, fits, requirement, type MeaningRole } from './meanings';
 import { englishClause, englishNP, meaningOf, pronoun, sentenceCase, valueMeanings, type EnglishNP, type ValueMeaning } from './english';
 import { fixedValues, lemmaContext, participleDef, posCategories, primaryGloss } from './morphology';
 import { glossText } from './gloss';
-import { englishPronoun, englishVerb, genderOf, settleWithEnglish, verbFeatures } from './translate';
-import { valueMeans } from './casemeaning';
+import { englishPronoun, englishVerb, settleWithEnglish, verbFeatures } from './translate';
+import { genderOf, valueMeans } from './casemeaning';
 import { seededRng } from './phonotactics';
 import { buildClause, checkSentence, coordinates, isCopula, orderRule, pronounPos, resolveSyntax, type ClauseSpec, type PhraseSpec } from './syntax';
 import type { Bundle, Category, CorpusLine, GeneratorSettings, ID, LanguageDoc, SentenceType, Text, Word } from './types';
@@ -494,15 +495,7 @@ export function grammarHash(lang: LanguageDoc): string {
   return (h >>> 0).toString(36);
 }
 
-function splitSentences(s: string): string[] {
-  return (
-    s
-      .replace(/\s+/g, ' ')
-      .match(/[^.!?…]+[.!?…]+["”’)]*|[^.!?…]+$/g)
-      ?.map((x) => x.trim())
-      .filter(Boolean) ?? []
-  );
-}
+const splitSentences = (s: string): string[] => sentenceSpans(s.replace(/\s+/g, ' ')).map((x) => x.text);
 
 /** Align a text with its translation, sentence by sentence when the counts match, else as one line. */
 export function corpusLines(lang: LanguageDoc, text: Pick<Text, 'body' | 'translation'>): CorpusLine[] {

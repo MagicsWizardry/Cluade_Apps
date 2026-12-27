@@ -14,7 +14,7 @@ import { makeWriteTools, WriteError, type WriteCtx } from './writetools';
 import {
   kindName,
   buildClause, checkSentence, effectiveLemma, fixedInfo, glossText, grammarSummary, inflect, lemmaContext, migrate, paradigm, posCategories, primaryGloss,
-  readingLabel, searchDictionary, spell, bundleLabel, usableFirst, alternativeEnglish, formEnglish, renderEnglish, settleWithEnglish,
+  readingLabel, searchDictionary, spell, bundleLabel, usableFirst, alternativeEnglish, checkPassage, englishSenses, formEnglish,
   type Bundle, type ClauseSpec, type LanguageDoc, type PhraseSpec, type Word,
 } from '../engine';
 
@@ -268,22 +268,28 @@ export function makeTools(db: DatabaseSync): ToolDef[] {
     },
     {
       name: 'check_sentence',
-      description: 'Check a sentence against the dictionary and grammar: unknown words, word order, case, agreement. Returns problems with suggested corrections, a gloss, how it reads in English, and where it could be read another way (readings, couldAlsoBe). Always check sentences before giving them to the user, and mention any couldAlsoBe that matters.',
+      description: 'Check a sentence against the dictionary and grammar: unknown words, word order, case, agreement. Returns problems with suggested corrections, a gloss, how it reads in English, words the English says nothing of (notInTheEnglish), and where it could be read another way (readings, couldAlsoBe). Several sentences are read one by one. Always check sentences before giving them to the user, and mention any couldAlsoBe that matters.',
       inputSchema: { type: 'object', properties: { ...langProp, text: { type: 'string' }, english: { type: 'string', description: 'What the sentence should mean, in English (optional). Settles words that could be read more than one way.' } }, required: ['text'] },
       run: (a) => {
         const lang = L.load(a.language);
-        const r = checkSentence(lang, String(a.text), a.english ? settleWithEnglish(lang, String(a.text), String(a.english)) : {});
+        // (several sentences are read one by one, each with the one before it)
+        const read = checkPassage(lang, String(a.text), String(a.english ?? ''));
         // say where the sentence could be read another way, so the model can ask or reword instead of guessing
-        const couldAlsoBe = r.tokens.flatMap((t, i) => {
+        const couldAlsoBe = read.flatMap(({ result: r }) => r.tokens.flatMap((t, i) => {
+          const senses = englishSenses(lang, r, i);
+          if (senses.length > 1) return [{ word: t.text, readAs: senses.find((x) => x.chosen)?.text ?? senses[0].text, couldAlsoBe: senses.filter((x) => !x.chosen).map((x) => x.text) }];
           const alts = alternativeEnglish(lang, r, i);
           return alts.length ? [{ word: t.text, readAs: formEnglish(lang, t.wordId!, t.bundle ?? {}, t.role === 'object' || t.role === 'indirect'), couldAlsoBe: alts.map((x) => x.text) }] : [];
-        });
+        }));
+        const leftOut = read.flatMap((x) => x.leftOut);
+        const readings = read.flatMap(({ result: r }) => r.ambiguities.map((x) => ({ options: x.options.map((o) => o.summary), chosen: x.chosen })));
         return {
-          ok: r.ok,
-          gloss: r.gloss,
-          english: renderEnglish(lang, r),
-          problems: r.issues.map((i) => ({ severity: i.severity, word: i.token >= 0 ? r.tokens[i.token]?.text : undefined, message: i.message, suggestion: i.suggestion })),
-          ...(r.ambiguities.length ? { readings: r.ambiguities.map((x) => ({ options: x.options.map((o) => o.summary), chosen: x.chosen })) } : {}),
+          ok: read.length > 0 && read.every((x) => x.result.ok),
+          gloss: read.map((x) => x.result.gloss).join(' '),
+          english: read.map((x) => x.rendered).filter(Boolean).join(' '),
+          problems: read.flatMap(({ result: r, conlang }) => r.issues.map((i) => ({ severity: i.severity, word: i.token >= 0 ? r.tokens[i.token]?.text : undefined, message: i.message, suggestion: i.suggestion, ...(read.length > 1 ? { sentence: conlang } : {}) }))),
+          ...(readings.length ? { readings } : {}),
+          ...(leftOut.length ? { notInTheEnglish: leftOut } : {}),
           ...(couldAlsoBe.length ? { couldAlsoBe } : {}),
         };
       },

@@ -76,6 +76,28 @@ export function FormsLayout({ p, pi, g, edit }: { p: Pos; pi: number; g: Grammar
 
 const newParticiple = (): ParticipleDef => ({ id: uid('ptcp_'), name: 'present active participle', abbr: 'PTCP.PRS.ACT', english: 'ing', op: { type: 'suffix', affix: '' } });
 
+/** Adjectives: the ending that makes an adverb of each one ("quick" → "quickly"). */
+export function AdverbEnding({ p, pi, edit, hasAdverbs }: { p: Pos; pi: number; edit: Edit; hasAdverbs: boolean }) {
+  const own = p.adverbs;
+  return (
+    <details open={!!own}>
+      <summary className="label">Adverbs made from {p.name.toLowerCase()}s</summary>
+      <div className="stack tight" style={{ marginTop: 6 }}>
+        <span className="hint">
+          An ending that makes an adverb of every {p.name.toLowerCase()} (“quick” → “quickly”, “good” → “well”), in the place of the endings that agree with a noun. With a
+          comparative ending, “more quickly” and “most quickly” are made the same way. An adverb of its own in the dictionary is used first.
+        </span>
+        <label className="check small">
+          <input type="checkbox" checked={!!own} onChange={(e) => edit((d) => { if (e.target.checked) d.partsOfSpeech[pi].adverbs = { op: { type: 'suffix', affix: '' } }; else delete d.partsOfSpeech[pi].adverbs; })} />
+          Make adverbs this way
+        </label>
+        {own && !hasAdverbs && <span className="err small">Add a part of speech named “Adverb” first; until then none are made.</span>}
+        {own && <OpEditor op={own.op} onChange={(op: Operation) => edit((d) => void (d.partsOfSpeech[pi].adverbs = { op }))} />}
+      </div>
+    </details>
+  );
+}
+
 export function Participles({ p, pi, g, edit, isVerb }: { p: Pos; pi: number; g: Grammar; edit: Edit; isVerb: boolean }) {
   if (!isVerb && !p.participles?.length) return null;
   const classes = g.classes.filter((c) => c.posId === p.id);
