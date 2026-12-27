@@ -442,6 +442,16 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
       if (mw && !mw.participleOf && !isPronoun(mw) && !isArticle(syn, mw) && !attributive) asPredicate.add(m.from);
     }
   }
+  // "Is pagus appellabatur Tigurinus" (that canton was called Tigurine): with a passive "call", "make", what's said of
+  // the subject comes after the verb, when it stands after the verb
+  for (const l of r.links.filter((x) => x.type === 'subject')) {
+    const vw = wordAt(l.to);
+    if (!vw || linkingOf(vw) !== 'object' || verbFeatures(lang, toks[l.to].bundle ?? {}, vw).voice !== 'passive') continue;
+    for (const m of r.links.filter((x) => x.to === l.from && x.type === 'modifier' && x.from > l.to && x.from > l.from)) {
+      const mw = wordAt(m.from);
+      if (mw && !mw.participleOf && !isPronoun(mw) && !isArticle(syn, mw)) asPredicate.add(m.from);
+    }
+  }
 
   // who the clause is about: for "himself" and "his own"
   const subjectOfClause = (i: number): { person: 1 | 2 | 3; plural: boolean; gender?: 'm' | 'f' | 'n'; personKind: boolean } => {
@@ -502,6 +512,7 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
     if (plural && g === 'something') return 'some things';
     return asObject ? (OBJ_PRONOUN[g] ?? g) : g;
   };
+  const gdvTo = new Set<number>();
   /** the relative clauses on a noun: "who runs", and a verb joined to it ("and walks") */
   const relClausesOf = (i: number) => r.clauses.map((c, k) => ({ c, k })).filter(({ c }) => c.kind === 'relative' && c.head !== undefined && linkFrom(c.head, 'relative')?.to === i).map(({ k }) => k);
   /** who / whom for people, which for things, from the noun the relative clause hangs on */
@@ -544,7 +555,13 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
       const gw = wordAt(gdv.from)!;
       const vw = ctx.byId.get(gw.participleOf!.verbId);
       const h = head(vw ? primaryGloss(vw) : primaryGloss(gw));
-      return [ingOf(h.head), h.rest, 'the', plural ? pluralOf(base, w) : base].filter(Boolean).join(' ');
+      // "ad eas res conficiendas" (to carry out these things): its "this" / "that" stays
+      const dem = linksTo(i, 'modifier').find((l) => l.from !== gdv.from && isPronoun(wordAt(l.from)));
+      if (dem) used.add(dem.from);
+      const detW = dem ? adjText(dem.from) : 'the';
+      // after "to" / "for": "to carry out the things"
+      if (gdvTo.has(i)) return ['to', h.head, h.rest, detW, plural ? pluralOf(base, w) : base].filter(Boolean).join(' ');
+      return [ingOf(h.head), h.rest, detW, plural ? pluralOf(base, w) : base].filter(Boolean).join(' ');
     }
     // the language's own article: "a" / "an", "the", "no" ("kein Haus" = no house); none means "the"
     const artLink = linksTo(i, 'modifier').find((l) => isArticle(syn, wordAt(l.from)));
@@ -580,6 +597,9 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
     const selfMods = pronMods.filter((m) => /self$|selves$/.test(m));
     const detMods = pronMods.filter((m) => !selfMods.includes(m));
     const quant = mods.filter((m) => /^(all|both|half)$/.test(m));
+    // "the things belonging to others": a describing word said in several English words ("-ing …", "of …") follows the noun
+    const longMods = mods.filter((m) => !pronMods.includes(m) && /^\w+ing (to|of|with|from|for|in)\b/.test(m) && !after.some((a) => a === m || a.startsWith(m + ' ')));
+    after.unshift(...longMods);
     const otherMods = mods.filter((m) => !pronMods.includes(m) && !quant.includes(m) && !after.some((a) => a === m || a.startsWith(m + ' ')));
     const artWord = artGloss === undefined ? undefined : /^(a|an)$/.test(artGloss) ? (plural ? '' : 'a') : artGloss === 'no' ? 'no' : /^(some)$/.test(artGloss) ? 'some' : 'the';
     let s = [...quant, det ?? (detMods.length ? detMods.join(' ') : proper ? '' : (artWord ?? 'the')), ...otherMods, noun, ...selfMods].filter(Boolean).join(' ');
@@ -595,8 +615,11 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
   };
 
   const pp = (i: number, prep?: string) => {
+    // "ad eas res conficiendas": "to" with a gerundive is the infinitive's "to"
+    const toGdv = !!prep && /^(to|towards?|for)$/i.test(prep) && linksTo(i, 'modifier').some((l) => { const mw = wordAt(l.from); return !!mw?.participleOf && participleDef(lang, mw)?.kind === 'gerundive'; });
+    if (toGdv) gdvTo.add(i);
     const s = np(i, true);
-    return prep ? `${prep} ${s}` : s;
+    return prep && !toGdv ? `${prep} ${s}` : s;
   };
 
   const clause = (ci: number, embedded = false): string => {
@@ -997,7 +1020,11 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
     }
     if (qWord) core = [qWord, ...core.filter((x) => x !== qWord)];
     const j = cl.joiner !== undefined ? cleanGloss(toks[cl.joiner].gloss) : '';
-    const main = [j, ...core].filter(Boolean).join(' ');
+    // "Virtutis enim laus …" (for the praise …): a joining word that isn't one of the clause-joiners, said first
+    const linkWord = !j ? cl.toks.find((k) => !used.has(k) && k !== cl.joiner && wordAt(k) && !coordinates(wordAt(k)!) && /conj/i.test(lang.grammar.partsOfSpeech.find((p) => p.id === wordAt(k)!.posId)?.name ?? '') && !r.links.some((l) => l.from === k || l.to === k)) : undefined;
+    if (linkWord !== undefined) used.add(linkWord);
+    const lw = linkWord !== undefined ? cleanGloss(primaryGloss(wordAt(linkWord)!)) : '';
+    const main = [j, lw, ...core].filter(Boolean).join(' ');
     return absolutes.length ? `${absolutes.join(', ')}, ${main}` : main;
   };
 

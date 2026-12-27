@@ -901,7 +901,9 @@ type ClauseContext = {
   exclaim?: boolean;
   /** a relative clause (its relative word belongs there) */
   relative?: boolean;
-  /** some word in the clause can be read as a verb */
+  /** tokens with a reading in the personal pronoun (with a person) */
+  personalAt?: Set<number>;
+  /** the sentence is one clause, and some word in it can be read as a verb */
   verbPossible?: boolean;
 };
 
@@ -955,6 +957,8 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
         const x = ch.find((y) => y.tok === k);
         if (!x) return undefined;
         if (x.kind === 'adjective') continue;
+        // "his de causis" (for these reasons): past a preposition, to its noun
+        if (x.kind === 'adposition' && dir > 0 && k === c.tok + 1) continue;
         return x.kind === 'noun' && !pronIds.has(x.word.posId) ? x : undefined;
       }
     };
@@ -963,8 +967,10 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   };
   const fixedOf = (n: Choice) => fixedValues(lang, n.word, ctx);
   ch = ch.map((c) => (pronMod(c) ? { ...c, kind: 'adjective' as WordKind } : c));
+  // "ad eum" (to him): standing alone, a form that is also the personal pronoun's ("is", "eum") is that pronoun
+  const lonePron = ch.filter((c) => c.kind === 'noun' && pronIds.has(c.word.posId) && !c.word.special && !Object.keys(c.bundle).some((k) => personCats.has(k)) && cc.personalAt?.has(c.tok)).length;
   // a pronoun left on its own beside a noun in its case is more likely that noun's "this" / "own": a preference
-  const loosePron = ch.some((c) => c.kind === 'noun' && pronIds.has(c.word.posId) && !c.word.special && !Object.keys(c.bundle).some((k) => personCats.has(k)) && ch.some((n) => n.kind === 'noun' && !pronIds.has(n.word.posId) && Math.abs(n.tok - c.tok) === 1 && caseCatsP.every((k) => n.bundle[k] === c.bundle[k])));
+  const loosePron = ch.some((c) => c.kind === 'noun' && pronIds.has(c.word.posId) && !c.word.special && !Object.keys(c.bundle).some((k) => personCats.has(k)) && ch.some((n) => n.kind === 'noun' && !pronIds.has(n.word.posId) && (Math.abs(n.tok - c.tok) === 1 || (n.tok === c.tok + 2 && ch.some((x) => x.tok === c.tok + 1 && x.kind === 'adposition'))) && caseCatsP.every((k) => n.bundle[k] === c.bundle[k])));
   const allVerbs = ch.filter((c) => c.kind === 'verb');
   const nouns = ch.filter((c) => c.kind === 'noun');
   // Verb frames: "say" + accusative + infinitive, "want" + infinitive. The infinitive belongs to the main verb.
@@ -1484,9 +1490,21 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     const ranked = [...pool].sort((x, y) => mismatches(x).length - mismatches(y).length || Number(sideOk(y)) - Number(sideOk(x)) || dist(x) - dist(y));
     // an article goes with the next noun after it ("der Mann hat kein Haus"), past any adjectives
     const artHead = isArticle(syn, a.word) ? [...pool].filter((n) => n.tok > a.tok && !ch.some((x) => x.tok > a.tok && x.tok < n.tok && x.kind !== 'adjective')).sort((x, y) => x.tok - y.tok)[0] : undefined;
+    // "ex eo loco", "his de causis", "magna cum laude": a word just after the preposition, or just before it, goes with
+    // the preposition's own noun when it agrees
+    const ppHead = (() => {
+      const adpAt = (k: number) => ch.find((x) => x.tok === k && x.kind === 'adposition');
+      const prev = ch.filter((x) => x.tok < a.tok).sort((x, y) => y.tok - x.tok)[0];
+      const next = ch.filter((x) => x.tok > a.tok).sort((x, y) => x.tok - y.tok)[0];
+      const adp = prev && adpAt(prev.tok) ? prev : next && adpAt(next.tok) ? next : undefined;
+      if (!adp) return undefined;
+      const objTok = links.find((l) => l.type === 'adposition' && l.to === adp.tok)?.from;
+      const n = objTok !== undefined ? pool.find((x) => x.tok === objTok) : undefined;
+      return n && n.tok > a.tok && !mismatches(n).length ? n : undefined;
+    })();
     // "Das ist das Haus": an article with no noun after it is likelier another word ("das" = that)
     if (isArticle(syn, a.word) && !artHead) penalty += 2;
-    const head = absolutes.find((x) => x.p === a)?.n ?? artHead ?? ranked[0];
+    const head = absolutes.find((x) => x.p === a)?.n ?? artHead ?? ppHead ?? ranked[0];
     if (!head) {
       // with "to be" and no subject said ("Lararo ris!" = be praised!) it's what's said of the one meant
       if (!(v && isCopula(v.word))) issues.push({ severity: 'warning', token: a.tok, message: `“${words(a)}” describes something, but there's no noun here for it to go with.` });
@@ -1696,7 +1714,9 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     const numCat = posCategories(lang, posOf(lang, v.word)).find((c) => c.values.some((x) => numberPerson(c, x.id).plural !== undefined) && !c.values.some((x) => numberPerson(c, x.id).person !== undefined));
     const first = nouns.filter((n) => n.tok < v.tok && !pronounPos(lang).some((p) => p.id === n.word.posId)).sort((a, b) => a.tok - b.tok)[0];
     const third = Object.entries(v.bundle).some(([cid, vid]) => { const c = lang.grammar.categories.find((x) => x.id === cid); return !!c && numberPerson(c, vid).person === 3; });
-    if (numCat && first && third && first.tok === Math.min(...ch.filter((c) => c.kind !== 'adjective').map((c) => c.tok)) && first.bundle[numCat.id] && v.bundle[numCat.id] && first.bundle[numCat.id] !== v.bundle[numCat.id]
+    // (right before the verb, past only its own describing words: not Latin "castra munire iussit")
+    const nextTo = first && !ch.some((c) => c.tok > first.tok && c.tok < v.tok && c.kind !== 'adjective');
+    if (numCat && first && third && nextTo && first.tok === Math.min(...ch.filter((c) => c.kind !== 'adjective').map((c) => c.tok)) && first.bundle[numCat.id] && v.bundle[numCat.id] && first.bundle[numCat.id] !== v.bundle[numCat.id]
       && inflect(lang, first.word, { ...first.bundle, ...sc }, ctx).ipa === inflect(lang, first.word, first.bundle, ctx).ipa) {
       const val = numCat.values.find((x) => x.id === first.bundle[numCat.id])?.name.toLowerCase() ?? '';
       unscored.push({ severity: 'warning', token: v.tok, message: `If “${spellWord(lang, first.word, first.entry.ipa)}” is the subject, the verb should be ${val}.`, suggestion: spellWord(lang, v.word, inflect(lang, v.word, { ...v.bundle, [numCat.id]: first.bundle[numCat.id] }, ctx).ipa) });
@@ -1761,7 +1781,28 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   if (!v && ch.some((c) => c.word.participleOf && !links.some((l) => l.from === c.tok && l.type === 'absolute')) && !links.some((l) => l.type === 'absolute')) penalty += 1.5;
   const hard = issues.reduce((t, x) => t + (x.severity === 'note' ? 0 : WEIGHT[x.severity]), 0) + penalty;
   // where a form can be active or passive, active is the likelier reading
-  const score = hard + issues.filter((x) => x.severity === 'note').length * WEIGHT.note + (passive && !pairs.length ? WEIGHT.note * 1.01 : 0) + (noSubject ? WEIGHT.note * 1.5 : 0) + (loosePron ? WEIGHT.note * 1.2 : 0);
+  // "caedis atque incendiorum" (the slaughter and the fires): a noun joined to another isn't also its owner
+  for (let k = links.length - 1; k >= 0; k--) {
+    const l = links[k];
+    if (l.type === 'possessor' && links.some((x) => x.type === 'and' && ((x.from === l.from && x.to === l.to) || (x.from === l.to && x.to === l.from)))) {
+      links.splice(k, 1);
+      const pi = issues.findIndex((x) => x.token === l.from && /is a possessor/.test(x.message));
+      if (pi >= 0) issues.splice(pi, 1);
+    }
+  }
+  // "inter se differunt" (differ among themselves): with a plural verb, the reflexive's plural, where the form is both
+  // (not in "se … sumpturum": the subject of an infinitive is whoever says it)
+  const subjNow = ch.filter((c) => roles.get(c.tok) === 'subject');
+  const reflOff = v && !ch.some((c) => c.kind === 'verb' && isInf(c))
+    ? ch.filter((c) => c.word.meanings.some((m) => /^(self|oneself|himself)$/i.test(m.gloss.trim())) && Object.entries(c.bundle).some(([cid, vid]) => {
+        const cat = lang.grammar.categories.find((x) => x.id === cid);
+        if (!cat || v.bundle[cid] === undefined) return false;
+        const mine = numberPerson(cat, vid).plural, verbs = numberPerson(cat, v.bundle[cid]).plural;
+        // a plural subject that's there ("Hi … inter se"), or a singular verb ("respondit … se … sumpturum")
+        return (mine === false && verbs === true && subjNow.length > 0) || (mine === true && verbs === false);
+      })).length
+    : 0;
+  const score = hard + (lonePron + reflOff) * WEIGHT.note * 0.5 + issues.filter((x) => x.severity === 'note').length * WEIGHT.note + (passive && !pairs.length ? WEIGHT.note * 1.01 : 0) + (noSubject ? WEIGHT.note * 1.5 : 0) + (loosePron ? WEIGHT.note * 1.2 : 0);
   return { ch, issues: [...issues, ...unscored], roles, links, score, hard, meanings };
 }
 
@@ -2192,7 +2233,9 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
     const clause = clauseList[ci];
     // "and" between two clauses: the second may share the first one's subject and object.
     const endsQ0 = /\?/.test([...toks].reverse().find((t) => t.text)?.trail ?? '');
-    const cc: ClauseContext = { coord, quoteObject: !clause.kind && clauseList.some((c) => c.kind === 'quote'), question: endsQ0 && !clause.kind, relative: clause.kind === 'relative', verbPossible: clause.toks.some((k) => toks[k].readings.some((e) => { const w = ctx.byId.get(e.wordId); return !!w && !w.participleOf && wordKind(syn, w) === 'verb'; })), exclaim: /!/.test([...toks].reverse().find((t) => t.text)?.trail ?? '') };
+    const cc: ClauseContext = { coord, quoteObject: !clause.kind && clauseList.some((c) => c.kind === 'quote'), question: endsQ0 && !clause.kind, relative: clause.kind === 'relative', personalAt: new Set(clause.toks.filter((k) => toks[k].readings.some((e) => { const w = ctx.byId.get(e.wordId); return !!w && pronounPos(lang).some((p) => p.id === w.posId) && Object.keys(e.bundle ?? {}).some((cid) => lang.grammar.categories.find((c) => c.id === cid)?.values.some((x) => /^[123]/.test(x.abbr))); })
+      // (not "ad eos mercatores", where it can describe the noun after it)
+      && !(toks[k + 1]?.readings ?? []).some((n) => { const nw = ctx.byId.get(n.wordId); return !!nw && wordKind(syn, nw) === 'noun' && toks[k].readings.some((e) => caseKey(e.bundle) === caseKey(n.bundle) && Object.entries(n.bundle ?? {}).every(([c, x]) => e.bundle?.[c] === undefined || e.bundle[c] === x)); }))), verbPossible: clauseList.length === 1 && clause.toks.some((k) => toks[k].readings.some((e) => { const w = ctx.byId.get(e.wordId); return !!w && !w.participleOf && wordKind(syn, w) === 'verb'; })), exclaim: /!/.test([...toks].reverse().find((t) => t.text)?.trail ?? '') };
     if (clause.joiner && coordinates(clause.joiner.word)) {
       const prev = [...clauseList.slice(0, ci)].reverse().find((c) => !c.kind && results.has(c));
       const pp = prev && results.get(prev);
