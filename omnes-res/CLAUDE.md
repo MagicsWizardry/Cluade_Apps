@@ -131,13 +131,17 @@ Quick probes: write a throwaway `src/engine/zz.test.ts` that builds a fixture, c
   what a token can mean here, and `settleWithEnglish` / `settleSenses` pick by the English beside it. A pick is `choices[−(token + 1)] = reading + 1000 × meaning`
   (`CheckedToken.sense`). The same number also picks "needs to" for `needsAsMust`, and "the girl in the house" (`placeOf`), which come after the author's own meanings.
 - **"es" = me / you / it** (`settlePronouns`): only when the readings tie; `checkPassage` carries `addressed` through a paragraph and `thing` from the sentence before. With no English
-  beside it, the default is "you". Gender never decides between "me" and "you".
+  beside it, the default is "you", or "me" when the verb's ending already says "you" ("Es es pu"). Gender never decides between "me" and "you".
 - **Speech** (`joinSpeech` in checktext.ts): sentences inside marks are joined to their narration when it is attached (a comma before the last mark, or a small letter after it).
   In the checker each sentence of the quotation is a clause with `end`.
 - **No noun** (`headless`, `standsAlone`, `looseInf`): "who comes is good", "omnia bona sunt", "to sing is good". An adjective takes the role its case gives it only when nothing else has it.
 - **Noun beside noun** (`beside` links): "the man, a king", "Lucius Brutus". `nouns` leaves the second one out; `allNouns` is what adjectives look through.
 - **"Like"** (`likeAt`): a joining word for like / as beside a noun in the subject's case is read as a preposition, but never when it starts its piece ("ut hoc spectes").
 - **Two places** (`ppPair`): not when "to be" is written like the postposition and a verb there takes an infinitive ("said that the girl was good and the boy was great").
+  When both are prepositions, `onlyAdp` keeps a word that is also "to be" as the preposition.
+- **"And" right after "if" / "for"** (`ifAnd` in `checkSentence`): costs a reading 1, so "sid es ger" is "if you run".
+- **"No one" as a particle** (`STANDS_FOR`): `wordKind` calls it a noun; with no case it takes the subject's place, then the object's.
+- **English turned round before reading**: "ran, seeing the girl" is read as "seeing the girl, … ran"; "said the king" after a quotation (`tells`) has the king as subject; "but" before "when" is `lead`.
 - **Lent verbs**: "then", "therefore" and the like beside a noun don't make it a clause with its verb left out.
 - **Adverbs of adjectives** (`LemmaContext.adverbs`, id "word~adv"): never stored; look words up with `sentenceContext(lang).byId`, not `lang.words`, or they aren't found.
 - **Left-out words** (`leftOutWords`) compares the words of the English with the meanings of each token, not with what the renderer marked as used.

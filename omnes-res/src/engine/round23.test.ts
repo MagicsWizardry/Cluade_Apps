@@ -65,18 +65,19 @@ describe('1.18.0', () => {
   });
 
   it('2. speech with more than one sentence inside the marks', { timeout: 60000 }, () => {
-    for (const [e, c] of [
-      ['“Do you see it? The girl comes,” the boy said.', '“Es es pu? Tir tort,” kor dikat.'],
-      ["'Do you see it? The girl comes,' the boy said.", "'Es es pu? Tir tort,' kor dikat."],
+    for (const [e, c, alone] of [
+      ['“Do you see me? The girl comes,” the boy said.', '“Es es pu? Tir tort,” kor dikat.'],
+      ['“Do you see it? The girl comes,” the boy said.', '“Es es pu? Tir tort,” kor dikat.', 'me'],
+      ["'Do you see me? The girl comes,' the boy said.", "'Es es pu? Tir tort,' kor dikat."],
       ['‘I run,’ the boy says, ‘and the girl sings.’', '‘E gero,’ kor dikt, ‘ato tir kakt.’'],
       ['The boy said, “I run. The girl sings.”', 'Kor dikat, “E gero. Tir kakt.”'],
       ['“Yes,” the boy said.', '“Sik,” kor dikat.'],
     ]) {
       both(e, c);
       expect(sentenceSpans(c)).toHaveLength(1);
-      expect(text(c)).toBe(e);
+      expect(text(c)).toBe(alone ? e.replace(' it?', ` ${alone}?`) : e);
     }
-    expect(buildPassage(T, '“Do you see it? The girl comes,” the boy said. The king runs.').map((x) => x.built.text)).toEqual(['“Es es pu? Tir tort,” kor dikat.', 'Mon gert.']);
+    expect(buildPassage(T, '“Do you see me? The girl comes,” the boy said. The king runs.').map((x) => x.built.text)).toEqual(['“Es es pu? Tir tort,” kor dikat.', 'Mon gert.']);
     // a quotation with nobody telling it keeps a sentence for each of its own
     expect(sentenceSpans('“E gero. Tir kakt.” Mon gert.')).toHaveLength(3);
     // no word for it: said to be missing
@@ -187,5 +188,48 @@ describe('1.18.0', () => {
     both('The boy runs to the house and to the river.', 'Kor domm stu ato rivm stu gert.');
     both('The boy stands in the house and under the wall.', 'Kor domeb ato mure tes stat.');
     reads('Fer kand mon tort, e gero.', 'But when the king comes, I run.');
+  });
+
+  it('from the first test: passive after a helper, "es" twice, the narration of a question, small words', { timeout: 60000 }, () => {
+    const L = make((L) => {
+      const g = L.grammar;
+      const part = g.partsOfSpeech.find((p) => p.name === 'Particle')!.id;
+      const conj = L.words.find((w) => w.lemma === 'sid')!.posId;
+      const thru = L.words.find((w) => w.lemma === 'tru')!;
+      const extra = [word('leik', 'leik', part, 'no one'), word('jo', 'jo', part, '(question)'), word('esand', 'es', conj, 'and'), word('dot', 'dot', conj, 'for')];
+      L.words.push(...extra, { ...thru, id: 'thru2', lemma: 'rire', meanings: [{ ...thru.meanings[0], gloss: 'through' }] });
+      g.syntax!.connectorWordIds?.push('esand', 'dot');
+      g.syntax!.question = { particleWordId: 'jo', position: 'end' };
+      value(L, 'LOC').english = { prep: 'in; at' };
+    });
+    const b = (e: string, c: string, back = e) => both(e, c, back, L);
+    b('The girl must be praised.', 'Tir larreur vostt.');
+    b('The girl should be praised.', 'Tir larreur vostabit.');
+    b('The girl can be seen.', 'Tir pureur tart.');
+    b('The girl wants to be praised.', 'Tir larreur vest.');
+    b('The king wants the boy to be praised.', 'Mon korm larreur vest.');
+    b('The king ordered the boy to be praised.', 'Mon korm larreur iubat.');
+    b('The boy has to run.', 'Kor gerre vostt.', 'The boy must run.');
+    b('The boy had to run.', 'Kor gerre vostat.');
+    b('The book has to be read.', 'Lib legendo rit.');
+    b('The boy should not run.', 'Kor gerre vostabit le.');
+    b('You see me.', 'Es es pu.');
+    b('You see it.', 'Es es pu.');
+    reads('Es es pu.', 'You see me.', L);
+    reads('“Es ger jo?” kor dikat.', '“Do you run?” the boy said.', L);
+    reads('Es ger jo?', 'Do you run?', L);
+    reads('Sid es ger, tir kakt.', 'If you run, the girl sings.', L);
+    reads('As domm mort, dot es bon rit.', 'She loves the house, for it is good.', L);
+    reads('Kor rivm rire ato domm rire gert.', 'The boy runs through the river and through the house.', L);
+    b('“I see the girl,” said the king.', '“E tirm puo,” mon dikat.', '“I see the girl,” the king said.');
+    b('The boy ran, seeing the girl.', 'Tirm anpuo, kor gerat.', 'Seeing the girl, the boy ran.');
+    b('The girl stands at the house.', 'Tir domeb stat.');
+    expect(renderEnglish(L, checkSentence(L, 'Tir domeb stat.', settleWithEnglish(L, 'Tir domeb stat.', 'The girl stands at the house.')))).toBe('The girl stands at the house.');
+    b('No one runs.', 'Leik gert.');
+    b('I see no one.', 'E leik puo.');
+    b('The boy knows what the girl has.', 'Kor openusae tir habt savt.');
+    b('The boy knows what he has.', 'Kor openusae is habt savt.');
+    b('But when the girl came, the boy ran.', 'Fer kand tir torat, kor gerat.');
+    b('And when the girl came, the boy ran.', 'Ato kand tir torat, kor gerat.');
   });
 });

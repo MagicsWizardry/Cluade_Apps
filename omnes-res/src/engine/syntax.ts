@@ -148,8 +148,12 @@ export const isArticle = (syn: ResolvedSyntax, w: Word | undefined) => !!w && !!
 export function wordKind(syn: ResolvedSyntax, w: Word): WordKind {
   const k = kindOf(syn, w.posId);
   if ((k === 'other' || k === 'particle') && w.meanings.some((m) => m.governs && Object.keys(m.governs).length)) return 'adposition';
+  // "leik" (no one), kept as a particle: it stands where a noun does
+  if ((k === 'other' || k === 'particle') && w.meanings.length && w.meanings.every((m) => STANDS_FOR.test(m.gloss.trim()))) return 'noun';
   return k;
 }
+/** a word that stands for a person or thing with no article: no one, everything */
+export const STANDS_FOR = /^(no one|nobody|nothing|everyone|everybody|everything|someone|somebody|something|anyone|anybody|anything)$/i;
 
 /** The meanings of a preposition that take a case, with their index. */
 export function governedCases(w: Word): { i: number; gloss: string; bundle: Record<ID, ID> }[] {
@@ -1044,6 +1048,7 @@ type Joiner = { tok: number; word: Word; text: string };
 
 const matches = (b: Bundle, m: Record<ID, ID> | undefined) => !!m && Object.keys(m).length > 0 && Object.entries(m).every(([c, v]) => b[c] === v);
 
+const verbFeaturesPassive = (lang: LanguageDoc, b: Bundle) => Object.entries(b).some(([c, x]) => { const cat = lang.grammar.categories.find((y) => y.id === c); return !!cat && valueMeans(cat, x) === 'passive'; });
 /** "wants the girl to run": verbs whose infinitive can have somebody else as its doer. */
 const WANTS_THAT = /^(to )?(want|wish|desire|prefer|expect|need|order|command|ask|allow|let|force|teach|tell|urge)$/i;
 /** "one of the boys", "many of the soldiers", "the best of the kings" */
@@ -1239,7 +1244,9 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     const somebody = os[0] && (os[0].word.kinds?.length ? os[0].word.kinds.some((k) => ['person', 'animal', 'living', 'agent'].includes(k)) : pronIds.has(os[0].word.posId) || !infs.some((c) => isMotion(c.word)));
     if (!infs.length || !somebody) return comp0;
     // ("wants to praise the girl", but "wants the girl to sing")
-    return infs.every((c) => c.word.valency === 'intransitive' || (os.length === 1 && c.word.valency !== 'transitive' && c.word.valency !== 'ditransitive' && !c.word.objectKinds?.length && !!os[0].word.kinds?.includes('person'))) || (os.length >= 2 && infs.length === 1 && infs[0].word.valency !== 'ditransitive') ? { type: 'accInf' } : comp0;
+    // ("wants the boy to be praised")
+    const undergoes = (c: Choice) => os.length === 1 && verbFeaturesPassive(lang, c.bundle) && !c.word.deponent;
+    return infs.every((c) => c.word.valency === 'intransitive' || undergoes(c) || (os.length === 1 && c.word.valency !== 'transitive' && c.word.valency !== 'ditransitive' && !c.word.objectKinds?.length && !!os[0].word.kinds?.includes('person'))) || (os.length >= 2 && infs.length === 1 && infs[0].word.valency !== 'ditransitive') ? { type: 'accInf' } : comp0;
   })();
   // The infinitives of the clause. One can hang on another ("says that the king tries to flee"), and each half of
   // "said that … and …" has its own.
@@ -1619,6 +1626,16 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
       byRole.set(r, [...(byRole.get(r) ?? []), n]);
     } else unplaced.push(n);
   }
+  // "Leik gert", "E leik puo": a particle for "no one" has no case; it does it, or it's what is seen
+  if (caseLanguage && v)
+    for (const n of [...unplaced]) {
+      if (kindOf(syn, n.word.posId) === 'noun' || !n.word.meanings.every((m) => STANDS_FOR.test(m.gloss.trim())) || posCategories(lang, posOf(lang, n.word)).length) continue;
+      const third = Object.entries(v.bundle).every(([c, x]) => { const cat = lang.grammar.categories.find((y) => y.id === c); return !cat || [undefined, 3].includes(numberPerson(cat, x).person); });
+      const role: ClauseRole | undefined = !byRole.get('subject')?.length && third ? 'subject' : !byRole.get('object')?.length && v.word.valency !== 'intransitive' ? 'object' : undefined;
+      if (!role) continue;
+      byRole.set(role, [n]);
+      unplaced.splice(unplaced.indexOf(n), 1);
+    }
   if (!caseLanguage && v) {
     // No case: read subject and object from the clause order.
     const order = (syn.wordOrder === 'free' ? 'SVO' : syn.wordOrder).replace('V', '');
@@ -2182,7 +2199,9 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     // its own, "ne veniret", the other word is right too)
     const would = once(ctx, 'would', () => bareWould(lang, syn))?.bundle;
     const wouldish = cmdish && !!would && Object.keys(would).length > 0 && Object.entries(would).every(([c, x]) => v.bundle[c] === x);
-    for (const c of wouldish ? [] : ch) {
+    // "should not run": a wish's form of "need", said as a statement
+    const should = cmdish && !!v.word.complement && v.word.meanings.some((m) => /^(to )?(need|must|should|ought to|can|be able to|have to)$/i.test(m.gloss.trim())) && links.some((l) => l.to === v.tok && l.type === 'complement');
+    for (const c of wouldish || should ? [] : ch) {
       const wrong = cmdish ? c.word.id === negSet.particleWordId : c.word.id === negSet.commandWordId;
       // (an infinitive's own "not" is a statement's, whatever the main verb is)
       if (!wrong || (cmdish && infinitiveNot(syn, c.tok, (k) => links.some((l) => l.from === k && l.to === v.tok && l.type === 'complement')))) continue;
@@ -2393,7 +2412,7 @@ export function settlePronouns(lang: LanguageDoc, r: CheckResult, said: { addres
     const vt = clause?.toks.find((k) => r.tokens[k].role === 'verb');
     const doer = vt === undefined ? undefined : personOf(r.tokens[vt].bundle);
     const thing = said.thing || r.tokens.some((x, k) => k < i && !clause?.toks.includes(k) && isThing(lang, x));
-    const want = (addressesSomebody(lang, r) || said.addressed) && doer !== 2 ? 2 : thing && persons.has(3) ? 3 : doer !== 2 ? 2 : persons.has(3) ? 3 : 1;
+    const want = (addressesSomebody(lang, r) || said.addressed) && doer !== 2 ? 2 : thing && persons.has(3) ? 3 : doer !== 2 ? 2 : persons.has(1) ? 1 : 3;
     if (personOf(t.bundle) === want) return;
     const pick = all.find((a) => personOf(a.bundle) === want && (want !== 3 || isNeuter(lang, a.bundle))) ?? all.find((a) => personOf(a.bundle) === want);
     if (!pick) return;
@@ -2495,7 +2514,13 @@ export function checkSentence(lang: LanguageDoc, text: string, choices: Record<n
     const jw = j !== undefined && j === r.tokens.findIndex((t) => t.text) ? ctx0.byId.get(r.tokens[j]?.wordId ?? '') : undefined;
     return !!jw && coordinates(jw) && !onlyAlso(jw);
   };
-  const cost = (r: CheckResult) => r.issues.reduce((t, x) => t + WEIGHT[x.severity], 0) + 1.5 * verbless(r) + (onlySubordinate(r) ? 2 : 0) + (leadingAnd(r) ? 0.6 : 0);
+  // "Sid es gert": right after "if" or "for", it's "you" or "it", never "and"
+  const ifAnd = (r: CheckResult) => r.clauses.some((c) => {
+    const jw = c.joiner ? ctx0.byId.get(r.tokens[c.joiner]?.wordId ?? '') : undefined;
+    const p = c.joiner ? toks[c.joiner - 1] : undefined;
+    return !!jw && !!p && coordinates(jw) && !onlyAlso(jw) && !/[.,!?;:]/.test(p.trail) && p.readings.some((e) => { const w = ctx0.byId.get(e.wordId); return !!w && !coordinates(w) && w.meanings.some((m) => /^(if|for|because|when|while|although|since|unless|whether)$/i.test(m.gloss.trim())) && (syn.connectorWordIds.includes(w.id) || wordKind(syn, w) === 'other' || wordKind(syn, w) === 'particle'); });
+  });
+  const cost = (r: CheckResult) => r.issues.reduce((t, x) => t + WEIGHT[x.severity], 0) + 1.5 * verbless(r) + (onlySubordinate(r) ? 2 : 0) + (leadingAnd(r) ? 0.6 : 0) + (ifAnd(r) ? 1 : 0);
   let best: CheckResult | undefined;
   let bestCost = Infinity;
   for (let mask = 0; mask < 1 << both.length; mask++) {
@@ -2662,6 +2687,7 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
     return false;
   };
   let headless: number | undefined;
+  const onlyAdp = new Set<number>();
   /** the verb of the clause "who …" at `i` is said: does its object come after it ("qui amat puellam | bonus est")? */
   const headlessGoesOn = (i: number): boolean => {
     const nx = near(i, 1);
@@ -2812,6 +2838,8 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
         likes.add(i);
       } else if (cw && coordinates(cw) && !t.clitic && ppPair(i)) {
         const [a, b] = ppPair(i)!;
+        // "through the river and through the house", with "through" written like "to be"
+        for (const k of [a, b]) if (adpTok(a) && adpTok(b) && isVerbTok(k)) onlyAdp.add(k);
         coord.set(b, a);
         andToks.add(i);
       } else if (cw) {
@@ -3156,9 +3184,10 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
    * Readings worth trying: a form that doesn't exist only when the word has no real reading; the same word
    * and values only once; and the author's own pick for this word, when they made one (key: −(token+1)).
    */
-  const pruneReadings = (rs: FormEntry[], i: number): FormEntry[] => {
+  const pruneReadings = (all0: FormEntry[], i: number): FormEntry[] => {
     const picked = choices[-(i + 1)];
-    if (picked !== undefined && rs[picked % 1000]) return [rs[picked % 1000]];
+    if (picked !== undefined && all0[picked % 1000]) return [all0[picked % 1000]];
+    const rs = onlyAdp.has(i) ? all0.filter((e) => wordKind(syn, ctx.byId.get(e.wordId)!) === 'adposition') : all0;
     const real = rs.filter((e) => !e.gap);
     const pool = real.length ? real : rs;
     const seen = new Set<string>();
