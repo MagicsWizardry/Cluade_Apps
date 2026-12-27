@@ -1230,7 +1230,7 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   // "sees the girl run", "made him go": a verb of seeing, hearing, making or letting takes an object and a plain verb
   const SEE_MAKE = /^(to )?(see|hear|watch|feel|notice|make|let|observe)$/i;
   const comp0 = v?.word.complement ?? (v && v.word.meanings.some((m) => SEE_MAKE.test(m.gloss.trim())) && allVerbs.some((c) => c !== v && isInf(c)) ? ({ type: 'accInf' } as VerbComplement) : v && !isInf(v) && allVerbs.some((c) => c !== v && isInf(c)) ? infTypeOf(v.word) : undefined);
-  // "Tiri taras gerise vesin" (the boy wants the girl to run): somebody in the object's case beside "want" and a verb that
+  // "Kor tirm gerre vest" (the boy wants the girl to run): somebody in the object's case beside "want" and a verb that
   // takes no object is the one who is to do it
   const comp = ((): typeof comp0 => {
     if (!v || comp0?.type !== 'infinitive' || !v.word.meanings.some((m) => WANTS_THAT.test(m.gloss.trim()))) return comp0;
