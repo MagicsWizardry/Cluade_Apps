@@ -148,4 +148,50 @@ describe('1.15.0', () => {
     both(T, 'Whom do you see?', 'Openus es pu?');
     expect(build(T, 'Who is the boy seeing?').text).toBe('Openus kor put?');
   });
+  it('11. "would" next to other things: not, that, can, a relative clause', () => {
+    const T = teles();
+    // the unreal "if" form says "not" as a statement does; wishes and commands keep their own word
+    expect(issues(T, 'E kakabio le.')).toEqual([]);
+    expect(issues(T, 'Sid e gerabio le, e kakabio le.')).toEqual([]);
+    expect(issues(T, 'Kaks le!')).toContain('Commands and wishes take “ler” for “not”.');
+    // on the verb for "can"
+    both(T, 'I would be able to run.', 'E gerre tarabio.');
+    both(T, 'I would not be able to run.', 'E gerre tarabio le.');
+    both(T, 'Would you be able to run?', 'Es gerre tarabi?');
+    both(T, 'If I ran, I would be able to sing.', 'Sid e gerabio, e kakre tarabio.');
+    both(T, 'I could run.', 'E gerre tarao.');
+    const off = teles();
+    off.grammar.syntax!.unreal = { off: true };
+    expect(build(off, 'I would be able to run.')).toMatchObject({ text: 'E gerre taro.', missing: ['would'] });
+    // in a relative clause, unless the verb outside it is past (there it can be the sequence of tenses)
+    both(T, 'The boy who would run sings.', 'Kor, wero gerabit, kakt.');
+    both(T, 'The boy whom the mother would see runs.', 'Kor, werus mater puabit, gert.');
+    both(T, 'I see the boy who would not run.', 'E korm, wero gerabit le, puo.');
+    both(T, 'The boy who would run would sing.', 'Kor, wero gerabit, kakabit.');
+    both(T, 'The boy who was running sings.', 'Kor, wero gerabt, kakt.');
+    expect(read(T, 'Kor, wero gerabit, kakat.')).toBe('The boy who was running sang.');
+    // the main verb's helpers after a relative clause are its own
+    both(T, 'The boy who runs can sing.', 'Kor, wero gert, kakre tart.');
+    both(T, 'The boy who runs does not sing.', 'Kor, wero gert, kakt le.');
+    // a clause that becomes an infinitive with no future of its own: listed
+    const S = teles();
+    S.words = S.words.filter((w) => !w.meanings.some((m) => m.gloss === 'say'));
+    S.words.push(word('dik', 'dik', 'v', 'say', { classId: 'c1', valency: 'transitive', complement: { type: 'accInf' } }));
+    expect(build(S, 'The boy says that he would sing.')).toMatchObject({ text: 'Kor is kakre dikt.', missing: ['would'] });
+    expect(build(S, 'The boy said that he would run.').missing).toEqual(['would']);
+    expect(build(S, 'The boy says that he will run.').missing).toEqual(['will']);
+    both(S, 'The boy says that he runs.', 'Kor is gerre dikt.');
+  });
+  it('12. "Is that your house?": "that" is what is asked about', () => {
+    const T = teles();
+    both(T, 'Is that your house?', 'Aroae dom esp rit?');
+    both(T, 'Is that a house?', 'Aroae dom rit?');
+    both(T, 'Is that the boy?', 'Aroae kor rit?', 'Is that a boy?');
+    both(T, 'Is that not a house?', 'Aroae dom rit le?');
+    both(T, 'Is that good?', 'Aroae bon rit?');
+    both(T, 'Is this your house?', 'Eroae dom esp rit?');
+    both(T, 'Is that house good?', 'Dom arou bona rit?');
+    both(T, 'Is that boy your father?', 'Kor aro pater esp rit?');
+    both(latinCases(), 'Is that good?', 'Id bonum est?');
+  });
 });

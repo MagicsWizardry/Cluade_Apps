@@ -1711,7 +1711,11 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   const negSet = syn.negation;
   if (negSet?.commandWordId && negSet.particleWordId && v) {
     const cmdish = !joiner && bundleWants(lang, v.bundle, ['imperative', 'subjunctive']);
-    for (const c of ch) {
+    // "I would not sing", "if I ran, I would not sing": the unreal "if" form says "not" as a statement does (in a wish of
+    // its own, "ne veniret", the other word is right too)
+    const would = bareWould(lang, syn)?.bundle;
+    const wouldish = cmdish && !!would && Object.keys(would).length > 0 && Object.entries(would).every(([c, x]) => v.bundle[c] === x);
+    for (const c of wouldish ? [] : ch) {
       const wrong = cmdish ? c.word.id === negSet.particleWordId : c.word.id === negSet.commandWordId;
       if (!wrong) continue;
       const right = ctx.byId.get(cmdish ? negSet.commandWordId : negSet.particleWordId);

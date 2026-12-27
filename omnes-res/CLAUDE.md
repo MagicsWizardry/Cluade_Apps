@@ -98,6 +98,7 @@ Quick probes: write a throwaway `src/engine/zz.test.ts` that builds a fixture, c
 - **"es" after a noun** (`firstOfList`): a list of three or more shows itself by the repeated word; with two, only a clitic
   counts, or "kor mater ato gert" (a mistake) would pass. `ParseLink.joinTok` tells the renderer where the word stands.
 - **"I would sing"** (`bareWould`): only a main clause with no "if", and only a form that isn't also the plain statement's.
+  A relative clause reads "would" too, unless the verb outside it is past: there Latin "qui curreret" is a plain past.
 - **"Das ist …"**: German "das" is article, relative and demonstrative. An article with no noun after it is
   penalised; a relative word outside a relative clause with "to be" reads "that".
 - **Ties are common** (twin readings of the same structure). Changing an unrelated penalty can flip which twin
@@ -135,7 +136,10 @@ helper per verb, tags (incl. "Don't use when translating"). Phonology: start-of-
 - "Both the boy who sings and the girl run": a relative clause in the first half of a pair takes the second half with it.
 - An owner between the halves of a pair ("ato dom korp ato mater", "my father and the mother") isn't read as "both", and
   its verb may be read as singular.
-- "I would have sung" lists "would" as missing when the language has no conditional. So does "would" after "that" / "because".
+- "I would have sung" lists "would" as missing when the language has no conditional. So does "would" after "that" / "because",
+  and "would" / "will" in a clause that becomes an infinitive with no future of its own.
+- "The boy who would run sang" is built, but reads back "who was running" (see `bareWould` above).
+- "The boy says that he does not run" becomes "does not say that he runs" where "say" takes an infinitive.
 - German: "Die Kinder schläft" is only a warning (a dative reading competes); an article's or pronoun's
   adjective ending must be set by hand on each word.
 - Long Latin (Caesar, Cicero): about 1 in 4 sentences fully right. Main patterns: hyperbaton (adjective far
