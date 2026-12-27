@@ -354,8 +354,15 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
     }
     const before = lo - 1;
     const bw = before >= 0 ? wordAt(before) : undefined;
+    const after = hi + 1;
     if (word === 'nor') return bw && coordinates(bw) && /^(nor|neither)$/i.test(primaryGloss(bw)) ? { word, open: 'neither', openTok: before } : { word, open: 'neither' };
     if (word === 'or' && bw && coordinates(bw) && /^(or|either)$/i.test(primaryGloss(bw))) return { word, open: 'either', openTok: before };
+    // "ato kor ato mater" / "kor es mater es": the and-word before the first, or after the second, is "both"
+    if (word === 'and') {
+      const aw = wordAt(after) ;
+      if (bw && coordinates(bw) && /^(and|both)$/i.test(primaryGloss(bw))) return { word, open: 'both', openTok: before };
+      if (aw && coordinates(aw) && /^and$/i.test(primaryGloss(aw)) && toks.slice(lo + 1, hi).some((x) => x.wordId === aw.id)) return { word, open: 'both', openTok: after };
+    }
     if (word === 'but' && negAt(before)) return { word, open: 'not', openTok: before };
     // "kor le ser mater": a "not" that follows what it negates
     if (word === 'but' && negAt(lo + 1)) return { word, open: 'not', openTok: lo + 1 };
@@ -761,6 +768,16 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
     const qIsSubject = qTok !== undefined && subjLink?.from === qTok;
     const mainQuestion = isQ && !embedded && (!cl.kind || cl.kind === 'quote') && cl.joiner === undefined && !qIsSubject;
     const vp = englishVerb(v ? primaryGloss(v) : `[${vt.text}]`, { ...f, negative: negIdx >= 0 && cl.toks.includes(negIdx), question: mainQuestion, subordinate: !!cl.kind || (cl.joiner !== undefined && !coordinates(wordAt(cl.joiner)!)) }, v);
+    // "kor leste gert leste kakt": a joining word right before the verb opens a pair of verbs (neither / both / either)
+    const pairTok = cl.toks.find((k) => k < verbTok && k !== cl.joiner && !used.has(k) && wordAt(k) && coordinates(wordAt(k)!) && !r.links.some((l) => l.type === 'and' && (l.from > k ? l.to < k : false)) && cl.toks.every((j) => j <= k || j >= verbTok || toks[j].kind !== 'noun'));
+    if (pairTok !== undefined) {
+      const g = cleanGloss(primaryGloss(wordAt(pairTok)!)).toLowerCase();
+      const open = g === 'nor' || g === 'neither' ? 'neither' : g === 'or' || g === 'either' ? 'either' : g === 'and' || g === 'both' ? 'both' : undefined;
+      if (open) {
+        used.add(pairTok);
+        vp.words = [open, ...vp.words];
+      }
+    }
     // "if the boy were good": "to be" in an unreal condition is "were"
     if (unrealIf && v && isCopula(v)) vp.words = vp.words.map((x) => (x === 'was' ? 'were' : x));
     // "must run", "could run", "has to run": a modal verb with an infinitive is English's own helper
@@ -1017,7 +1034,7 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
     return out.join('').replace(/^, /, '').replace(/\s+/g, ' ').trim();
   }
   // "and" between clauses written as a coordinating word already sits at the start of the clause
-  let s = parts.map((p) => p.text).filter(Boolean).join(', ').replace(/, (and|or|but) /g, ' $1 ');
+  let s = parts.map((p) => p.text).filter(Boolean).join(', ').replace(/, (and|or|but|nor) /g, ' $1 ');
   s = s.replace(/\s+/g, ' ').trim();
   if (!s) return '';
   // a phrase set off by commas at the end of the sentence needs no closing comma
@@ -1112,7 +1129,7 @@ export interface EnglishNoun {
   /** the joining word, when not "and" */
   joinedBy?: 'or' | 'nor' | 'but';
   /** "neither the boy …", "either …", "not the boy but …": said before the first of the pair */
-  pairOpen?: 'neither' | 'either' | 'not';
+  pairOpen?: 'neither' | 'either' | 'both' | 'not';
   /** "the girl having been praised, …": an absolute phrase */
   absolute?: boolean;
   /** "Whose house …?": owned by the question word */
@@ -1141,6 +1158,8 @@ export interface EnglishClauseReading {
   there?: boolean;
   /** "let's run" */
   letUs?: boolean;
+  /** "neither runs nor sings": the pair word before the first of two verbs */
+  verbPair?: 'neither' | 'either' | 'both';
   /** adverbs ("never", "quickly") */
   adverbs?: ID[];
 }
@@ -1264,7 +1283,7 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
   let andNext = false;
   let pendingNo: ID | undefined;
   let joinNext: 'and' | 'or' | 'nor' | 'but' = 'and';
-  let pairWord: 'neither' | 'either' | 'not' | undefined;
+  let pairWord: 'neither' | 'either' | 'both' | 'not' | undefined;
   const joinIfAnd = (n: EnglishNoun) => {
     if (pendingNo) {
       n.pronMods = [...(n.pronMods ?? []), pendingNo];
@@ -1628,8 +1647,13 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
     }
     // "neither the boy nor the girl", "either …", "not the boy but the girl": a word before the first of a pair
     const nounAt = (k: number) => !!toks[k] && (DET.has(toks[k].text) || !!PRON[toks[k].text] || toks[k].lex.some((l) => l.kind === 'noun' || l.kind === 'adj'));
-    if ((w === 'neither' || w === 'either') && nounAt(i + 1)) {
+    if ((w === 'neither' || w === 'either' || w === 'both') && nounAt(i + 1)) {
       pairWord = w;
+      continue;
+    }
+    // "neither runs nor sings", "both runs and sings": before the first of two verbs
+    if ((w === 'neither' || w === 'either' || w === 'both') && toks[i + 1]?.lex.some((l) => l.kind === 'verb')) {
+      cur.verbPair = w;
       continue;
     }
     if (w === 'not' && nounAt(i + 1) && toks.slice(i + 1).some((x) => x.text === 'but') && !verbSeen && !aux.length) {
@@ -2162,6 +2186,7 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
     return b;
   };
   let prevSubject: EnglishNoun | undefined;
+  const pairJoinSpellings: string[] = [];
   let prevWasSubordinate = false;
   for (const ec of work) {
     const joinWord = ec.joiner && lang.words.find((w) => syn.connectorWordIds.includes(w.id) && w.meanings.some((m) => m.gloss.trim().toLowerCase() === ec.joiner));
@@ -2270,6 +2295,15 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
     // "давай играть", "читал бы": a word for "let's" before the verb, for "would" after it
     if (hortF?.wordId) spec.preVerb = [hortF.wordId];
     if (unrealB?.wordId) spec.postVerb = [unrealB.wordId];
+    // "neither runs nor sings": the joining word (nor / and / or) before the first verb too
+    if (ec.verbPair) {
+      const g = ec.verbPair === 'neither' ? 'nor' : ec.verbPair === 'both' ? 'and' : 'or';
+      const pw = lang.words.find((x) => syn.connectorWordIds.includes(x.id) && x.meanings.some((m) => cleanGloss(m.gloss).toLowerCase() === g || cleanGloss(m.gloss).toLowerCase() === ec.verbPair));
+      if (pw) {
+        spec.preVerb = [...(spec.preVerb ?? []), pw.id];
+        pairJoinSpellings.push(spell(pw.lemma, lang.orthography).toLowerCase());
+      }
+    }
     // conditions say "not" as statements do
     if (unreal || ec.joiner === 'if') spec.plainNot = true;
     // a command: "Don't praise the mother!" (no subject, the plain verb, "do not" / "don't")
@@ -2428,6 +2462,7 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
       const first = ec.nouns[ec.nouns.indexOf(n) - 1];
       if (first?.pairOpen === 'not') lastPhrase.notFirst = true;
       if (first?.pairOpen === 'either') lastPhrase.eitherFirst = true;
+      if (first?.pairOpen === 'both') lastPhrase.bothFirst = true;
       return true;
     };
     let vocative = '';
@@ -2669,7 +2704,9 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
   if (!texts.length) return { text: '', gloss: '', missing: [...new Set(missing)] };
   // a clause after the first doesn't start with a capital ("Sid kor gerin, mater kakun"), unless it's a name
   const nameStart = (x: string) => lang.words.some((w) => /^[A-Z]/.test(spell(w.lemma, lang.orthography)) && x.startsWith(spell(w.lemma, lang.orthography)));
-  const t = texts.map((x, k) => (k === 0 || nameStart(x) ? x : x[0].toLowerCase() + x.slice(1))).join(', ');
+  let t = texts.map((x, k) => (k === 0 || nameStart(x) ? x : x[0].toLowerCase() + x.slice(1))).join(', ');
+  // "kor leste gert leste kakt": no comma inside a pair of verbs
+  for (const sp of pairJoinSpellings) t = t.split(`, ${sp} `).join(` ${sp} `);
   // nothing English vanishes: a word the dictionary has that wasn't used, and isn't a little word English needs, is listed
   {
     const lexAll = lexicon(lang, syn);
@@ -2684,9 +2721,9 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
       // "no" said by the language's "not"
       if (word === 'no' && syn.negation?.particleWordId) continue;
       // a joining word is fine when the language has one for it ("neither" may be said by the "nor" word)
-      if (/^(or|nor|but|neither|either)$/.test(word)) {
+      if (/^(or|nor|but|neither|either|both)$/.test(word)) {
         const has = (g: string) => lang.words.some((x) => x.meanings.some((m) => m.gloss.trim().toLowerCase() === g));
-        if (!(has(word) || (word === 'neither' && has('nor')) || (word === 'either' && has('or')))) missing.push(word);
+        if (!(has(word) || (word === 'neither' && has('nor')) || (word === 'either' && has('or')) || (word === 'both' && has('and')))) missing.push(word);
         continue;
       }
       const ls = byWord.get(word) ?? [];

@@ -189,6 +189,8 @@ export interface PhraseSpec {
   notFirst?: boolean;
   /** "either the boy or the girl" */
   eitherFirst?: boolean;
+  /** "both the boy and the girl": the and-word before the first too */
+  bothFirst?: boolean;
   /** a participle's own object ("praising the boy") */
   object?: PhraseSpec;
   /** a passive participle's doer ("praised by the boy") */
@@ -349,7 +351,7 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
       const andW = byGloss(join) ?? byGloss('and');
       if (!andW) errors.push(`No word for “${join}” among the words that join clauses`);
       // "neither … nor": a word for "neither" (or the "nor" word again) before the first; "not … but": "not" before the first
-      const opener = join === 'nor' ? (byGloss('neither') ?? andW) : join === 'but' && p.notFirst && syn.negation?.particleWordId ? ctx.byId.get(syn.negation.particleWordId) : join === 'or' && p.eitherFirst ? byGloss('either') : undefined;
+      const opener = join === 'nor' ? (byGloss('neither') ?? andW) : join === 'but' && p.notFirst && syn.negation?.particleWordId ? ctx.byId.get(syn.negation.particleWordId) : join === 'or' && p.eitherFirst ? (byGloss('either') ?? andW) : join === 'and' && p.bothFirst ? (byGloss('both') ?? andW) : undefined;
       if (opener) words = [buildWord(lang, ctx, opener, {}, 'particle', errors), ...words];
       for (const o of p.and) {
         const ow = phrase({ ...o, bundle: { ...(o.bundle ?? {}) } }, role, marking);
@@ -1932,8 +1934,17 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
         const lNeg = l >= 0 && toks[l].readings.some((e) => negIds.has(e.wordId)) ? near(l, -1) : -1;
         // "diu atque acriter" (long and fiercely): two adverbs joined stay in their clause
         const advTok = (k: number) => k >= 0 && wordsAt(k).length > 0 && wordsAt(k).every((w) => wordKind(syn, w) === 'adverb');
+        // "kor es mater es gert" (both the boy and the mother): the same word again after the second of a pair closes it
+        const lPartner = l >= 0 ? coord.get(l) : undefined;
+        const pairClose = coordinates(cw) && lPartner !== undefined && toks.slice(lPartner + 1, l).some((x) => x.readings.some((e) => e.wordId === cw.id));
+        // "kor leste gert leste kakt" (the boy neither runs nor sings): before a verb, with the same word before a later verb
+        const verbPairOpen = coordinates(cw) && r >= 0 && isVerbTok(r) && (l < 0 || !isVerbTok(l)) && !all[at].toks.some((k) => isVerbTok(k)) && toks.slice(r + 1).some((x, k) => x.readings.some((e) => e.wordId === cw.id) && isVerbTok(near(r + 1 + k, 1)));
         if (coordinates(cw) && advTok(l) && advTok(r)) andToks.add(i);
-        else if (pairOpen) andToks.add(i);
+        else if (pairOpen || pairClose) andToks.add(i);
+        else if (verbPairOpen) {
+          andToks.add(i);
+          all[at].toks.push(i);
+        }
         else if (coordinates(cw) && lNeg >= 0 && r >= 0 && [...rc].some((k) => nounCases(lNeg).has(k)) && !isVerbTok(lNeg) && !isVerbTok(r)) {
           coord.set(r, lNeg);
           andToks.add(i);
