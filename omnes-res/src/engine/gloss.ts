@@ -3,7 +3,7 @@ import { undoInitialChanges } from './morphology';
 import { usableFirst } from './tags';
 import { inventory, segment } from './core';
 import { lemmaContext, Morpheme, paradigm, effectiveLemma, primaryGloss, bundleLabel, formKeyLabel, PTCP } from './morphology';
-import { read, spell } from './orthography';
+import { apostropheLetter, read, spell } from './orthography';
 import type { Bundle, LanguageDoc, Word } from './types';
 
 export interface FormEntry {
@@ -76,27 +76,40 @@ export interface GlossToken {
   clitic?: 'before' | 'after';
 }
 
-export function tokenize(text: string): { word: string; trail: string }[] {
+/** Words with what follows each. `letters`: the language writes a sound with an apostrophe, so none of them are quotation marks. */
+export function tokenize(text: string, letters = false): { word: string; trail: string }[] {
   const out: { word: string; trail: string }[] = [];
-  const re = /([\p{L}\p{M}'’ʼ\-]+)([^\p{L}\p{M}'’ʼ\-]*)/gu;
-  const lead = text.match(/^[^\p{L}\p{M}]*/u)?.[0] ?? '';
-  if (lead) out.push({ word: '', trail: lead });
+  // ‘ … ’ around a sentence are quotation marks, not part of the words
+  const marks = new Set<number>();
+  if (!letters)
+    for (const m of text.matchAll(/(^|[^\p{L}\p{M}])‘(?=[\p{L}\p{M}])[^‘]*?(?:[.,!?…]’(?![\p{L}\p{M}])|\s[\p{L}\p{M}'\-]+’(?=[.,!?;:]))/gu)) marks.add(m.index! + m[1].length).add(m.index! + m[0].length - 1);
+  const src = [...marks].reduce((s, k) => s.slice(0, k) + (s[k] === '‘' ? '\u0001' : '\u0002') + s.slice(k + 1), text);
+  // (an apostrophe or a hyphen on its own is no word)
+  const re = /(['’ʼʻ‘\-]*[\p{L}\p{M}][\p{L}\p{M}'’ʼʻ‘\-]*)((?:(?!['’ʼʻ‘\-]*[\p{L}\p{M}])[^])*)/gu;
+  const lead = src.match(/^(?:(?!['’ʼʻ‘\-]*[\p{L}\p{M}])[^])*/u)?.[0] ?? '';
+  const back = (x: string) => x.replace(/\u0001/g, '‘').replace(/\u0002/g, '’');
+  if (lead) out.push({ word: '', trail: back(lead) });
   let m: RegExpExecArray | null;
-  while ((m = re.exec(text))) out.push({ word: m[1], trail: m[2] });
+  while ((m = re.exec(src))) out.push({ word: m[1], trail: back(m[2]) });
   return out;
 }
 
 export function glossText(lang: LanguageDoc, text: string): GlossToken[] {
   const ix = formIndex(lang);
+  const letters = apostropheLetter(lang.orthography);
   const readWord = (word: string, trail: string): GlossToken => {
-    const r = read(word.replace(/^['’ʼ\-]+|['’ʼ\-]+$/g, ''), lang.orthography);
-    let readings = ix.byIpa.get(r.ipa.normalize('NFC')) ?? [];
+    let r = read(word, lang.orthography);
+    let readings = (letters && ix.byIpa.get(r.ipa.normalize('NFC'))) || [];
+    if (!readings.length) {
+      r = read(word.replace(/^['’ʼʻ‘\-]+|['’ʼʻ‘\-]+$/g, ''), lang.orthography);
+      readings = ix.byIpa.get(r.ipa.normalize('NFC')) ?? [];
+    }
     // a word whose first sound was changed by the word before it ("ferch" = merch after "y"): the forms it comes from
     if (!readings.length && lang.grammar.initialChanges?.length) readings = undoInitialChanges(lang, r.ipa.normalize('NFC')).flatMap((x) => ix.byIpa.get(x) ?? []);
     return { text: word, trail, ipa: r.ipa, readings, unknownChars: r.unknown };
   };
   const clitics = lang.words.filter((w) => w.clitic).map((w) => ({ w, sp: spell(w.lemma, lang.orthography).toLowerCase() })).filter((c) => c.sp);
-  return tokenize(text).flatMap(({ word, trail }): GlossToken[] => {
+  return tokenize(text, letters).flatMap(({ word, trail }): GlossToken[] => {
     if (!word) return [{ text: '', trail, ipa: '', readings: [], unknownChars: [] }];
     const whole = readWord(word, trail);
     if (whole.readings.length || !clitics.length) return [whole];

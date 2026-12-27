@@ -7,6 +7,7 @@
  * phrases like "in the building"), then the sentence builder.
  * The check compares the two readings and names only differences in meaning.
  */
+import { glossText } from './gloss';
 import { englishBases } from './vocab';
 import { PAST, PAST_PARTICIPLE, PLURALS, englishParticiple, participleWording } from './english';
 import { englishIng, englishPast, englishPastParticiple, englishPlural, englishThird, IRREGULAR_VERBS, pastIsBase } from './englishforms';
@@ -308,7 +309,15 @@ const OBJ_PRONOUN: Record<string, string> = { i: 'me', we: 'us', he: 'him', she:
 const cleanGloss = (g?: string) => (g ?? '').replace(/^=|=$/g, '').replace(/\./g, ' ').trim();
 
 /** The sentence before, and the one before that (what its own "it" is about). */
-export type ReadBefore = CheckResult & { before?: CheckResult };
+export type ReadBefore = CheckResult & { before?: CheckResult; subject?: SubjectSaid | null };
+/** Who a sentence is about, for a sentence after it that leaves its subject out or says it with a pronoun. */
+export interface SubjectSaid {
+  said: 'he' | 'she' | 'it';
+  gender?: 'm' | 'f' | 'n';
+  wordId?: ID;
+  /** said with a pronoun, or left out again */
+  pronoun?: boolean;
+}
 
 /**
  * The English the checker reads in a sentence: "People were walking in the building."
@@ -316,6 +325,17 @@ export type ReadBefore = CheckResult & { before?: CheckResult };
  * `before` is the sentence just before it in the same paragraph: a subject left out, or a pronoun, can be about it.
  */
 export function renderEnglish(lang: LanguageDoc, r: CheckResult, before?: ReadBefore): string {
+  return renderWith(lang, r, before).text;
+}
+
+/** The English, and who the sentence is about. */
+export function renderWith(lang: LanguageDoc, r: CheckResult, before?: ReadBefore): { text: string; subject?: SubjectSaid } {
+  let subject: SubjectSaid | undefined;
+  const text = renderSentence(lang, r, before, (s) => void (subject = s));
+  return { text, ...(subject ? { subject } : {}) };
+}
+
+function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | undefined, about: (s: SubjectSaid | undefined) => void): string {
   const syn = resolveSyntax(lang);
   const ctx = sentenceContext(lang);
   const toks = r.tokens;
@@ -390,6 +410,8 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult, before?: ReadBe
     const own = nounsOf(b.tokens, g);
     return own.length || !b.before || !b.tokens.some((t) => t.wordId && isPronoun(ctx.byId.get(t.wordId)) && genderAt(t) === g) ? own : nounsOf(b.before.tokens, g);
   };
+  /** who the sentence before is about */
+  const was = (): SubjectSaid | undefined => (!before || before.exclaim ? undefined : before.subject !== undefined ? (before.subject ?? undefined) : renderWith(lang, before, before.before).subject);
   const saysIt = (pool: Word[]) => pool.length > 0 && pool.every((w) => w.kinds?.length && !w.kinds.includes('person'));
   /** a pronoun in English; "it" when the noun it can stand for is a thing, whatever its gender ("the earth …, it …") */
   const saidPronoun = (i: number, asObject: boolean): string | undefined => {
@@ -398,9 +420,19 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult, before?: ReadBe
     const g = genderAt(toks[i]);
     const own = r.clauses.find((c) => c.toks.includes(i));
     const head = own?.head !== undefined ? linkFrom(own.head, 'relative')?.to : undefined;
+    // "He sees the earth and he runs": the pronoun that is the subject before it goes on, unless this one is the object of
+    // the same "he" ("he sees the mountain and climbs it")
+    const mine = own && r.links.find((l) => l.type === 'subject' && own.toks.includes(l.from) && own.toks.includes(l.to));
+    if (!asObject || (mine && mine.from !== i && !(isPronoun(wordAt(mine.from)) && genderAt(toks[mine.from]) === g))) {
+      const lastSubject = r.links.filter((l) => l.type === 'subject' && l.from < i && !own?.toks.includes(l.from) && !nounNumber(lang, toks[l.from].bundle) && genderAt(toks[l.from]) === g).map((l) => l.from).sort((a, b) => b - a)[0];
+      if (lastSubject !== undefined && isPronoun(wordAt(lastSubject))) return saidPronoun(lastSubject, false) === 'it' ? 'it' : p;
+      if (lastSubject === undefined && !nounsOf(toks.filter((_, k) => k < i && k !== head && !own?.toks.includes(k)), g).length && was()?.pronoun && was()!.gender === g) return was()!.said === 'it' ? 'it' : p;
+    }
     const here = nounsOf(toks.filter((_, k) => k < i && k !== head && !own?.toks.includes(k)), g);
     return saysIt(here.length ? here : before ? nounsLike(before, g) : []) ? 'it' : p;
   };
+  /** participle phrases said before their clause */
+  const fronted: string[] = [];
   const nounNot = new Set<number>();
   for (const l of r.links) if (l.type === 'and') {
     const j = joinOf(l.from, l.to);
@@ -681,7 +713,10 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult, before?: ReadBe
       const pobj = r.links.filter((x) => x.to === l.from && x.type === 'object');
       const pag = r.links.filter((x) => x.to === l.from && x.type === 'agent');
       const text = adjText(l.from);
-      if (/\s/.test(text) || pobj.length || pag.length) after.push([text, ...pobj.map((o) => np(o.from, true)), ...pag.map((o) => 'by ' + np(o.from, true))].join(' '));
+      const said = [text, ...pobj.map((o) => np(o.from, true)), ...pag.map((o) => 'by ' + np(o.from, true))].join(' ');
+      // "Seeing the girl, the boy …": set off by commas, it's said first
+      if (r.clauses.some((c) => c.phrase?.includes(l.from))) fronted.push(said);
+      else if (/\s/.test(text) || pobj.length || pag.length) after.push(said);
     }
     // "the king himself": an intensive pronoun follows its noun; "all the enemies": "all" and "both" come before "the"
     const selfMods = pronMods.filter((m) => /self$|selves$/.test(m));
@@ -690,7 +725,7 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult, before?: ReadBe
     // "the things belonging to others": a describing word said in several English words ("-ing …", "of …") follows the noun
     const longMods = mods.filter((m) => !pronMods.includes(m) && /^\w+ing (to|of|with|from|for|in)\b/.test(m) && !after.some((a) => a === m || a.startsWith(m + ' ')));
     after.unshift(...longMods);
-    const otherMods = mods.filter((m) => !pronMods.includes(m) && !quant.includes(m) && !after.some((a) => a === m || a.startsWith(m + ' ')));
+    const otherMods = mods.filter((m) => !pronMods.includes(m) && !quant.includes(m) && !fronted.some((a) => a === m || a.startsWith(m + ' ')) && !after.some((a) => a === m || a.startsWith(m + ' ')));
     const artWord = artGloss === undefined ? undefined : /^(a|an)$/.test(artGloss) ? (plural ? '' : 'a') : artGloss === 'no' ? 'no' : /^(some)$/.test(artGloss) ? 'some' : 'the';
     let s = [...quant, det ?? (detMods.length ? detMods.join(' ') : proper ? '' : (artWord ?? 'the')), ...otherMods, noun, ...selfMods].filter(Boolean).join(' ');
     // "a apple" → "an apple"
@@ -793,26 +828,35 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult, before?: ReadBe
   };
   /** "Riri astoranon. Kakubon tarad." (He would sing …): the subject of the sentence just before, when the verb fits it */
   const subjectBefore = (vw: Word, passive: boolean): string => {
-    if (!before || before.exclaim) return 'it';
-    for (const c of [...before.clauses].reverse()) {
-      if (c.kind) continue;
-      const v = c.toks.find((k) => before.tokens[k].role === 'verb');
-      const sl = before.links.find((l) => l.to === v && l.type === 'subject');
-      if (v === undefined) return 'it';
-      if (!sl) {
-        const f = verbFeatures(lang, before.tokens[v].bundle ?? {});
-        if (f.plural || (f.person ?? 3) !== 3) return 'it';
-        continue;
+    const s = was();
+    const sw = s?.wordId ? ctx.byId.get(s.wordId) : undefined;
+    if (!s || (sw && ['mismatch', 'wrong'].includes(fits(lang, vw, passive ? 'object' : 'subject', sw)))) return 'it';
+    return s.said;
+  };
+  const singularWord = (sw: Word, g: 'm' | 'f' | 'n' | undefined) => (!sw.kinds?.includes('person') ? 'it' : ({ m: 'he', f: 'she', n: 'it' } as const)[g ?? 'n']);
+  /** the genders that what's said of a clause's subject can have ("pene" = good, of a neuter noun), when nothing says the subject */
+  const saidGenders = (cl: CheckResult['clauses'][number]): Set<string> | undefined => {
+    const a = cl.toks.find((k) => toks[k].kind === 'adjective' && toks[k].text && !isPronoun(wordAt(k)) && !r.links.some((l) => l.from === k));
+    if (a === undefined || !genderAt(toks[a])) return undefined;
+    const rest = (b: Bundle) => JSON.stringify(Object.entries(b).filter(([c, v]) => { const cat = lang.grammar.categories.find((x) => x.id === c); return !cat || !genderOf(cat, v); }).sort());
+    const own = rest(toks[a].bundle ?? {});
+    const all = glossText(lang, toks[a].text).flatMap((t) => t.readings).filter((e) => e.wordId === toks[a].wordId && e.bundle && rest(e.bundle) === own).map((e) => genderAt({ ...toks[a], bundle: e.bundle! }));
+    return new Set([genderAt(toks[a])!, ...all.filter((x) => !!x)] as string[]);
+  };
+  /** A subject left out: the one before it, unless what's said of it has another gender ("… sees the house. Is good (neuter)"). */
+  const leftOutSubject = (ci: number, verbTok: number): SubjectSaid => {
+    const said = droppedSubject(ci, verbTok) as SubjectSaid['said'];
+    const gs = saidGenders(r.clauses[ci]);
+    const mine = said === 'he' ? 'm' : said === 'she' ? 'f' : undefined;
+    const from = r.clauses[ci - 1] ? undefined : was();
+    if (!gs || (mine ?? from?.gender) === undefined || gs.has((mine ?? from!.gender)!)) return { said, gender: mine ?? from?.gender, wordId: from?.wordId, pronoun: true };
+    const earlier = toks.slice(0, Math.min(...r.clauses[ci].toks));
+    for (const ts of [earlier, before?.tokens ?? []])
+      for (const g of gs as Set<'m' | 'f' | 'n'>) {
+        const n = nounsOf(ts, g).pop();
+        if (n) return { said: singularWord(n, g), gender: g, wordId: n.id, pronoun: true };
       }
-      const t = before.tokens[sl.from];
-      const sw = t.wordId ? ctx.byId.get(t.wordId) : undefined;
-      if (!sw || sw.special || nounNumber(lang, t.bundle) || before.links.some((l) => l.to === sl.from && l.type === 'and')) return 'it';
-      if (['mismatch', 'wrong'].includes(fits(lang, vw, passive ? 'object' : 'subject', sw))) return 'it';
-      if (isPronoun(sw) && before.before && saysIt(nounsOf(before.before.tokens, genderAt(t)))) return 'it';
-      if (isPronoun(sw)) return englishPronoun(lang, t.bundle, false)?.replace(/^(I|we|you|they)$/, 'it') ?? 'it';
-      return !sw.kinds?.includes('person') ? 'it' : ({ m: 'he', f: 'she', n: 'it' } as const)[genderAt(t) ?? 'n'];
-    }
-    return 'it';
+    return { said: 'it', pronoun: true };
   };
   /**
    * A subject left out in the 3rd person singular is the subject of the clause before ("When the mother came, she opened
@@ -959,7 +1003,7 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult, before?: ReadBe
       subject = headlessSubject.get(ci)!();
     } else if (f.mood !== 'imperative' && f.mood !== 'infinitive') {
       const person = f.person ?? 3;
-      subject = person === 1 ? (f.plural ? 'we' : 'I') : person === 2 ? 'you' : f.plural ? 'they' : droppedSubject(ci, verbTok);
+      subject = person === 1 ? (f.plural ? 'we' : 'I') : person === 2 ? 'you' : f.plural ? 'they' : leftOutSubject(ci, verbTok).said;
     }
     const relHead = cl.kind === 'relative' && cl.head !== undefined ? cl.head : undefined;
     // what the relative clause starts with: "who", "whom", "to whom", "with whom", "in which", "whose house"
@@ -1309,7 +1353,8 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult, before?: ReadBe
     const linkWord = !j ? cl.toks.find((k) => !used.has(k) && k !== cl.joiner && wordAt(k) && !coordinates(wordAt(k)!) && /conj/i.test(lang.grammar.partsOfSpeech.find((p) => p.id === wordAt(k)!.posId)?.name ?? '') && !r.links.some((l) => l.from === k || l.to === k)) : undefined;
     if (linkWord !== undefined) used.add(linkWord);
     const lw = linkWord !== undefined ? cleanGloss(primaryGloss(wordAt(linkWord)!)) : '';
-    const main = [j, lw, clauseOpen, ...core].filter(Boolean).join(' ');
+    const phrase = cl.phrase ? fronted.splice(0) : [];
+    const main = [...(phrase.length && (j || lw) ? [j, lw, phrase.join(', ') + ',', clauseOpen] : [phrase.length ? phrase.join(', ') + ',' : '', j, lw, clauseOpen]), ...core].filter(Boolean).join(' ');
     return absolutes.length ? `${absolutes.join(', ')}, ${main}` : main;
   };
 
@@ -1329,6 +1374,26 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult, before?: ReadBe
     if (c.kind) return; // relative and question clauses go inside the clause they belong to
     parts.push({ text: clause(k) });
   });
+  // who it was about: the subject of its last main clause
+  {
+    const ci = r.clauses.map((c, k) => (c.kind ? -1 : k)).filter((k) => k >= 0 && r.clauses[k].toks.some((t) => toks[t].role === 'verb')).pop();
+    const v = ci === undefined ? undefined : r.clauses[ci].toks.find((t) => toks[t].role === 'verb')!;
+    const sl = v === undefined ? undefined : r.links.find((l) => l.to === v && l.type === 'subject');
+    if (v !== undefined && !sl) {
+      const f = verbFeatures(lang, toks[v].bundle ?? {}, wordAt(v));
+      const s = !f.plural && (f.person ?? 3) === 3 && f.mood !== 'imperative' && f.mood !== 'infinitive' && !wordAt(v)?.impersonal ? leftOutSubject(ci!, v) : undefined;
+      if (s && (s.said !== 'it' || s.wordId)) about(s);
+    } else if (sl) {
+      const sw = wordAt(sl.from);
+      const g = genderAt(toks[sl.from]);
+      if (sw && !nounNumber(lang, toks[sl.from].bundle) && !r.links.some((l) => l.to === sl.from && l.type === 'and')) {
+        if (isPronoun(sw)) {
+          const said = saidPronoun(sl.from, false);
+          if (said && /^(he|she|it)$/.test(said)) about({ said: said as SubjectSaid['said'], gender: g, pronoun: true });
+        } else if (!sw.special) about({ said: singularWord(sw, g), gender: g, wordId: sw.id });
+      }
+    }
+  }
   const cap = (x: string) => (x ? x[0].toUpperCase() + x.slice(1) : x);
   // quotations keep their marks: “I like to run,” he said. / He said, “I like to run.”
   if (parts.some((p) => p.quote)) {
@@ -1470,10 +1535,8 @@ export interface EnglishClauseReading {
   afterComma?: boolean;
   /** "the girl to the forest": its verb is left out, and is that of the clause beside it ("modal": only the "can" is) */
   leftOut?: 'verb' | 'modal';
-  /** "but the girl does not" */
-  doesNot?: boolean;
-  /** "but the girl cannot" */
-  cannot?: boolean;
+  /** "but the girl does not", "and the girl will": a helper with no verb after it */
+  onlyHelper?: { word: string; not: boolean };
   /** its verb was put back from the clause beside it */
   verbCopied?: boolean;
   /** an adjective with no noun and no verb ("the girl bad"), for a "to be" left out */
@@ -1534,7 +1597,7 @@ export function alternativeEnglish(lang: LanguageDoc, r: CheckResult, i: number)
  * Returns the choices to check the sentence with; picks the author made stay as they are.
  */
 export function settleWithEnglish(lang: LanguageDoc, text: string, english: string, choices: Record<number, number> = {}): Record<number, number> {
-  const words = new Set(english.toLowerCase().match(/[a-z']+/g) ?? []);
+  const words = new Set(plainEnglish(english).toLowerCase().match(/[a-z']+/g) ?? []);
   const has = (phrase: string) => {
     const ws = phrase.toLowerCase().match(/[a-z']+/g) ?? [];
     return ws.length > 0 && ws.every((w) => words.has(w));
@@ -1570,8 +1633,22 @@ export function formEnglish(lang: LanguageDoc, wordId: string, b: Bundle, asObje
   return `${g} (${bundleLabel(lang, b)})`;
 }
 
+// "he's seen the house", "it's been good": "has", not "is"
+const HAS_AFTER = /^ (not )?((been|got|had|become)\b|(\w+ed|\w+en|done|gone|made|heard|found|said|told|built|lost|left|held|kept|brought|bought|sent|won|read|led|put|cut) (the|an?|this|these|those|his|her|its|my|your|our|their|me|him|us|them|it)\b)/i;
+/** English as Word types it, with the plain apostrophe ("don’t", "the boy’s"), and short forms in full. ‘ … ’ stays a quotation. */
+export function plainEnglish(english: string): string {
+  let s = english.replace(/(\p{L})[’ʼ‘`´](?=\p{L})/gu, "$1'").replace(/ʼ/g, "'");
+  // "the boys’ house": no quotation is open
+  s = s.replace(/([sS])’(?=\s+\p{L})/gu, (m, x: string, at: number) => (s.slice(0, at).lastIndexOf('‘') > s.slice(0, at).lastIndexOf('’') ? m : `${x}'`));
+  return s
+    .replace(/\bwon't\b/gi, (m) => (m[0] === 'W' ? 'Will not' : 'will not'))
+    .replace(/\bcan't\b/gi, (m) => (m[0] === 'C' ? 'Can not' : 'can not'))
+    .replace(/\b(I|you|he|she|it|we|they|who|there|that|what|where)'(s|re|m|ll|ve)\b/gi, (_m, w: string, x: string, at: number) => `${w} ${{ s: HAS_AFTER.test(s.slice(at + _m.length)) ? 'has' : 'is', re: 'are', m: 'am', ll: 'will', ve: 'have' }[x.toLowerCase()]}`);
+}
+
 /** Read plain English: clauses, each with its verb (and tense from its helpers), subject, object and phrases. */
-export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseReading[] {
+export function readEnglish(lang: LanguageDoc, typed: string): EnglishClauseReading[] {
+  const english = plainEnglish(typed);
   const syn = resolveSyntax(lang);
   const lex = lexicon(lang, syn);
   // the language's pronoun words, by their English: this, that, own, self, someone, something; relative and question words
@@ -1656,7 +1733,8 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
     let partner = lastNoun;
     if (lastNoun?.rel === 'of') {
       const head = [...cur.nouns].reverse().find((x) => x.rel !== 'of');
-      if (head && ((pairWord && !pairAfterOf) || (!pairWord && !lastNoun.joined && head.rel === 'subject' && !head.plural && !head.joined && pluralVerbAhead(at)))) {
+      // ("the sword of the king and the house of the boy": the house goes with the sword)
+      if (head && (toks[at + 1]?.text === 'of' || (pairWord && !pairAfterOf) || (!pairWord && !lastNoun.joined && head.rel === 'subject' && !head.plural && !head.joined && pluralVerbAhead(at)))) {
         partner = head;
         n.joinHead = head;
       }
@@ -1672,9 +1750,10 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
     .toLowerCase()
     .replace(/\bcannot\b/g, 'can not')
     .replace(/n't\b/g, ' not')
-    .replace(/[“”"()]/g, ' ')
+    .replace(/[“”‘’"()]/g, ' ')
     .split(/\s+|(?=[,;:.!?])/)
-    .map((x) => x.replace(/^'+|'+$/g, ''))
+    // "the boy's house", "the boys' house": the owner's mark apart
+    .flatMap((x) => (/^[a-z]+'s$/.test(x) && !/^(let|that|it|he|she|who|what|there|here|where|how)'s$/.test(x) ? [x.slice(0, -2), "'s"] : /^[a-z]+s'$/.test(x) ? [x.slice(0, -1), "'s"] : [x.replace(/^'+|'+$/g, '')]))
     .filter(Boolean);
   // longest dictionary phrase at each position, words split off by punctuation
   type Tok = { text: string; lex: Lex[]; punct?: boolean };
@@ -1703,6 +1782,21 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
     }
     toks.push({ text: raw.slice(i, i + len).join(' '), lex: best });
     i += len;
+  }
+  // … said as "the house of the boy"
+  for (let k = 0; k < toks.length; k++) {
+    if (toks[k].text !== "'s") continue;
+    const noun = (x?: Tok) => !!x?.lex.some((l) => l.kind === 'noun');
+    const word = (x?: Tok) => !!x && !x.punct && (DET.has(x.text) || x.lex.some((l) => l.kind === 'adj'));
+    let from = k - 1;
+    const back = () => { while (word(toks[from - 1])) from--; };
+    back();
+    while (toks[from - 1]?.text === 'of' && noun(toks[from - 2])) { from -= 2; back(); }
+    let to = k + 1;
+    while (toks[to] && !noun(toks[to]) && word(toks[to])) to++;
+    const plain = (text: string): Tok => ({ text, lex: lex.filter((l) => l.words.length === 1 && l.words[0] === text) });
+    if (noun(toks[k - 1]) && noun(toks[to])) toks.splice(from, to - from + 1, plain('the'), ...toks.slice(k + 1, to + 1), plain('of'), ...toks.slice(from, k));
+    else toks.splice(k--, 1);
   }
   const isVerbLex = (x: Tok | undefined) => !!x?.lex.some((l) => l.kind === 'verb');
   const isNounLex = (x: Tok | undefined) => !!x?.lex.some((l) => l.kind === 'noun');
@@ -1775,6 +1869,11 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
   /** "has a dog", "who has the sword that the king gave": "have" with no participle or "to" after it is the verb itself */
   const haveIsVerb = (k: number, hasSubject: boolean): boolean => {
     if (!HAVE.includes(toks[k]?.text ?? '') || !isVerbLex(toks[k])) return false;
+    // "… and the girl has not"
+    if (clauses.length || toks.slice(0, k).some((x) => ['and', 'but'].includes(x.text))) {
+      const e = toks[k + 1]?.text === 'not' ? k + 2 : k + 1;
+      if (!toks[e] || toks[e].punct) return false;
+    }
     for (let x = k + 1; x < toks.length && !toks[x].punct; x++) {
       const y = toks[x];
       if (y.text === 'to' || y.text === 'been' || ppAt(y)) return false;
@@ -1859,10 +1958,7 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
       });
       cur.nouns = cur.nouns.slice(0, infs[0].from);
     }
-    if (!cur.verb && cur.nouns.length && aux.includes('not') && aux.some((a) => /^(do|does|did|can|could)$/.test(a))) {
-      cur.doesNot = true;
-      if (aux.some((a) => /^(can|could)$/.test(a))) cur.cannot = true;
-    }
+    if (!cur.verb && cur.nouns.length && aux.length && aux.every((a) => /^(do|does|did|can|could|will|would|shall|should|must|may|might|have|has|had|not)$/.test(a))) cur.onlyHelper = { word: aux.find((a) => a !== 'not') ?? 'do', not: aux.includes('not') };
     if (!cur.verb && cur.nouns.length && detAdjs.length && det) cur.lone = { ids: detAdjs, text: det };
     if (cur.verb || cur.nouns.length) clauses.push(cur);
     cur = { nouns: [], unknown: [] };
@@ -1900,12 +1996,13 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
   };
   /** Whether "the girl to the forest", "the girl the man" stands here to its end: a noun, then what answers to a phrase of the
    * clause before (the same preposition, or an object), and no verb. */
-  const leftOutFrom = (k: number, said = false): boolean => {
+  const leftOutFrom = (k: number, said = false, cur1 = cur): boolean => {
     let end = k;
     while (toks[end] && !toks[end].punct) end++;
     // "but the girl does not"
-    const not = /^(do|does|did|can|could) not$/.test(toks.slice(end - 2, end).map((x) => x.text).join(' '));
-    if (not) end -= 2;
+    const tail = toks.slice(k, end).map((x) => x.text).join(' ').match(/ (do|does|did|can|could|will|would|shall|should|must|may|might|have|has|had)( not)?$/);
+    const not = !!tail;
+    if (tail) end -= tail[2] ? 2 : 1;
     for (let x = k; x < end; x++) if (verbAt(x) || REL.includes(toks[x].text) || JOIN.includes(toks[x].text)) return false;
     const noun = (x: number): number => {
       while (x < end && (DET.has(toks[x].text) || (toks[x].lex.some((l) => l.kind === 'adj') && !isNounLex(toks[x])))) x++;
@@ -1916,10 +2013,10 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
     if (n1 < 0 || n1 >= end) return false;
     // "the girl great"
     if (said) return toks.slice(n1, end).every((x) => x.lex.some((l) => l.kind === 'adj'));
-    const v = cur.verb?.wordIds.map((id) => ptcpCtx.byId.get(id)).find(Boolean);
+    const v = cur1.verb?.wordIds.map((id) => ptcpCtx.byId.get(id)).find(Boolean);
     const pr = isPrep(n1);
-    if (pr) return pr[0] !== 'of' && pr[0] !== 'than' && !cur.nouns.some((n) => n.rel === 'object') && cur.nouns.some((n) => n.rel === pr[0]) && noun(n1 + pr[1]) > 0;
-    return cur.nouns.some((n) => n.rel === 'object') && v?.valency !== 'ditransitive' && noun(n1) === end;
+    if (pr) return pr[0] !== 'of' && pr[0] !== 'than' && !cur1.nouns.some((n) => n.rel === 'object') && cur1.nouns.some((n) => n.rel === pr[0]) && noun(n1 + pr[1]) > 0;
+    return cur1.nouns.some((n) => n.rel === 'object') && v?.valency !== 'ditransitive' && noun(n1) === end;
   };
   for (let i = 0; i < toks.length; i++) {
     const t = toks[i];
@@ -2166,6 +2263,14 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
       }
       // "The boy is good and the girl (is) great": what's said of the boy is there already, so a new clause starts
       if (nounJoin && lastNoun && !verbSeen && nounNext && detAdjs.length && aux.some((a) => BE.includes(a)) && (leftOutFrom(i + j[1], true) || (!toks[i + j[1]].lex.some((l) => l.kind === 'adj') && ownVerbFrom(i + j[1])))) {
+        flush();
+        cur.joiner = j[0];
+        i += j[1] - 1;
+        continue;
+      }
+      // "…, the girl the man and the man the house": a third half without its verb
+      const verbless = !verbSeen && !aux.length && cur.nouns.length > 1 && !cur.joiner && clauses.length ? [...clauses].reverse().find((c) => c.verb) : undefined;
+      if (nounJoin && lastNoun && nounNext && verbless && leftOutFrom(i + j[1], false, verbless)) {
         flush();
         cur.joiner = j[0];
         i += j[1] - 1;
@@ -2657,9 +2762,9 @@ const CONTRACT: [RegExp, string][] = [[/\bcan't\b/g, 'can not'], [/\bcannot\b/g,
  */
 export function compareEnglish(typed: string, readBack: string): EnglishDifferences {
   const words = (x: string) => {
-    let t = x.toLowerCase().replace(/[’]/g, "'");
+    let t = plainEnglish(x).toLowerCase();
     for (const [re, to] of CONTRACT) t = t.replace(re, to);
-    t = t.replace(/\bnot (a|an|any)\b/g, 'no');
+    t = t.replace(/\bnot (a|an|any)\b/g, 'no').replace(/([a-z])'s\b/g, '$1 of').replace(/s'(?= [a-z])/g, 's of');
     return (t.match(/[a-z']+/g) ?? []).filter((w) => !SAME_ANYWAY.has(w)).map((w) => ({ w, base: englishBases(w)[1] ?? englishBases(w)[0] ?? w }));
   };
   const a = words(typed);
@@ -2695,9 +2800,14 @@ function fillLeftOut(lang: LanguageDoc, E: EnglishClauseReading[]): void {
     const w = lang.words.find((x) => x.id === lender.verb!.wordIds[0]);
     const second = c.nouns.find((n, i) => i > 0 && n.rel === 'subject' && !n.joined);
     const be = !!w && isCopula(w);
-    if (c.nouns.length < 2 && !c.lone && !c.adverbs?.length && !c.doesNot) return;
+    if (c.nouns.length < 2 && !c.lone && !c.adverbs?.length && !c.onlyHelper) return;
     if (c.lone && !be) return;
-    if (c.cannot && !/^(can|could)\b/.test(lender.verb!.text)) return;
+    const h = c.onlyHelper?.word;
+    // "can", "must", "may": only what the other half says too
+    const said = lender.verb!.text.split(' ')[0];
+    const same = (...xs: string[]) => xs.includes(h!) && xs.includes(said);
+    if (h && !/^(do|does|did|will|shall|would|have|has|had)$/.test(h) && !same('can', 'could') && !same('must', 'should') && !same('may', 'might')) return;
+    if (h && !/^(do|does|did)$/.test(h) && /^(can|could|must|should|may|might)$/.test(said) && !same('can', 'could') && !same('must', 'should') && !same('may', 'might')) return;
     if (second && be) return;
     // an object needs one beside the other verb
     if (second && ![...lender.nouns, ...(lender.infinitive?.nouns ?? [])].some((n) => n.rel === 'object')) return;
@@ -2710,14 +2820,28 @@ function fillLeftOut(lang: LanguageDoc, E: EnglishClauseReading[]): void {
       c.infinitive = { ...lender.infinitive, negative: false, nouns: its };
       c.nouns = c.nouns.slice(0, 1);
     }
-    c.verb = { ...lender.verb, features, negative: !!c.doesNot };
+    // "The boy runs and the girl will not": its own time
+    const own: Partial<VerbFeatures> = !h ? {} : /^(will|shall)$/.test(h) ? { tense: 'future', mood: 'indicative', aspect: 'simple' } : h === 'would' ? { tense: undefined, mood: 'conditional' } : /^(have|has|had)$/.test(h) ? { tense: h === 'had' ? 'past' : 'present', mood: 'indicative', aspect: 'perfect' } : h === 'did' ? { tense: 'past', mood: 'indicative' } : /^(do|does)$/.test(h) ? { tense: 'present', mood: 'indicative' } : {};
+    const asSaid = Object.entries(own).every(([k, v]) => (features as Record<string, unknown>)[k] === v);
+    c.verb = { ...lender.verb, features: { ...features, ...own }, negative: !!c.onlyHelper?.not };
     if (c.lone) c.predicate = { wordIds: c.lone.ids, text: c.lone.text, kind: 'adj' };
-    if (lender === before) c.leftOut = 'verb';
+    if (lender === before && asSaid && (!h || c.onlyHelper!.not)) c.leftOut = 'verb';
     c.verbCopied = true;
   });
 }
 
-export function englishToConlang(lang: LanguageDoc, english: string, before?: string): { text: string; gloss: string; missing: string[]; notes?: string[]; readBack?: string; differences?: EnglishDifferences } {
+export function englishToConlang(lang: LanguageDoc, typed: string, before?: string): { text: string; gloss: string; missing: string[]; notes?: string[]; readBack?: string; differences?: EnglishDifferences } {
+  let english = plainEnglish(typed);
+  // ‘Go,’ he said: a quotation like “Go,” he said, with its own marks
+  const single = /(?:^|[^\p{L}])‘(?=\p{L})[^“”"]*[\p{L}.,!?…]’(?!\p{L})/u.test(english) && !/[“”"«»]/.test(english);
+  if (single) {
+    // (an apostrophe inside a word is plain by now)
+    const doubled = english.replace(/(^|[^\p{L}])‘(?=\p{L})/gu, '$1“').replace(/’(?!\p{L})/gu, '”');
+    const r = englishToConlang(lang, doubled, before);
+    const back = (x: string) => x.replace(/“/g, '‘').replace(/”/g, '’');
+    return { ...r, text: back(r.text), ...(r.readBack ? { readBack: back(r.readBack) } : {}) };
+  }
+  english = english.replace(/[‘’]/g, "'");
   const opts: BuildOptions = { before };
   let r = englishToConlangQuoted(lang, english, opts);
   if (!r.text) return r;
@@ -3564,7 +3688,7 @@ function englishToConlangPlain(lang: LanguageDoc, english: string, opts: BuildOp
     }
     const b = buildClause(lang, spec);
     // the verb said once: "mon gorunm stu" after "kor domm stu gert"
-    if (ec.leftOut && !opts.full && !b.errors.length && (syn.copulaDrop ?? 'never') === 'never' && (!spec.negative || ec.doesNot)) {
+    if (ec.leftOut && !opts.full && !b.errors.length && (syn.copulaDrop ?? 'never') === 'never' && (!spec.negative || ec.onlyHelper)) {
       const kept = b.words.filter((x) => !(x.role === 'verb' && (ec.leftOut === 'verb' || x.wordId === spec.verb.wordId)) && !(ec.leftOut === 'verb' && ec.infinitive && x.wordId === spec.infinitive?.verb.wordId));
       if (kept.length > 1 && kept.length < b.words.length) {
         opts.leftOut = true;
@@ -3673,7 +3797,7 @@ function englishToConlangPlain(lang: LanguageDoc, english: string, opts: BuildOp
     const used = new Set([...usedIds, ...usedIds.filter((x) => x.includes('~')).map((x) => x.split('~')[0])]);
     const LITTLE = new Set(['having', 'been', 'being', 'about', 'able', 'more', 'most', 'there', "let's", 'let', 'if', 'the', 'a', 'an', 'of', 'to', 'not', "don't", "doesn't", "didn't", "isn't", "aren't", "wasn't", "weren't", "can't", 'cannot', "won't", 'that', 'than', 'and', 'my', 'your', 'his', 'her', 'its', 'our', 'their', 'whose', 'who', 'whom', 'which', 'what', ...AUX, ...PREPS, ...Object.keys(PRON)]);
     const reflexive = /^(myself|yourself|himself|herself|itself|ourselves|yourselves|themselves|oneself)$/;
-    const englishWords = english.toLowerCase().replace(/[“”"«»„]/g, ' ').match(/[a-z']+/g) ?? [];
+    const englishWords = plainEnglish(english).toLowerCase().replace(/([a-z])'s\b/g, '$1').replace(/s'(?= [a-z])/g, 's').replace(/[“”"«»„]/g, ' ').match(/[a-z']+/g) ?? [];
     // "so that" said by one word: its "so" isn't left over
     const inPhrase = new Set<number>();
     for (const id of used)

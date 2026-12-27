@@ -129,3 +129,73 @@ describe('1.17.0: a text, sentence by sentence', () => {
     expect(sentenceSpans('Mon gert. “Kor kakt.”').map((s) => s.text)).toHaveLength(2);
   });
 });
+
+describe('1.17.0: a second look', () => {
+  it('"through" and "to be" alike, with no case set on "through"', () => {
+    const L = bigTeles();
+    const post = L.words.find((w) => w.lemma === 'tru')!;
+    L.words.push({ ...post, id: 'tru2', lemma: 'rire', meanings: [{ gloss: 'through' }] });
+    reads('Mon tirm bonam rire ato korm gerre dikat.', 'The king said that the girl was good and the boy ran.', L);
+    reads('Mon korm gerre ato tirm bonam rire dikat.', 'The king said that the boy ran and the girl was good.', L);
+    reads('Leor vosesm rivm rire torre ato drokesm fugre dikat.', 'The envoy said that the enemies came through the river and the soldiers fled.', L);
+  });
+  it('"he" goes on from the clause before, also past a thing of the same gender', () => {
+    reads('Is gorunm put ato is gert.', 'He sees the mountain and he runs.');
+    reads('Is gorunm put, fer is gert.', 'He sees the mountain but he runs.');
+    expect(text('Is gorunm put. Is gert.')).toBe('He sees the mountain. He runs.');
+    reads('Mater gorunm put, ato is mago rit.', 'The mother sees the mountain and it is great.');
+  });
+  it('"Seeing the girl, the boy saw the house"', () => {
+    reads('Anpuo tirm, kor domm puat.', 'Seeing the girl, the boy saw the house.');
+    reads('Kor, tirm anpuo, domm puat.', 'Seeing the girl, the boy saw the house.');
+    reads('Kor tirm anpuo gert.', 'The boy seeing the girl runs.');
+  });
+  it('what is said of a subject left out tells its gender', () => {
+    expect(text('Man tolarm put. Bona rit.')).toBe('The man sees the city. It is good.');
+    expect(text('Man tolarm put. Bono rit.')).toBe('The man sees the city. He is good.');
+  });
+  it('a subject left out goes on through the paragraph', () => {
+    expect(text('Man kakabit. Gert. Kakt.')).toBe('The man would sing. He runs. He sings.');
+    expect(text('Tir gert. Kakt. Gerabit. Kakt.')).toBe('The girl runs. She sings. She would run. She sings.');
+  });
+  it('three halves with one verb', () => {
+    both('The boy sees the girl, the girl the man and the man the house.', 'Kor tirm put, tir manm, ato man domm.');
+    both('The boy runs to the house, the king to the city and the girl to the river.', 'Kor domm stu gert, mon tolarm stu, ato tir rivm stu.');
+  });
+  it('"the other army to strengthen the camp"', () => {
+    const L = bigTeles();
+    L.words.push(word('alz', 'alz', 'a', 'other', { classId: 'adj1' } as never), word('komn', 'komn', 'n', 'army', { classId: 'n1', fixed: { gender: 'm' }, kinds: ['person'] } as never));
+    expect(read('Mon drokesm stare, alzom komnm kastm firmre iubat.', L)).toBe('The king ordered the soldiers to stand and the other army to strengthen the camp.');
+    expect(read('Mon drokesm stare, alzom kastm firmre iubat.', L)).toBe('The king ordered the soldiers to stand and the other to strengthen the camp.');
+  });
+  it('"can" said only at the end', () => {
+    reads('Kor gerre, tir kakre tart.', 'The boy can run, the girl sing.');
+    reads('Kor gerre ato tir kakre tart.', 'The boy can run and the girl sing.');
+  });
+  it('"and the girl will not" says it of the girl alone', () => {
+    both('The boy would run and the girl would not.', 'Kor gerabit, ato tir le.');
+    const r = englishToConlang(T, 'The boy will run and the girl will not.');
+    expect(r.text).toBe('Kor gert, ato tir gert le.');
+    expect(englishToConlang(T, 'The boy will not run and the girl will.').text).toBe('Kor gert le, ato tir gert.');
+    expect(englishToConlang(T, 'The boy runs and the girl must not.').missing.length).toBeGreaterThan(0);
+  });
+  it('curly apostrophes and single quotation marks', () => {
+    for (const a of ["'", '’', '‘', 'ʼ']) {
+      expect(englishToConlang(T, `I don${a}t sing.`).text).toBe('E kako le.');
+      expect(englishToConlang(T, `He${a}s good.`).text).toBe('Is bono rit.');
+      expect(englishToConlang(T, `The boy${a}s house is good.`)).toMatchObject({ text: 'Dom korp bona rit.', missing: [] });
+    }
+    expect(englishToConlang(T, 'The boys’ house is good.').text).toBe('Dom koresp bona rit.');
+    expect(englishToConlang(T, '‘I don’t sing,’ the boy says.').text).toBe('‘E kako le,’ kor dikt.');
+    reads('‘Kor gert,’ mon dikt.', '‘The boy runs,’ the king says.');
+    reads('Kor ‘gert’.', 'The boy runs.');
+    // a language that writes a sound with one
+    const L = bigTeles();
+    L.orthography = { ...L.orthography, entries: [...L.orthography.entries, { ipa: 'ʔ', spelling: 'ʻ' }] };
+    L.words.push(word('kaq', 'kaʔor', 'n', 'bird', { classId: 'n1', fixed: { gender: 'm' } } as never), word('qor', 'ʔor', 'n', 'fish', { classId: 'n1', fixed: { gender: 'm' } } as never));
+    for (const a of ["'", '’', '‘', 'ʼ', 'ʻ']) {
+      reads(`Ka${a}or gert.`, 'The bird runs.', L);
+      reads(`${a}Or gert.`, 'The fish runs.', L);
+    }
+  });
+});

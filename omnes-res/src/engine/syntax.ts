@@ -730,6 +730,8 @@ export interface CheckResult {
 
 export interface CheckedClause {
   toks: number[];
+  /** a participle with what it takes, set off by commas ("Seeing the girl, the boy …"): among `toks` too */
+  phrase?: number[];
   joiner?: number;
   kind?: 'relative' | 'question' | 'absolute' | 'quote';
   /** a quotation's marks as typed, and the punctuation inside them */
@@ -1335,6 +1337,8 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
       const next = half.find((c) => c.tok > a.tok);
       const cats = posCategories(lang, posOf(lang, a.word));
       const agrees = next?.kind === 'noun' && cats.every((c) => { const nb = next.bundle[c.id] ?? fixedOf(next)[c.id]; return nb === undefined || a.bundle[c.id] === undefined || nb === a.bundle[c.id]; });
+      // "the other army … the camp": with a noun for the verb's object as well, the first one is the army
+      if (next?.kind === 'noun' && !governs.get(t.tok) && t.word.valency !== 'ditransitive' && inSc.filter((n) => halfOf(n.tok) === halfOf(t.tok)).length > 1) return undefined;
       return agrees && !(syn.adjective === 'after' && a.word.meanings.some((m) => /^(the )?(other|another|second|third|latter|rest|remaining)$/i.test(m.gloss.trim()))) ? undefined : a;
     };
     for (const t of topInfs) {
@@ -1793,6 +1797,8 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
         continue;
       }
     }
+    // ("… to stand, the other army to strengthen the camp": not "the other soldiers" of the half before)
+    if (cc.halves && halfOf(head.tok) !== halfOf(a.tok)) penalty += 0.5;
     links.push({ from: a.tok, to: head.tok, type: 'modifier' });
     const mm = mismatches(head);
     if (mm.length) {
@@ -2235,22 +2241,24 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
   // introduces the clause after it (or, when joining words come last, the one before it).
   // A relative pronoun starts a clause inside the one it's in; a question word after a verb
   // like "ask" starts an indirect question.
-  type Clause = { toks: number[]; halves?: number[][]; joiner?: Joiner; kind?: 'relative' | 'question' | 'absolute' | 'quote'; head?: number; parent?: number; span?: number; cont?: Clause };
+  type Clause = { toks: number[]; phrase?: number[]; halves?: number[][]; joiner?: Joiner; kind?: 'relative' | 'question' | 'absolute' | 'quote'; head?: number; parent?: number; span?: number; cont?: Clause };
   // Quotations: the words between “ and ” (or " and "), told from the marks after each word; each quotation has its number.
   const quoted: boolean[] = [];
   const spanOf: number[] = [];
   {
     let inQ = false;
+    let single = false;
     let n = -1;
     toks.forEach((t, i) => {
       quoted[i] = inQ && !!t.text;
       spanOf[i] = quoted[i] ? n : -1;
       for (const ch of t.trail) {
-        const open = ch === '“' || ch === '«' || ch === '„' || (ch === '"' && !inQ);
-        if (open) {
+        const open = ch === '“' || ch === '«' || ch === '„' || ch === '‘' || (ch === '"' && !inQ);
+        if (open && !(ch === '‘' && inQ)) {
           inQ = true;
+          single = ch === '‘';
           n++;
-        } else if (ch === '”' || ch === '»' || ch === '"') inQ = false;
+        } else if (ch === '”' || ch === '»' || ch === '"' || (ch === '’' && single)) inQ = false;
       }
     });
   }
@@ -2553,6 +2561,33 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
       }
     }
   });
+  // "Taras pumurko, tiri dulaes pumnon" (seeing the girl, the boy saw the house), "Tiri, taras pumurko, dulaes pumnon": a
+  // participle in the subject's case with what it takes, set off by commas, describes the subject of the clause beside it
+  {
+    const subjCase = Object.entries(syn.roleMarking.subject ?? {});
+    const isSubj = (e: FormEntry) => subjCase.length > 0 && !!e.bundle && subjCase.every(([c, x]) => e.bundle![c] === x);
+    const ptcp = (e: FormEntry) => !!ctx.byId.get(e.wordId)?.participleOf;
+    const doer = (k: number) => nounCases(k).size > 0 && toks[k].readings.some((e) => isSubj(e) && !ptcp(e));
+    const top = all.filter((c) => c.toks.length && !c.kind);
+    top.forEach((c, a) => {
+      const ps = c.toks.filter((k) => toks[k].readings.some((e) => ptcp(e) && isSubj(e)));
+      if (c.joiner || ps.length !== 1 || c.toks.length < 2 || c.toks.some(isVerbTok) || c.toks.some((k) => k !== ps[0] && (doer(k) || !toks[k].readings.length))) return;
+      const next = top[a + 1];
+      if (!next || next.joiner || !next.toks.some(isVerbTok) || !/,\s*$/.test(toks[Math.max(...c.toks)].trail)) return;
+      const before = top[a - 1];
+      const own = next.toks.filter(doer);
+      const from = own.length ? [] : before && !before.joiner && before.toks.length && !before.toks.some(isVerbTok) && before.toks.some(doer) ? before.toks : undefined;
+      if (!from) return;
+      // it agrees with that subject
+      const n = (own.length ? own : from.filter(doer))[0];
+      const fits = toks[ps[0]].readings.some((e) => ptcp(e) && isSubj(e) && toks[n].readings.some((x) => isSubj(x) && !ptcp(x) && Object.entries({ ...fixedValues(lang, ctx.byId.get(x.wordId)!, ctx), ...x.bundle }).every(([k, v]) => e.bundle![k] === undefined || e.bundle![k] === v)));
+      if (!fits) return;
+      next.phrase = c.toks;
+      next.toks = [...from, ...c.toks, ...next.toks];
+      if (from.length) before.toks = [];
+      c.toks = [];
+    });
+  }
   // "Tiri, tarat lararut, kakun" (the boy, the girl having been praised, sings): nouns cut off from their verb by a
   // phrase are the subject of the next clause with a verb, when that one has no noun in the subject's case
   {
@@ -2612,7 +2647,7 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
       // the verb is only said once
       const fitsCase = (e: FormEntry, kase: [string, string][]) => !!e.bundle && kase.length > 0 && kase.every(([c1, v1]) => e.bundle![c1] === v1);
       const doers = (x: Clause) => x.toks.some((k) => nounCases(k).size > 0 && toks[k].readings.some((e) => fitsCase(e, subjCase0)) && !toks[k].readings.some((e) => fitsCase(e, objCase)));
-      if (!d.joiner && doers(c) && doers(d) && (last ? d : c).toks.some((k) => wordsAt(k).some((w) => w.complement?.type === 'infinitive'))) continue;
+      if (doers(c) && doers(d) && (last ? d : c).toks.some((k) => wordsAt(k).some((w) => w.complement?.type === 'infinitive'))) continue;
       if (/[.!?;:]/.test(toks[c.toks[c.toks.length - 1]].trail)) continue;
       const from = all.indexOf(c), to = all.indexOf(d);
       if (d.joiner) andToks.add(d.joiner.tok);
@@ -2632,11 +2667,11 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
     const first = ts[0];
     const last = ts[ts.length - 1];
     let k = first - 1;
-    while (k >= 0 && !/[“"«„]/.test(toks[k].trail)) k--;
-    const open = k >= 0 ? (toks[k].trail.match(/[“"«„]/)?.[0] ?? '“') : '“';
+    while (k >= 0 && !/[“"«„‘]/.test(toks[k].trail)) k--;
+    const open = k >= 0 ? (toks[k].trail.match(/[“"«„‘]/)?.[0] ?? '“') : '“';
     const tail = toks[last]?.trail ?? '';
-    const close = tail.match(/[”"»]/)?.[0] ?? (open === '"' ? '"' : open === '«' ? '»' : '”');
-    const punct = tail.split(/[”"»]/)[0].match(/[.,!?;:]/)?.[0] ?? '';
+    const close = tail.match(/[”"»’]/)?.[0] ?? (open === '"' ? '"' : open === '«' ? '»' : open === '‘' ? '’' : '”');
+    const punct = tail.split(/[”"»’]/)[0].match(/[.,!?;:]/)?.[0] ?? '';
     return { open, close, punct };
   };
   const clauses = clauseList.map((c) => c.toks);
@@ -2697,7 +2732,9 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
       pruneReadings(toks[i].readings, i)
         .filter((e) => !plain.has(i) || !syn.connectorWordIds.includes(e.wordId))
         // the halves of "said that … and …" were put together by their infinitives
-        .filter((e, _, list) => !clause.halves || !infB || !list.some((x) => isInfForm(x)) || isInfForm(e) || wordKind(syn, ctx.byId.get(e.wordId)!) === 'adposition')
+        .filter((e, _, list) => !clause.halves || !infB || !list.some((x) => isInfForm(x)) || isInfForm(e)
+          // ("through" and "to be" alike: "through" only where its half has another infinitive)
+          || (wordKind(syn, ctx.byId.get(e.wordId)!) === 'adposition' && !!clause.halves.find((h) => h.includes(i))?.some((k) => k !== i && isVerbTok(k) && toks[k].readings.some((x) => isInfForm(x)))))
         .flatMap((e) => {
           const word = ctx.byId.get(e.wordId);
           if (!word) return [];
@@ -2759,7 +2796,8 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
     }
     if (distinct.length > 1) ambiguities.push({ clause: ci, options: distinct.slice(0, 6).map((d) => ({ summary: describeParse(lang, toks, d) })), chosen: pick });
     results.set(clause, b);
-    issues.push(...b.issues);
+    // (a phrase set off by commas stands where it likes)
+    issues.push(...b.issues.filter((x) => !clause.phrase || x.kind !== 'order'));
     // a clause with no verb, or with no subject from anywhere: say so (not for calling someone, a short exclamation or a title)
     {
       const roles = [...b.roles.values()];
@@ -2871,6 +2909,8 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
     const own = p.links.filter((l) => ghosts.some((g) => g.tok === l.to) && !ghosts.some((g) => g.tok === l.from) && l.type !== 'auxiliary');
     const subject = own.find((l) => l.to === gv.tok && l.type === 'subject');
     if (!subject) return undefined;
+    // ("Seeing the girl, …": a participle and what it takes, not somebody who does something)
+    if (p.ch.find((c) => c.tok === subject.from)?.word.participleOf) return undefined;
     const more = own.some((l) => l !== subject && l.type !== 'and')
       || p.ch.some((c) => c.kind === 'adposition' || c.kind === 'adverb' || negIds.has(c.word.id))
       || (isCopula(gv.word) && p.links.some((l) => l.to === subject.from && l.type === 'modifier' && !p.ch.find((c) => c.tok === l.from)?.word.participleOf));
@@ -2911,7 +2951,7 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
     const lenders = [
       ...(before?.kind === 'relative' && own(before) && !clause.joiner && Math.max(...before.toks) + 1 === Math.min(...clause.toks) ? [before] : []),
       ...[...clauseList.slice(0, ci)].reverse().filter((c) => !c.kind && own(c)).slice(0, 1),
-      ...clauseList.slice(ci + 1).filter((c) => mate(c) && own(c) && moreThanSubject(c)).slice(0, 1),
+      ...clauseList.slice(ci + 1).filter((c) => mate(c) && own(c) && (moreThanSubject(c) || (onlyInf(clause) && results.get(c)!.ch.some((x) => x.kind === 'verb' && results.get(c)!.roles.get(x.tok) === 'complement')))).slice(0, 1),
     ];
     for (const l of lenders) if (readClause(clause.toks, ci, l)) break;
   });
@@ -3074,6 +3114,7 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
     }
   const clausesOut: CheckedClause[] = clauseList.map((c) => ({
     toks: [...c.toks, ...(borrowed.get(c) ?? [])],
+    ...(c.phrase ? { phrase: c.phrase } : {}),
     ...(c.joiner ? { joiner: c.joiner.tok } : {}),
     ...(c.kind ? { kind: c.kind, head: c.head } : {}),
     ...(c.parent !== undefined && clauseList.includes(all[c.parent]) ? { parent: clauseList.indexOf(all[c.parent]) } : {}),
@@ -3081,8 +3122,8 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
   }));
   // a question: "?" at the end, after any closing quotation mark of a quotation that isn't the last thing
   const lastT = [...toks].reverse().find((t) => t.text || t.trail.trim());
-  const endsQ = !!lastT && /\?\s*$/.test(lastT.trail.replace(/[”"»\s]+$/, '')) && !/[”"»]\s*$/.test(lastT.trail);
-  const endsX = !!lastT && /!\s*$/.test(lastT.trail.replace(/[”"»\s]+$/, '')) && !/[”"»]\s*$/.test(lastT.trail);
+  const endsQ = !!lastT && /\?\s*$/.test(lastT.trail.replace(/[”"»’\s]+$/, '')) && !/[”"»’]\s*$/.test(lastT.trail);
+  const endsX = !!lastT && /!\s*$/.test(lastT.trail.replace(/[”"»’\s]+$/, '')) && !/[”"»’]\s*$/.test(lastT.trail);
   return { ok: !issues.some((x) => x.severity === 'error'), tokens, issues, gloss: glossParts.join(' '), links, ambiguities, clauses: clausesOut, ...(endsQ ? { question: true } : {}), ...(endsX ? { exclaim: true } : {}) };
 }
 

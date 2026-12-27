@@ -3,8 +3,9 @@
 
 import { tokenize, glossText, type FormEntry } from './gloss';
 import { checkSentence, type CheckResult, type IssueKind, type SentenceIssue } from './syntax';
-import { englishToConlang, renderEnglish, settleWithEnglish } from './translate';
+import { englishToConlang, renderWith, settleWithEnglish, type SubjectSaid } from './translate';
 import { primaryGloss } from './morphology';
+import { apostropheLetter } from './orthography';
 import type { ID, LanguageDoc } from './types';
 
 export interface TextProblem {
@@ -57,7 +58,7 @@ export function checkText(lang: LanguageDoc, text: string, choices: Record<numbe
     // Tokens tile the sentence exactly (word + what follows), so offsets add up.
     const spans: { start: number; end: number }[] = [];
     let at = s.start;
-    for (const t of tokenize(s.text)) {
+    for (const t of tokenize(s.text, apostropheLetter(lang.orthography))) {
       spans.push({ start: at, end: at + t.word.length });
       at += t.word.length + t.trail.length;
     }
@@ -147,7 +148,7 @@ export function checkPassage(lang: LanguageDoc, body: string, translation: strin
   const cs = sentenceSpans(body);
   const es = sentenceSpans(translation);
   const paired = cs.length === es.length;
-  let before: { key: string; result: CheckResult; end: number; prev?: { key: string; result: CheckResult } } | undefined;
+  let before: { key: string; result: CheckResult; end: number; subject?: SubjectSaid; prev?: { key: string; result: CheckResult } } | undefined;
   return cs.map((c, i) => {
     const english = paired ? es[i] : undefined;
     const own = picks[c.text];
@@ -155,8 +156,8 @@ export function checkPassage(lang: LanguageDoc, body: string, translation: strin
     const result = keep(lang, 'c' + key, () => checkSentence(lang, c.text, english ? settleWithEnglish(lang, c.text, english.text, own) : own));
     // a new line is a new paragraph: nothing carries over
     const prev = before && !body.slice(before.end, c.start).includes('\n') ? before : undefined;
-    const rendered = keep(lang, `r${key}\n${prev?.key ?? ''}\n${prev?.prev?.key ?? ''}`, () => renderEnglish(lang, result, prev && { ...prev.result, before: prev.prev?.result }));
-    before = { key, result, end: c.end, prev: prev && { key: prev.key, result: prev.result } };
+    const { text: rendered, subject } = keep(lang, `r${key}\n${prev?.key ?? ''}\n${prev?.prev?.key ?? ''}\n${JSON.stringify(prev?.subject ?? null)}`, () => renderWith(lang, result, prev && { ...prev.result, before: prev.prev?.result, subject: prev.subject ?? null }));
+    before = { key, subject, result, end: c.end, prev: prev && { key: prev.key, result: prev.result } };
     return { ...c, conlang: c.text, english, result, rendered };
   });
 }

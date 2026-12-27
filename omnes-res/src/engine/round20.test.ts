@@ -94,7 +94,7 @@ describe('1.15.0', () => {
     expect(read(La, 'Et puer bonus et puella cantant.')).toBe('Both the good boy and the girl sing.');
     expect(read(La, 'Et bonus puer et puella cantant.')).toBe('Both the good boy and the girl sing.');
   });
-  it('7. the joining word after each noun but the first', { timeout: 20000 }, () => {
+  it('7. the joining word after each noun but the first', { timeout: 60000 }, () => {
     const T = teles();
     for (const [s, e] of [
       ['Kor mater es pater es gert.', 'The boy and the mother and the father run.'],

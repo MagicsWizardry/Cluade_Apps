@@ -120,7 +120,11 @@ Quick probes: write a throwaway `src/engine/zz.test.ts` that builds a fixture, c
   stand. The renderer says a verb once (`again`), in the first half. From English: `leftOutFrom` / `fillLeftOut`; the
   builder leaves the verb out, and says it again (`BuildOptions.full`) when the short form doesn't read back.
 - **The sentence before** (`renderEnglish(lang, r, before)`, `englishToConlang(lang, english, before)`): a dropped "he" / "she"
-  with the same person and number, and "it" for a noun whose kinds don't include a person (`saidPronoun`, `thingGender`).
+  with the same person and number, and "it" for a noun whose kinds don't include a person (`saidPronoun`, `thingGender`). `SubjectSaid` is
+  carried from sentence to sentence, so a run of them keeps its subject. A pronoun subject goes on as itself before any thing
+  of its gender is tried ("he sees the earth and he runs"), and an adjective of another gender points away from it (`saidGenders`).
+- **Apostrophes**: English goes through `plainEnglish` first. In the language, `tokenize` takes ‘ … ’ as quotation marks only
+  around a sentence, and never when a sound is spelled with an apostrophe (`apostropheLetter`).
 - **"Gallia est omnis divisa"** (`ptcpPredicate`): "to be" and a participle apart are "is divided", never "has been".
 - **"Hastens to …"** (`TAKES_INF`): hasten, begin, dare and the like take an infinitive with no setting.
 - Speed: `sentenceContext` keeps the index of forms for as long as the language is the same object, and `once` what the

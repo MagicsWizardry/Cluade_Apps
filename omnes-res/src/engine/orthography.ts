@@ -69,10 +69,21 @@ export interface ReadResult {
   unknown: string[];
 }
 
+const APOSTROPHES = /['’ʼʻ‘]/g;
+/** Whether the language spells a sound with an apostrophe. */
+export const apostropheLetter = (o: Orthography): boolean => o.entries.some((e) => /['’ʼʻ‘]/.test(e.spelling));
+/** The one apostrophe the language spells with, when it only has one: any other is a way of typing it. */
+function theApostrophe(o: Orthography): string | undefined {
+  const all = new Set(o.entries.flatMap((e) => e.spelling.match(APOSTROPHES) ?? []));
+  return all.size === 1 ? [...all][0] : undefined;
+}
+
 /** Spelling → IPA (greedy longest match, case-insensitive). */
 export function read(text: string, o: Orthography): ReadResult {
   const { bySpelling } = index(o);
-  const s = text.toLowerCase().normalize('NFC');
+  const mark = theApostrophe(o);
+  let s = text.toLowerCase().normalize('NFC');
+  if (mark) s = s.replace(APOSTROPHES, mark);
   let ipa = '';
   const unknown: string[] = [];
   let i = 0;
@@ -92,7 +103,7 @@ export function read(text: string, o: Orthography): ReadResult {
     }
     const ch = s[i++];
     if (!/[\s'’\-]/.test(ch)) unknown.push(ch);
-    ipa += ch === '-' || ch === "'" ? '' : ch;
+    ipa += ch === '-' || ch === "'" || ch === '’' ? '' : ch;
   }
   return { ipa, unknown };
 }
