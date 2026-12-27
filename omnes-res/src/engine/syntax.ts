@@ -653,6 +653,8 @@ export interface ParseLink {
   type: ClauseRole | 'modifier' | 'adposition' | 'clause' | 'comparison' | 'complement' | 'relative' | 'and' | 'oblique' | 'absolute' | 'auxiliary' | 'agent' | 'time';
   /** an argument shared with the clause before ("wrote the paper and submitted [it]") */
   shared?: boolean;
+  /** "and": the joining word, when it stands after this noun instead of between the two ("kor mater es") */
+  joinTok?: number;
 }
 
 /** A clause that can be read in more than one way, with the reading in use. */
@@ -789,6 +791,18 @@ export function unrealForms(lang: LanguageDoc, syn: Syntax): { ifBundle: Record<
   return { ifBundle: { ...sbj, ...t }, mainBundle: { ...sbj, ...t } };
 }
 
+/**
+ * "I would sing", with no "if", in a language with no conditional: the form its unreal "if" sentences use in the main half
+ * (only a form that isn't also a plain statement's), or its word for "would". Undefined when it has neither.
+ */
+export function bareWould(lang: LanguageDoc, syn: Syntax): { bundle?: Record<ID, ID>; wordId?: ID } | undefined {
+  const f = unrealForms(lang, syn);
+  if (f?.wordId) return { bundle: f.mainBundle, wordId: f.wordId };
+  const ww = wouldWord(lang, syn);
+  if (ww && !syn.unreal?.off) return { wordId: ww.id };
+  return f && bundleWants(lang, f.mainBundle, ['subjunctive', 'conditional']) ? { bundle: f.mainBundle } : undefined;
+}
+
 /** Whether a verb form has a value meaning one of these (imperative, subjunctive…), by the values' "In English" meanings. */
 export function bundleWants(lang: LanguageDoc, b: Bundle, means: string[]): boolean {
   return Object.entries(b).some(([cid, vid]) => {
@@ -911,6 +925,8 @@ type ClauseContext = {
   shared?: { subject?: Choice; object?: Choice };
   /** nouns joined by "and" (second token → first): one role for both */
   coord?: Map<number, number>;
+  /** nouns whose joining word stands after them ("kor mater es pater es"): noun → that word */
+  joinAfter?: Map<number, number>;
   /** read a noun and participle in the absolute case as ordinary words (the other reading of an absolute) */
   noAbsolute?: boolean;
   /** a quotation next to this clause is what its verb says: it takes the object's place */
@@ -986,11 +1002,31 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     return [nearNoun(1), nearNoun(-1)].find((n) => n && agrees(n));
   };
   const fixedOf = (n: Choice) => fixedValues(lang, n.word, ctx);
-  ch = ch.map((c) => (pronMod(c) ? { ...c, kind: 'adjective' as WordKind } : c));
+  // "Erae dulae rin" (this is a house): "this" / "that" first, then a noun, then "to be", with nothing said of the noun:
+  // "this" is the subject and the noun is what's said of it. Only where the verb comes last (or anywhere): with the verb
+  // between them there'd be no doubt ("This house is …" there is this + house)
+  const pointer = (() => {
+    if (cc.relative || !/V$|^free$/.test(syn.wordOrder) || !Object.keys(syn.roleMarking.subject ?? {}).length) return undefined;
+    const vs = ch.filter((c) => c.kind === 'verb');
+    const inSubj = (c: Choice) => matches(c.bundle, syn.roleMarking.subject);
+    if (vs.length !== 1 || !isCopula(vs[0].word)) return undefined;
+    const c = ch.find((x) => x.kind === 'noun');
+    const n = c && pronMod(c);
+    if (!c || !n || n.tok < c.tok || vs[0].tok < n.tok || !inSubj(c) || !inSubj(n) || !c.word.meanings.some((m) => /^(this|that|these|those)$/i.test(m.gloss.trim()))) return undefined;
+    // anything else that could be said of it ("this house is good", "… in the city", "… here"): leave them together
+    const other = ch.some((x) => {
+      if (x === c || x === n || x.kind === 'verb') return false;
+      if (x.kind === 'noun') return !matches(x.bundle, syn.roleMarking.possessor) && !cc.coord?.has(x.tok);
+      if (x.kind === 'adjective') return x.tok > n.tok && inSubj(x);
+      return x.kind === 'adposition' || x.kind === 'adverb';
+    });
+    return other ? undefined : c;
+  })();
+  ch = ch.map((c) => (c !== pointer && pronMod(c) ? { ...c, kind: 'adjective' as WordKind } : c));
   // "ad eum" (to him): standing alone, a form that is also the personal pronoun's ("is", "eum") is that pronoun
-  const lonePron = ch.filter((c) => c.kind === 'noun' && pronIds.has(c.word.posId) && !c.word.special && !Object.keys(c.bundle).some((k) => personCats.has(k)) && cc.personalAt?.has(c.tok)).length;
+  const lonePron = ch.filter((c) => c !== pointer && c.kind === 'noun' && pronIds.has(c.word.posId) && !c.word.special && !Object.keys(c.bundle).some((k) => personCats.has(k)) && cc.personalAt?.has(c.tok)).length;
   // a pronoun left on its own beside a noun in its case is more likely that noun's "this" / "own": a preference
-  const loosePron = ch.some((c) => c.kind === 'noun' && pronIds.has(c.word.posId) && !c.word.special && !Object.keys(c.bundle).some((k) => personCats.has(k)) && ch.some((n) => n.kind === 'noun' && !pronIds.has(n.word.posId) && (Math.abs(n.tok - c.tok) === 1 || (n.tok === c.tok + 2 && ch.some((x) => x.tok === c.tok + 1 && x.kind === 'adposition'))) && caseCatsP.every((k) => n.bundle[k] === c.bundle[k])));
+  const loosePron = ch.some((c) => c !== pointer && c.kind === 'noun' && pronIds.has(c.word.posId) && !c.word.special && !Object.keys(c.bundle).some((k) => personCats.has(k)) && ch.some((n) => n.kind === 'noun' && !pronIds.has(n.word.posId) && (Math.abs(n.tok - c.tok) === 1 || (n.tok === c.tok + 2 && ch.some((x) => x.tok === c.tok + 1 && x.kind === 'adposition'))) && caseCatsP.every((k) => n.bundle[k] === c.bundle[k])));
   const allVerbs = ch.filter((c) => c.kind === 'verb');
   const nouns = ch.filter((c) => c.kind === 'noun');
   // Verb frames: "say" + accusative + infinitive, "want" + infinitive. The infinitive belongs to the main verb.
@@ -1279,7 +1315,7 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   }
   // Nouns joined by "and" fill one role together.
   const joined = (n: Choice) => cc.coord?.has(n.tok) && ch.some((x) => x.tok === cc.coord!.get(n.tok) && roles.get(x.tok) === roles.get(n.tok));
-  for (const n of ch) if (cc.coord?.has(n.tok)) links.push({ from: n.tok, to: cc.coord.get(n.tok)!, type: 'and' });
+  for (const n of ch) if (cc.coord?.has(n.tok)) links.push({ from: n.tok, to: cc.coord.get(n.tok)!, type: 'and', ...(cc.joinAfter?.has(n.tok) ? { joinTok: cc.joinAfter.get(n.tok) } : {}) });
   // the participle of a two-word verb agrees with the subject (gender, number, case)
   for (const x of pairs) {
     if (!v || x.verb.tok !== v.tok) continue;
@@ -1304,6 +1340,8 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   }
   const subjAll = byRole.get('subject') ?? [];
   const subj = subjAll.filter((n) => !joined(n));
+  // "Openo es ri?" (Who are you?): with "to be", the question word is what's said of the other noun, which the verb goes with
+  if (subj.length > 1 && v && isCopula(v.word) && subj[0].word.special === 'question') subj.push(subj.shift()!);
   const obj = (byRole.get('object') ?? []).filter((n) => !joined(n));
   const coordSubject = subjAll.length > subj.length;
   // "pater rex est" (the father is a king): with "to be", the second noun in the subject's case is what's said of the first
@@ -1325,6 +1363,9 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   if (subj.length > 1 && v && (isCopula(v.word) || linkingOf(v.word) === 'subject')) {
     // with "remain", "become" (not "to be") another reading, such as an owner ("spes victoriae manet"), comes first
     if (!isCopula(v.word)) penalty += 0.6;
+    // one thing isn't several ("liber pueri … est" = the boy's book is, not "the book is the boys"): a preference
+    const manyOf = (n: Choice) => Object.entries(n.bundle).map(([cid, vid]) => { const c = lang.grammar.categories.find((x) => x.id === cid); return c && numberPerson(c, vid).plural; }).find((x) => x !== undefined);
+    if (!pronPosIds.has(subj[0].word.posId) && manyOf(subj[0]) === false && subj.slice(1).some((n) => manyOf(n) === true && !pronPosIds.has(n.word.posId))) penalty += 0.3;
     for (const pn of subj.splice(1)) {
       roles.set(pn.tok, 'complement');
       const l = links.find((x) => x.from === pn.tok && x.type === 'subject');
@@ -1996,6 +2037,7 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
   const negIds = new Set([syn.negation?.particleWordId, syn.negation?.commandWordId].filter(Boolean));
   let relEnded = -1;
   const coord = new Map<number, number>();
+  const joinAfter = new Map<number, number>();
   const andToks = new Set<number>();
   const wordsAt = (i: number) => (toks[i]?.readings ?? []).map((r) => ctx.byId.get(r.wordId)).filter((w): w is Word => !!w);
   const isVerbTok = (i: number) => wordsAt(i).some((w) => wordKind(syn, w) === 'verb');
@@ -2045,13 +2087,33 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
     if (t.text && t.readings.length) {
       const ws = wordsAt(i);
       const conn = !plain.has(i) && t.readings.find((r) => syn.connectorWordIds.includes(r.wordId));
-      const cw = conn && ctx.byId.get(conn.wordId);
+      const cw = conn ? ctx.byId.get(conn.wordId) : undefined;
       const relW = ws.find((w) => w.special === 'relative');
       const qW = ws.find((w) => w.special === 'question');
+      // "…, qui cantat et pugnat, bonus est", "…, wero leste korm put leste materm lart, …": a joining word after a relative
+      // clause's verb goes on with it when its own verb comes before any noun that could be a subject, and the main clause's
+      // verb is still to come
+      const relOpen = rel?.verbSeen ? rel.clause : lastRel && relEnded === near(i, -1) ? lastRel : undefined;
+      const relGoesOn = ((): boolean => {
+        if (!cw || !coordinates(cw) || !relOpen || !toks[i - 1] || /[.!?;:,]/.test(toks[near(i, -1)]?.trail ?? '')) return false;
+        if (all[relOpen.parent ?? 0].toks.some((k) => isVerbTok(k))) return false;
+        const subjCase = Object.entries(syn.roleMarking.subject ?? {});
+        let k = near(i, 1);
+        while (k >= 0 && !isVerbTok(k)) {
+          if (/[.!?;:,]/.test(toks[k].trail) || !subjCase.length || toks[k].readings.some((e) => e.bundle && nounCases(k).size && subjCase.every(([c, x]) => e.bundle![c] === x))) return false;
+          k = near(k, 1);
+        }
+        return k >= 0 && toks.slice(k + 1).some((_, x) => isVerbTok(k + 1 + x));
+      })();
       if (rel?.endAt === i) {
         // the "not" after a relative clause's verb is still the relative clause's
         all[at].toks.push(i);
         endRel(i);
+      } else if (relGoesOn && relOpen && cw) {
+        const c: Clause = { toks: [], joiner: { tok: i, word: cw, text: t.text }, kind: 'relative', head: relOpen.head, parent: relOpen.parent, cont: relOpen };
+        all.push(c);
+        at = all.length - 1;
+        rel = { parent: relOpen.parent ?? 0, verbSeen: false, clause: c };
       } else if (cw && coordinates(cw) && lastRel && relEnded === near(i, -1) && isVerbTok(near(i, 1))) {
         // "…, wero gerin ato astorun, …": a second verb joined to a relative clause belongs to it (who runs and walks)
         const c: Clause = { toks: [], joiner: { tok: i, word: cw, text: t.text }, kind: 'relative', head: lastRel.head, parent: lastRel.parent, cont: lastRel };
@@ -2070,9 +2132,16 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
         const lc = l >= 0 ? nounCases(l) : new Set<string>();
         const rc = r >= 0 ? nounCases(r) : new Set<string>();
         // "neque puer neque puella", "aut puer aut puella": the same word before the first of a pair starts it
-        const r2 = r >= 0 ? near(r, 1) : -1;
+        // (past the adjectives after the first, "ato kor bono ato mater", and before the second)
+        let r2 = r >= 0 ? near(r, 1) : -1;
+        while (r2 >= 0 && !/[,.;:!?]/.test(toks[near(r2, -1)].trail) && !isVerbTok(r2) && isAdjTok(r2)) r2 = near(r2, 1);
+        let second = r2 >= 0 ? near(r2, 1) : -1;
+        while (second >= 0 && isAdjTok(second) && !isVerbTok(second) && near(second, 1) >= 0 && !/[,.;:!?]/.test(toks[second].trail)) second = near(second, 1);
         // (also after a noun in another case: "Rex et puerum et puellam videt", the king sees both the boy and the girl)
-        const pairOpen = coordinates(cw) && (l < 0 || isVerbTok(l) || !lc.size || ![...rc].some((k) => lc.has(k))) && r >= 0 && r2 >= 0 && toks[r2].readings.some((e) => e.wordId === cw.id) && near(r2, 1) >= 0 && [...nounCases(near(r2, 1))].some((k) => rc.has(k));
+        // ("liber et pueri et puellae bonus est": forms that could be owners, after the subject of a singular verb, are)
+        const ownerKey = caseKey(syn.roleMarking.possessor ?? {});
+        const ownersNext = Object.keys(syn.roleMarking.possessor ?? {}).length > 0 && rc.has(ownerKey) && !lc.has(ownerKey) && l >= 0 && singularVerbFor(l);
+        const pairOpen = coordinates(cw) && (ownersNext || l < 0 || isVerbTok(l) || !lc.size || ![...rc].some((k) => lc.has(k))) && r >= 0 && r2 >= 0 && toks[r2].readings.some((e) => e.wordId === cw.id) && second >= 0 && [...nounCases(second)].some((k) => rc.has(k));
         // "kor le ser mater" (not the boy but the mother): a "not" after the first noun, before "but"
         const lNeg = l >= 0 && toks[l].readings.some((e) => negIds.has(e.wordId)) ? near(l, -1) : -1;
         // "diu atque acriter" (long and fiercely): two adverbs joined stay in their clause
@@ -2081,6 +2150,21 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
         const lPartner = l >= 0 ? coord.get(l) : undefined;
         // (not "kor ato mater ato pater", a list going on to the next noun)
         const pairClose = coordinates(cw) && lPartner !== undefined && toks.slice(lPartner + 1, l).some((x) => x.readings.some((e) => e.wordId === cw.id)) && !(r >= 0 && !isVerbTok(r) && [...nounCases(r)].some((k) => lc.has(k)));
+        // "kor mater es pater es gert": the word after each but the first. The noun before the list, in the same case, with
+        // nothing between them, is its first member. With two ("kor mater es gert") only for a word that goes after its noun
+        const firstOfList = (from: number): number => {
+          let k = near(from, -1);
+          while (isAdjTok(k) && near(k, -1) >= 0) k = near(k, -1);
+          if (k < 0 || coord.has(from) || andToks.has(k) || !nounCases(k).size || isVerbTok(k) || !all[at].toks.includes(k)) return -1;
+          for (let x = k; x < from; x++) if (/[,.;:!?]/.test(toks[x].trail)) return -1;
+          if (wordsAt(k).every((w) => pronounPos(lang).some((p) => p.id === w.posId))) return -1;
+          const fc = nounCases(from);
+          // (two nouns beside "to be" or "call": the second is said of the first)
+          const vk = toks.findIndex((_, x) => x > i && isVerbTok(x));
+          const said = vk >= 0 && wordsAt(vk).some((w) => isCopula(w) || linkingOf(w)) ? [caseKey(syn.roleMarking.subject ?? {}), caseKey(syn.roleMarking.object ?? {})] : [];
+          return [...nounCases(k)].some((c) => fc.has(c) && !said.includes(c)) ? k : -1;
+        };
+        const enclitic = (w: Word) => w.clitic === 'before' || /clitic/i.test(lang.grammar.partsOfSpeech.find((p) => p.id === w.posId)?.name ?? '');
         // "kor leste gert leste kakt" (the boy neither runs nor sings): before a verb, with the same word before a later verb
         // (also with more than the verb: "kor leste materm put leste paterm lart", the boy neither sees the mother nor
         // praises the father: the same word again later, a verb between, and a verb after it)
@@ -2091,7 +2175,25 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
         const verbAfter = laterSame > 0 && toks.slice(laterSame + 1).some((_, k) => isVerbTok(laterSame + 1 + k));
         const verbPairOpen = coordinates(cw) && r >= 0 && (l < 0 || !isVerbTok(l)) && !all[at].toks.some((k) => isVerbTok(k)) && (isVerbTok(r) ? toks.slice(r + 1).some((x, k) => x.readings.some((e) => e.wordId === cw.id) && isVerbTok(near(r + 1 + k, 1))) : verbBetween && verbAfter && !pairOpen && (l < 0 || subjCaseKeys.some((k) => lc.has(k))));
         if (coordinates(cw) && advTok(l) && advTok(r)) andToks.add(i);
-        else if (pairOpen || pairClose) andToks.add(i);
+        else if (pairClose) {
+          andToks.add(i);
+          let first = l;
+          while (coord.has(first)) first = coord.get(first)!;
+          const k = firstOfList(first);
+          if (k >= 0) {
+            coord.set(first, k);
+            for (let m: number | undefined = l; m !== undefined && m !== k; m = coord.get(m)) {
+              const word = toks.findIndex((x, y) => y > m! && x.readings.some((e) => e.wordId === cw.id));
+              joinAfter.set(m, word);
+            }
+          }
+        }
+        else if (pairOpen) andToks.add(i);
+        else if (coordinates(cw) && enclitic(cw) && l >= 0 && !isVerbTok(l) && lc.size > 0 && (r < 0 || isVerbTok(r) || ![...rc].some((k) => lc.has(k))) && !toks.slice(i + 1).some((x) => x.readings.some((e) => e.wordId === cw.id)) && firstOfList(l) >= 0) {
+          coord.set(l, firstOfList(l));
+          joinAfter.set(l, i);
+          andToks.add(i);
+        }
         else if (verbPairOpen) {
           andToks.add(i);
           all[at].toks.push(i);
@@ -2170,7 +2272,7 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
         // "…, werus riris, wero gerin, …": a relative clause opens inside one that hasn't had its verb yet
       } else if (comma && relEnded === i) {
         // the comma after a relative clause's verb: it's already closed (an outer one, if any, goes on)
-      } else if (comma && rel && all[at].toks.length > 1) {
+      } else if (comma && rel && (all[at].toks.length > 1 || (rel.clause.cont && rel.verbSeen))) {
         // "puella, quam vidi, cantat": the comma closes the relative clause.
         endRel(-1);
       } else if (comma && nx >= 0 && wordsAt(nx).some((w) => w.special === 'relative')) {
@@ -2262,11 +2364,12 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
     const clause = clauseList[ci];
     // "and" between two clauses: the second may share the first one's subject and object.
     const endsQ0 = /\?/.test([...toks].reverse().find((t) => t.text)?.trail ?? '');
-    const cc: ClauseContext = { coord, quoteObject: !clause.kind && clauseList.some((c) => c.kind === 'quote'), question: endsQ0 && !clause.kind, relative: clause.kind === 'relative', personalAt: new Set(clause.toks.filter((k) => toks[k].readings.some((e) => { const w = ctx.byId.get(e.wordId); return !!w && pronounPos(lang).some((p) => p.id === w.posId) && Object.keys(e.bundle ?? {}).some((cid) => lang.grammar.categories.find((c) => c.id === cid)?.values.some((x) => /^[123]/.test(x.abbr))); })
+    const cc: ClauseContext = { coord, joinAfter, quoteObject: !clause.kind && clauseList.some((c) => c.kind === 'quote'), question: endsQ0 && !clause.kind, relative: clause.kind === 'relative', personalAt: new Set(clause.toks.filter((k) => toks[k].readings.some((e) => { const w = ctx.byId.get(e.wordId); return !!w && pronounPos(lang).some((p) => p.id === w.posId) && Object.keys(e.bundle ?? {}).some((cid) => lang.grammar.categories.find((c) => c.id === cid)?.values.some((x) => /^[123]/.test(x.abbr))); })
       // (not "ad eos mercatores", where it can describe the noun after it)
       && !(toks[k + 1]?.readings ?? []).some((n) => { const nw = ctx.byId.get(n.wordId); return !!nw && wordKind(syn, nw) === 'noun' && toks[k].readings.some((e) => caseKey(e.bundle) === caseKey(n.bundle) && Object.entries(n.bundle ?? {}).every(([c, x]) => e.bundle?.[c] === undefined || e.bundle[c] === x)); }))), verbPossible: clauseList.length === 1 && clause.toks.some((k) => toks[k].readings.some((e) => { const w = ctx.byId.get(e.wordId); return !!w && !w.participleOf && wordKind(syn, w) === 'verb'; })), exclaim: /!/.test([...toks].reverse().find((t) => t.text)?.trail ?? '') };
     if (clause.joiner && coordinates(clause.joiner.word)) {
-      const prev = [...clauseList.slice(0, ci)].reverse().find((c) => !c.kind && results.has(c));
+      // (a relative clause that goes on shares with its own first part: "who sees the mother and praises her")
+      const prev = clause.cont ? (results.has(clause.cont) ? clause.cont : undefined) : [...clauseList.slice(0, ci)].reverse().find((c) => !c.kind && results.has(c));
       const pp = prev && results.get(prev);
       const pv = verbOf(pp);
       if (pp && pv) {

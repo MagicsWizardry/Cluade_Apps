@@ -93,6 +93,11 @@ Quick probes: write a throwaway `src/engine/zz.test.ts` that builds a fixture, c
   closes a pair *only if no noun follows* (otherwise "A ato B ato C" lost C). "Both" is said only for two.
 - **Latin "is/ea/id" vs the personal pronoun**: the same forms are in both; standing alone the personal reading
   ("him") is preferred, but not when the next noun agrees ("ad eos mercatores").
+- **"Erae dulae rin"** (`pointer` in `evaluate`): "this" is the subject only in verb-last or free order, first in its
+  clause, and with nothing else said of the noun. Loosening any of these breaks "this house is good / in the city".
+- **"es" after a noun** (`firstOfList`): a list of three or more shows itself by the repeated word; with two, only a clitic
+  counts, or "kor mater ato gert" (a mistake) would pass. `ParseLink.joinTok` tells the renderer where the word stands.
+- **"I would sing"** (`bareWould`): only a main clause with no "if", and only a form that isn't also the plain statement's.
 - **"Das ist …"**: German "das" is article, relative and demonstrative. An article with no noun after it is
   penalised; a relative word outside a relative clause with "to be" reads "that".
 - **Ties are common** (twin readings of the same structure). Changing an unrelated penalty can flip which twin
@@ -113,7 +118,7 @@ helper per verb, tags (incl. "Don't use when translating"). Phonology: start-of-
 
 ## Testing
 
-- `src/engine/*.test.ts`: `round12`…`round19` are per version; fixtures: `teleslive.fixture.ts` (a Teles-like
+- `src/engine/*.test.ts`: `round12`…`round20` are per version; fixtures: `teleslive.fixture.ts` (a Teles-like
   conlang: kor boy, mater mother, pater father, dom house, ato and, case endings -m / -p), `latin.fixture.ts`,
   `reallangs.fixture.ts` (`latin`, `latinCases`, `russian`, `welsh`, `english`, `englishDo`, `german`).
 - On every change: run the whole suite, and probe the same sentence in the Teles-like fixture **and** a real
@@ -125,14 +130,12 @@ helper per verb, tags (incl. "Don't use when translating"). Phonology: start-of-
 
 ## Known still wrong (by pattern)
 
-- Same-gender "this/that" + noun after "to be" is read as one phrase ("Erae dulae rin" → "This house is", wanted
-  "This is a house").
-- Relative clauses containing a pair ("who neither runs nor sings") lose what follows.
-- Pairs mixed with lists or with a verb after them: "both the house and the girl and runs", "neither A, B nor C",
-  "of both A and B" (pair word placed on the owned noun), "both the good boy and the girl who sings" (reads
-  back "And both …"), joined "es" after the 2nd and 3rd member without commas.
-- "That is the boy who runs" loses the relative clause. "Who is that?" builds "who" in the object form.
-- "I would sing" loses "would" when the language has no conditional and no would-word (not listed).
+- "Arae dulae pene rin" (this/that first, noun, adjective, "to be") reads "That house is good", though the builder makes the
+  same order for "That is a good house". The owner chose to leave it. "Dulae erae rin" stays "This house is".
+- "Both the boy who sings and the girl run": a relative clause in the first half of a pair takes the second half with it.
+- An owner between the halves of a pair ("ato dom korp ato mater", "my father and the mother") isn't read as "both", and
+  its verb may be read as singular.
+- "I would have sung" lists "would" as missing when the language has no conditional. So does "would" after "that" / "because".
 - German: "Die Kinder schläft" is only a warning (a dative reading competes); an article's or pronoun's
   adjective ending must be set by hand on each word.
 - Long Latin (Caesar, Cicero): about 1 in 4 sentences fully right. Main patterns: hyperbaton (adjective far
