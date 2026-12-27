@@ -1,0 +1,140 @@
+# Omnes Res: notes for the next coder
+
+Omnes Res is a self-hosted conlang workbench: phonology, word generator, grammar (categories, classes,
+inflection), dictionary, sentence checker, English → conlang builder, quiz, export. Server image plus a
+Windows desktop app. Most of the remaining work is in the **grammar checker and builder**. Read this file first,
+then `README.md` (features, settings) and the newest `src/engine/round*.test.ts` (recent behaviour, by version).
+
+## How the owner works (keep to this)
+
+- Requests come as lists. **Post a plan first** (each item, choices that are the owner's with your pick, anything
+  too big). **Build only once the plan is approved.**
+- Put related changes into **one version**. Bump the version in `package.json` and `package-lock.json` (two
+  places), add README rows, add tests.
+- Work on a `claude/...` branch. CI builds both the image and the Windows app on every push. Report the commit.
+- **Merge only on the owner's words "Merge it".** Merge with a fast-forward:
+  `git fetch origin main && git merge-base --is-ancestor origin/main <sha> && git push origin <sha>:main`.
+  Then check that the image tags `<version>` and `latest` share one digest (ghcr.io) and that the
+  `omnes-res-desktop` release's `latest.yml` names the new version.
+- Everything must work **from each language's own settings**, never tied to one language. Test on a Teles-like
+  conlang *and* on real languages (Latin, German, English, Russian) for every change.
+- Don't run prettier over whole files (it reflows everything). No model names in commits or code.
+- The repo is public: no personal names, server addresses, keys or private dictionaries in it. The owner's
+  test languages carry a treebank licence ("fine for private testing, not for shipping"): never commit them.
+
+## Commands (from `omnes-res/`)
+
+```
+./node_modules/.bin/tsc --noEmit -p .     # types
+./node_modules/.bin/vitest run            # all tests (~500, ~1 min)
+npm run build                             # server + web into dist/
+(cd desktop && node build.mjs)            # desktop app bundle
+```
+Quick probes: write a throwaway `src/engine/zz.test.ts` that builds a fixture, calls `checkSentence` /
+`renderEnglish` / `englishToConlang` and prints; delete it before committing.
+
+## Layout
+
+- `src/engine/` — everything language-related, no UI. `index.ts` re-exports.
+  - `types.ts` — the language document (`LanguageDoc`, `Grammar`, `Syntax`, `Word`, `HelperForm`…). Every setting
+    lives here, with a doc comment.
+  - `morphology.ts` — forms: `inflect`, `lemmaContext` (index of all forms), helper forms (`helperFormFor`,
+    `helperCell`), participles, initial changes (mutations).
+  - `gloss.ts` — `glossText`: splits text into tokens and finds every reading (word + bundle) of each.
+  - `syntax.ts` — `resolveSyntax` (settings with defaults guessed from the grammar), the **checker**
+    (`checkSentence`), and the **clause builder** (`buildClause`).
+  - `translate.ts` — `renderEnglish` (parse → English), `readEnglish` (English → clause specs),
+    `englishToConlang` (the builder; reads its own output back with `compareEnglish`).
+  - `casemeaning.ts`, `meanings.ts`, `english.ts`, `englishforms.ts` — English wording of cases, noun kinds and
+    verb requirements, English verb forms.
+- `src/server/` — Fastify API, SQLite, auth, backups, `/api/check/*` for other apps, MCP (`writetools.ts`).
+- `src/web/` — React UI. Settings live mostly in `pages/Grammar.tsx` (parts of speech, classes),
+  `pages/AiCorpus.tsx` (Syntax → "Special sentences"), `pages/WordEditor.tsx` (per-word settings),
+  `pages/Phonology.tsx` (spelling, start-of-word changes).
+
+## The checker, step by step (`syntax.ts`)
+
+1. `checkSentence` — a word that can be a clause-joiner *and* something else ("sid" = if / dative of "power")
+   makes variants: each is checked and the cheapest by `cost` wins (issue weights + verbless clauses + a joiner
+   that leaves only subordinate clauses + a leading "and"). Ties go to the joiner reading.
+2. `checkSentenceWith` — splits into clauses (joiners, relative words, punctuation, quotes, "and"
+   between nouns vs between clauses, pair openers like "neque … neque"), then for each clause **walks every
+   combination of readings** (capped at 4000) and keeps the cheapest by `hard`, with `score` breaking ties.
+3. `evaluate(ch)` — one combination: helpers paired with participles/infinitives (`pairHelpers`), pronouns used
+   as determiners (`pronMod`), roles by case (subject/object/indirect/possessor/instrument…, or by position
+   when the language has no cases), adjectives to nouns (agreement, side, article, preposition), verb frames
+   (accusative + infinitive, case frames), agreement, order rules, meaning checks. It returns issues, roles,
+   links, and `penalty`.
+   - `issues` count by severity (`WEIGHT`). `penalty` is for preferences that aren't the writer's mistakes
+     ("a reading with a verb is likelier"). Notes count only in `score`, not in `hard`.
+   - `unscored` issues are reported but don't steer the choice (e.g. "If “Kinder” is the subject …").
+4. `renderEnglish` (translate.ts) turns the chosen parse into English, clause by clause (`clause()`, `np()`).
+
+## The builder, step by step (`translate.ts` → `syntax.ts`)
+
+1. `readEnglish` — a hand-written English reader: tokens → clauses (`EnglishClause`: verb + features, nouns with
+   `rel`, predicate, adverbs, joiner, pairs, owners…). Words are looked up through the language's own meanings
+   (the lexicon puts words tagged "Don't use when translating" last).
+2. `englishToConlang` — for each clause: pick the verb form by English features (scored against "In English"
+   meanings of the values), build `PhraseSpec`s for the nouns (`phrase`, `ownerOf`, articles, "of …" owners),
+   fill a `ClauseSpec`, strip "don't use" words (gaps, listed as missing), drop subject pronouns if the setting
+   says so, then `buildClause`.
+3. `buildClause` (syntax.ts) — inflects every word (agreement, case marking, article-driven adjective endings,
+   capitals via `spellWord`), places them by word order, helpers, negation, questions, verb second, pair words,
+   initial changes.
+4. The result is read back with the checker (`compareEnglish`); missing English words are listed.
+
+## Why some rules look odd (and what broke before)
+
+- **Many penalties are narrowed on purpose.** Each broke a real-language sentence when broader: e.g. the
+  "reading with a verb first" penalty applies only to one-clause sentences (it split Latin "Is ita cum Caesare
+  egit"); the reflexive-number preference skips clauses with an infinitive ("se … sumpturum").
+- **Pairs and lists** ("both … and", "neither … nor", three or more): a joining word after the second member
+  closes a pair *only if no noun follows* (otherwise "A ato B ato C" lost C). "Both" is said only for two.
+- **Latin "is/ea/id" vs the personal pronoun**: the same forms are in both; standing alone the personal reading
+  ("him") is preferred, but not when the next noun agrees ("ad eos mercatores").
+- **"Das ist …"**: German "das" is article, relative and demonstrative. An article with no noun after it is
+  penalised; a relative word outside a relative clause with "to be" reads "that".
+- **Ties are common** (twin readings of the same structure). Changing an unrelated penalty can flip which twin
+  wins; check the real-language runs after any scoring change.
+- Speed: `signature()` is cached; ambiguous little words ("es" = you / and) multiply readings fast.
+
+## Settings each language can have (where to find them)
+
+Grammar → parts of speech: categories, fixed categories, switch-offs, form gaps, class by syllables,
+"Always written with a capital", participles, helper forms (participle or infinitive + helper word).
+Syntax: word order (+ strength), adjective/genitive/adposition side, role marking (cases), verb agreement, noun
+agreement, negation, questions (invert / particle), comparison, passive agent, absolutes, relative clauses,
+clause rules (mood after joiners), sequence of tenses, connectors, part-of-speech map (verb, noun, article…).
+Special sentences: there-is, let's, unreal if, English past, "to be" left out, verb second, do-support, words for
+there / let's / would, leave out subject pronouns, adjectives with no article. Word editor: meanings and "In
+English", kinds, valency, case frame, linking verbs, complements, clitics, capital, article → adjective endings,
+helper per verb, tags (incl. "Don't use when translating"). Phonology: start-of-word changes. See README.
+
+## Testing
+
+- `src/engine/*.test.ts`: `round12`…`round19` are per version; fixtures: `teleslive.fixture.ts` (a Teles-like
+  conlang: kor boy, mater mother, pater father, dom house, ato and, case endings -m / -p), `latin.fixture.ts`,
+  `reallangs.fixture.ts` (`latin`, `latinCases`, `russian`, `welsh`, `english`, `englishDo`, `german`).
+- On every change: run the whole suite, and probe the same sentence in the Teles-like fixture **and** a real
+  language. Keep everything that read right before reading right.
+- The owner's tester runs a larger private set (four test languages with drills, plus Caesar and Cicero
+  sentences) on each build and reports counts; those files are not in the repo.
+- Browser check before a release: start `node dist/server/index.js` with a temp `DATA_DIR`, create a language
+  through the API, drive the new settings with Playwright, and confirm they save and no console errors appear.
+
+## Known still wrong (by pattern)
+
+- Same-gender "this/that" + noun after "to be" is read as one phrase ("Erae dulae rin" → "This house is", wanted
+  "This is a house").
+- Relative clauses containing a pair ("who neither runs nor sings") lose what follows.
+- Pairs mixed with lists or with a verb after them: "both the house and the girl and runs", "neither A, B nor C",
+  "of both A and B" (pair word placed on the owned noun), "both the good boy and the girl who sings" (reads
+  back "And both …"), joined "es" after the 2nd and 3rd member without commas.
+- "That is the boy who runs" loses the relative clause. "Who is that?" builds "who" in the object form.
+- "I would sing" loses "would" when the language has no conditional and no would-word (not listed).
+- German: "Die Kinder schläft" is only a warning (a dative reading competes); an article's or pronoun's
+  adjective ending must be set by hand on each word.
+- Long Latin (Caesar, Cicero): about 1 in 4 sentences fully right. Main patterns: hyperbaton (adjective far
+  from its noun), connecting relatives ("Cuius legationis…"), ellipsis, "quo"/"quae" forms, gerundive + "ad"
+  links.
