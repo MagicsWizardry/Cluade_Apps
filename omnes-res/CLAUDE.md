@@ -101,6 +101,15 @@ Quick probes: write a throwaway `src/engine/zz.test.ts` that builds a fixture, c
   A relative clause reads "would" too, unless the verb outside it is past: there Latin "qui curreret" is a plain past.
 - **"Not" beside an infinitive** (`infinitiveNot`): the word right next to it, on the side the language puts "not", is the
   infinitive's ("is gerre le dikt" = says that he does not run). Not with can / must, where it is the whole verb's.
+- **Infinitives in a chain** (`governs` in `evaluate`): each infinitive goes to the nearest verb set to take one, first on the
+  side the word order puts it, then on the other; a verb with no such setting takes one only for a purpose (`isMotion`).
+  Nouns and phrases are then shared out along the chain. Several halves of "said that … and …" are `Clause.halves`; merging
+  keeps only the infinitive readings, or Latin verbs pass the limit on readings.
+- **Building the same** (`InfinitiveSpec`): `englishToConlangPlain` works out the innermost clause first and hangs it on its
+  host (`embeddedIn`, `infSpecs`). Relative texts are put in after a clause is built, so nested ones need the inner first.
+- **"Asks who …"** (`takesQuestion`): by the verb's setting, or the meaning ask / wonder when nothing is set. Only a question
+  word right after the verb; "asks the envoy who …" stays a relative clause.
+- **"I would have sung"** (`bareWouldHave`): the unreal form in the pluperfect, only when the language has one.
 - **"Das ist …"**: German "das" is article, relative and demonstrative. An article with no noun after it is
   penalised; a relative word outside a relative clause with "to be" reads "that".
 - **Ties are common** (twin readings of the same structure). Changing an unrelated penalty can flip which twin
@@ -121,7 +130,7 @@ helper per verb, tags (incl. "Don't use when translating"). Phonology: start-of-
 
 ## Testing
 
-- `src/engine/*.test.ts`: `round12`…`round20` are per version; fixtures: `teleslive.fixture.ts` (a Teles-like
+- `src/engine/*.test.ts`: `round12`…`round21` are per version; fixtures: `teleslive.fixture.ts` (a Teles-like
   conlang: kor boy, mater mother, pater father, dom house, ato and, case endings -m / -p), `latin.fixture.ts`,
   `reallangs.fixture.ts` (`latin`, `latinCases`, `russian`, `welsh`, `english`, `englishDo`, `german`).
 - On every change: run the whole suite, and probe the same sentence in the Teles-like fixture **and** a real
@@ -135,11 +144,10 @@ helper per verb, tags (incl. "Don't use when translating"). Phonology: start-of-
 
 - "Arae dulae pene rin" (this/that first, noun, adjective, "to be") reads "That house is good", though the builder makes the
   same order for "That is a good house". The owner chose to leave it. "Dulae erae rin" stays "This house is".
-- "Both the boy who sings and the girl run": a relative clause in the first half of a pair takes the second half with it.
-- An owner between the halves of a pair ("ato dom korp ato mater", "my father and the mother") isn't read as "both", and
-  its verb may be read as singular.
-- "I would have sung" lists "would" as missing when the language has no conditional. So does "would" after "that" / "because",
-  and "would" / "will" in a clause that becomes an infinitive with no future of its own.
+- "Would" after "that" / "because" is listed as missing when the language has no conditional, and so is "would" / "will" in
+  a clause that becomes an infinitive with no future of its own.
+- "The boy who has to run sings" leaves out "has to" (listed as missing) when the language says it with a gerundive.
+- "I say that A came and B fled" builds the second half, with a subject of its own, as a clause after the main one.
 - "The boy who would run sang" is built, but reads back "who was running" (see `bareWould` above).
 - German: "Die Kinder schläft" is only a warning (a dative reading competes); an article's or pronoun's
   adjective ending must be set by hand on each word.
