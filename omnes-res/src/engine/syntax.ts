@@ -232,6 +232,8 @@ export interface ClauseSpec {
   subordinate?: boolean;
   /** right after such a clause (verb-second languages start with the verb) */
   afterSubordinate?: boolean;
+  /** the word joining two adverbs ("quickly and well") */
+  adverbJoin?: ID;
   /** an adverb the English puts first ("Today the boy …") */
   frontAdverb?: ID;
   /** words right before / after the verb (a word for "let's", for "would") */
@@ -460,9 +462,11 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
     const w = get(id);
     if (w) verbWords = [...verbWords, buildWord(lang, ctx, w, {}, 'particle', errors)];
   }
-  const advs = (spec.adverbs ?? []).flatMap((a) => {
+  const advs = (spec.adverbs ?? []).flatMap((a, k) => {
     const w = get(a.wordId);
-    return w ? [buildWord(lang, ctx, w, a.bundle ?? {}, 'adverb', errors)] : [];
+    // "kost es mol": the joining word before the last of the adverbs
+    const jw = spec.adverbJoin && k > 0 && k === (spec.adverbs ?? []).length - 1 ? get(spec.adverbJoin) : undefined;
+    return w ? [...(jw ? [buildWord(lang, ctx, jw, {}, 'particle', errors)] : []), buildWord(lang, ctx, w, a.bundle ?? {}, 'adverb', errors)] : [];
   });
 
   // "dulae pene rin" (house good is): the predicate agrees with the subject and stands next to the verb
@@ -866,6 +870,8 @@ type ClauseContext = {
   exclaim?: boolean;
   /** a relative clause (its relative word belongs there) */
   relative?: boolean;
+  /** some word in the clause can be read as a verb */
+  verbPossible?: boolean;
 };
 
 /** The infinitive's marking: the syntax setting, or a category value named "infinitive". */
@@ -1596,6 +1602,8 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   if (v && obj.some((o) => o.word.kinds?.includes('time'))) penalty += 0.5;
   // "Lege librum!": a reading with a verb beats one with none
   if (cc.exclaim && !v && ch.length > 1 && ch.some((c) => c.kind === 'noun')) penalty += 0.6;
+  // "Tara tiris larin": when a word here can be the verb, a reading with no verb comes second
+  if (!v && cc.verbPossible && ch.length > 1) penalty += 1.5;
   // "Veni, vidi, vici.": with no "!", a form that is also a statement is read as one
   if (v && !cc.exclaim && bundleWants(lang, v.bundle, ['imperative'])) penalty += 0.4;
   // "dass das Kind liest": a relative word outside a relative clause (not starting the sentence, as in "Qui cantat, …")
@@ -2111,7 +2119,7 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
     const clause = clauseList[ci];
     // "and" between two clauses: the second may share the first one's subject and object.
     const endsQ0 = /\?/.test([...toks].reverse().find((t) => t.text)?.trail ?? '');
-    const cc: ClauseContext = { coord, quoteObject: !clause.kind && clauseList.some((c) => c.kind === 'quote'), question: endsQ0 && !clause.kind, relative: clause.kind === 'relative', exclaim: /!/.test([...toks].reverse().find((t) => t.text)?.trail ?? '') };
+    const cc: ClauseContext = { coord, quoteObject: !clause.kind && clauseList.some((c) => c.kind === 'quote'), question: endsQ0 && !clause.kind, relative: clause.kind === 'relative', verbPossible: clause.toks.some((k) => toks[k].readings.some((e) => { const w = ctx.byId.get(e.wordId); return !!w && !w.participleOf && wordKind(syn, w) === 'verb'; })), exclaim: /!/.test([...toks].reverse().find((t) => t.text)?.trail ?? '') };
     if (clause.joiner && coordinates(clause.joiner.word)) {
       const prev = [...clauseList.slice(0, ci)].reverse().find((c) => !c.kind && results.has(c));
       const pp = prev && results.get(prev);

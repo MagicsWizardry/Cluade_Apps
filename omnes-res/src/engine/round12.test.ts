@@ -36,13 +36,13 @@ describe('tags kept out of translation', () => {
     expect(pairs.length).toBeGreaterThan(20);
     expect(pairs.some((p) => p.wordIds.includes('es_old'))).toBe(false);
   });
-  it('are used when no other word has the meaning, with a note', () => {
+  it('leave a gap when no other word has the meaning, with a note (1.14.0)', () => {
     const M = withArchaic();
     M.words = M.words.filter((w) => w.id !== 'es');
     for (const p of M.grammar.partsOfSpeech) for (const h of p.helperForms ?? []) h.helperWordId = 'es_old';
     const t = englishToConlang(M, 'The mother is.');
-    expect(t.text).toBe('Mater est.');
-    expect(t.notes).toEqual(['Only “es” means “be”, and it’s tagged Archaic.']);
+    expect(t.text).not.toMatch(/est/);
+    expect(t.notes?.join(' ')).toMatch(/“es” means “be”, but it’s tagged Archaic, so it’s left out\./);
   });
 });
 

@@ -940,12 +940,22 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult): string {
     for (const i of cl.toks) if (!used.has(i) && toks[i].kind === 'noun' && !linkFrom(i)) tail.push(pp(i, prepOfBundle(lang, syn, toks[i].bundle).prep));
     // adverbs and other words, by their meaning
     const preAdv: string[] = [];
+    let lastAdv: { tok: number; list: string[]; at: number } | undefined;
     for (const i of cl.toks)
-      if (!used.has(i) && toks[i].wordId && (toks[i].kind === 'adverb' || toks[i].kind === 'other') && toks[i].role !== 'joiner') {
+      if (!used.has(i) && toks[i].wordId && (toks[i].kind === 'adverb' || toks[i].kind === 'other') && toks[i].role !== 'joiner' && !(wordAt(i) && coordinates(wordAt(i)!))) {
         const g = cleanGloss(primaryGloss(wordAt(i)!));
+        // "diu atque acriter" (long and fiercely): two adverbs with a joining word between them are said together
+        const between = lastAdv ? Array.from({ length: i - lastAdv.tok - 1 }, (_, k) => lastAdv!.tok + 1 + k).find((k) => wordAt(k) && coordinates(wordAt(k)!)) : undefined;
+        if (lastAdv && between !== undefined) {
+          used.add(between);
+          lastAdv.list[lastAdv.at] = `${lastAdv.list[lastAdv.at]} ${cleanGloss(primaryGloss(wordAt(between)!))} ${g}`;
+          lastAdv = { ...lastAdv, tok: i };
+          continue;
+        }
         // "never runs", "has always run": how often goes before the verb, after a helper; other adverbs after
-        if (FREQ_ADV.has(g.toLowerCase())) preAdv.push(g);
-        else tail.push(g);
+        const list = FREQ_ADV.has(g.toLowerCase()) ? preAdv : tail;
+        list.push(g);
+        lastAdv = { tok: i, list, at: list.length - 1 };
       }
     if (preAdv.length) {
       const k = vp.subjAt > 0 ? vp.subjAt : vp.words.length > 1 && !/^(not)$/.test(vp.words[1]) ? 1 : 0;
@@ -1079,8 +1089,8 @@ function lexicon(lang: LanguageDoc, syn: ResolvedSyntax): Lex[] {
     const words = phrase.toLowerCase().trim().split(/\s+/).filter(Boolean);
     if (words.length) out.push({ ...l, words });
   };
-  // a word tagged "Don't use when translating" comes last, so it's only picked when it's the only one
-  for (const w of usableFirst(lang, lang.words)) {
+  // a word tagged "Don't use when translating" is never built: the meaning is left as a gap
+  for (const w of lang.words.filter((x) => !notForTranslation(lang, x))) {
     const k = wordKind(syn, w);
     w.meanings.forEach((m, mi) => {
       const g = m.gloss.trim();
@@ -1158,6 +1168,8 @@ export interface EnglishClauseReading {
   there?: boolean;
   /** "let's run" */
   letUs?: boolean;
+  /** "quickly and well": the word joining the adverbs */
+  advJoin?: string;
   /** "neither runs nor sings": the pair word before the first of two verbs */
   verbPair?: 'neither' | 'either' | 'both';
   /** adverbs ("never", "quickly") */
@@ -1373,10 +1385,7 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
   };
   const BE = ['am', 'is', 'are', 'was', 'were', 'be', 'been', "'s", "'re", "'m"];
   // the dictionary's "to be", the ones usable for translation first
-  const beIds = usableFirst(
-    lang,
-    lang.words.filter((w) => wordKind(syn, w) === 'verb' && w.meanings.some((m) => /^(to )?be$/i.test(m.gloss.trim()))),
-  ).map((w) => w.id);
+  const beIds = lang.words.filter((w) => !notForTranslation(lang, w) && wordKind(syn, w) === 'verb' && w.meanings.some((m) => /^(to )?be$/i.test(m.gloss.trim()))).map((w) => w.id);
   let infFrom = 0;
   const flush = () => {
     // "the house is good", "the god is": no other verb, so "is" is the verb
@@ -1600,6 +1609,12 @@ export function readEnglish(lang: LanguageDoc, english: string): EnglishClauseRe
       const next = toks[i + j[1]];
       const nounNext = next && (DET.has(next.text) || PRON[next.text] || next.lex.some((l) => l.kind === 'noun' || l.kind === 'adj'));
       const nounJoin = ['and', 'or', 'nor', 'but'].includes(j[0]);
+      // "quickly and well": two adverbs joined stay in this clause
+      if (['and', 'or'].includes(j[0]) && toks[i - 1]?.lex.some((l) => l.kind === 'other' && l.wordId && lang.words.find((x) => x.id === l.wordId && wordKind(syn, x) === 'adverb')) && toks[i + j[1]]?.lex.some((l) => l.wordId && lang.words.some((x) => x.id === l.wordId && wordKind(syn, x) === 'adverb'))) {
+        cur.advJoin = j[0];
+        i += j[1] - 1;
+        continue;
+      }
       if (nounJoin && lastNoun && !verbSeen && nounNext) {
         andNext = true;
         joinNext = j[0] as typeof joinNext;
@@ -2082,6 +2097,17 @@ function englishToConlangQuoted(lang: LanguageDoc, english: string): { text: str
   return englishToConlangPlain(lang, english);
 }
 
+/** For each English word left as a gap because its only word is tagged "Don't use when translating": say which. */
+function gapNotesFor(lang: LanguageDoc, missing: string[]): string[] {
+  const notes: string[] = [];
+  for (const m of [...new Set(missing)]) {
+    const bases = [m, ...englishBases(m)];
+    const w = lang.words.find((x) => notForTranslation(lang, x) && x.meanings.some((mm) => bases.includes(cleanGloss(mm.gloss).toLowerCase().replace(/^to /, ''))));
+    if (w) notes.push(`“${spell(w.lemma, lang.orthography)}” means “${primaryGloss(w)}”, but it’s tagged ${w.tags.map((id) => lang.tags.find((x) => x.id === id && x.noTranslate)?.name).filter(Boolean).join(', ')}, so it’s left out.`);
+  }
+  return notes;
+}
+
 function englishToConlangPlain(lang: LanguageDoc, english: string): { text: string; gloss: string; missing: string[]; notes?: string[] } {
   const syn = resolveSyntax(lang);
   const ctx = lemmaContext(lang);
@@ -2114,7 +2140,7 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
   // the language's personal pronoun: a pronoun word that inflects for person
   const pronounWord = usableFirst(
     lang,
-    lang.words.filter((w) => {
+    lang.words.filter((w) => !notForTranslation(lang, w)).filter((w) => {
       const pos = lang.grammar.partsOfSpeech.find((p) => p.id === w.posId);
       return pos && pronounPos(lang).includes(pos) && posCategories(lang, pos).some((c) => c.values.some((v) => numberPerson(c, v.id).person));
     }),
@@ -2331,6 +2357,12 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
     }
     if (ec.there && existentialMode(syn) === 'beFirst') spec.existential = true;
     if (ec.adverbs?.length) spec.adverbs = ec.adverbs.map((id) => ({ wordId: id }));
+    // "kost es mol": the language's word for "and" between two adverbs
+    if (ec.advJoin && ec.adverbs && ec.adverbs.length >= 2) {
+      const jw = lang.words.find((x) => syn.connectorWordIds.includes(x.id) && x.meanings.some((m) => cleanGloss(m.gloss).toLowerCase() === ec.advJoin));
+      if (jw) spec.adverbJoin = jw.id;
+      else missing.push(ec.advJoin);
+    }
     // "Today the boy sees …": an adverb first in the sentence
     if (ec === E[0] && ec.adverbs?.length) {
       const first = english.trim().split(/\s+/)[0]?.toLowerCase().replace(/[^a-z']/g, '');
@@ -2645,6 +2677,14 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
         else missing.push(role);
       }
     }
+    // "Regnum tenet" (he holds the kingdom): a subject pronoun left out, as the language's setting says
+    {
+      const mode = syn.subjectPronouns ?? 'never';
+      const sw = spec.subject ? ctx.byId.get(spec.subject.wordId) : undefined;
+      const isPron = !!subjE?.pronoun && !!sw && pronounPos(lang).some((pp) => pp.id === sw.posId) && !spec.subject?.and?.length && !spec.subject?.modifiers?.length;
+      const verbShows = posCategories(lang, verbPos).some((c) => c.values.some((v) => numberPerson(c, v.id).person !== undefined));
+      if (isPron && (mode === 'always' || (mode === 'verbShows' && verbShows)) && !relInfo) spec.subject = undefined;
+    }
     const b = buildClause(lang, spec);
     if (b.errors.length) {
       missing.push(ec.verb.text);
@@ -2701,7 +2741,10 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
     glosses.push(b.gloss);
   }
   // nothing could be built: what stopped it (an unknown verb) is listed, not every other word
-  if (!texts.length) return { text: '', gloss: '', missing: [...new Set(missing)] };
+  if (!texts.length) {
+    const gn = gapNotesFor(lang, missing);
+    return { text: '', gloss: '', missing: [...new Set(missing)], ...(gn.length ? { notes: gn } : {}) };
+  }
   // a clause after the first doesn't start with a capital ("Sid kor gerin, mater kakun"), unless it's a name
   const nameStart = (x: string) => lang.words.some((w) => /^[A-Z]/.test(spell(w.lemma, lang.orthography)) && x.startsWith(spell(w.lemma, lang.orthography)));
   let t = texts.map((x, k) => (k === 0 || nameStart(x) ? x : x[0].toLowerCase() + x.slice(1))).join(', ');
@@ -2741,8 +2784,8 @@ function englishToConlangPlain(lang: LanguageDoc, english: string): { text: stri
     }
   }
   // a word kept out of translation was the only one for its meaning
-  const kept = [...new Set(usedIds)].map((id) => ctx.byId.get(id)).filter((w): w is Word => !!w && notForTranslation(lang, w));
-  const notes = kept.map((w) => `Only “${spell(w.lemma, lang.orthography)}” means “${primaryGloss(w)}”, and it’s tagged ${w.tags.map((id) => lang.tags.find((x) => x.id === id && x.noTranslate)?.name).filter(Boolean).join(', ')}.`);
+  // a gap left for a word tagged "Don't use when translating": say which word it is
+  const notes = gapNotesFor(lang, missing);
   notes.push(...E.flatMap((c) => (c.tenseNote ? [c.tenseNote] : [])), ...earlyNotes);
   return { text: t[0].toUpperCase() + t.slice(1) + (/\?\s*$/.test(english) ? '?' : /!\s*$/.test(english) ? '!' : '.'), gloss: glosses.join(' '), missing: [...new Set(missing)], ...(notes.length ? { notes } : {}) };
 }

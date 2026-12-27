@@ -932,6 +932,13 @@ function SpecialForms({ lang, syn, edit }: { lang: LanguageDoc; syn: ReturnType<
             <option value="none">not marked</option>
           </select>
         </Field>
+        <Field label="Leave out subject pronouns when building" hint="“Regnum tenet” for “he holds the kingdom”. A pronoun joined to another (“he and I”) stays.">
+          <select className="input sm" aria-label="Leave out subject pronouns" value={syn.subjectPronouns ?? 'never'} onChange={(e) => edit((s) => void (e.target.value === 'never' ? delete s.subjectPronouns : (s.subjectPronouns = e.target.value as Syntax['subjectPronouns'])))}>
+            <option value="never">never</option>
+            <option value="verbShows">when the verb shows who</option>
+            <option value="always">always</option>
+          </select>
+        </Field>
         <Field label="Verb second (German)" hint="The verb that carries person comes second in a main clause, the rest of the verb at the end; after a joining word like “that” or “because”, all of it at the end.">
           <label className="row tight">
             <input type="checkbox" aria-label="Verb second" checked={!!syn.verbSecond} onChange={(e) => edit((s) => void (e.target.checked ? (s.verbSecond = true) : delete s.verbSecond))} /> verb second

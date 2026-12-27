@@ -375,6 +375,8 @@ export interface Syntax {
   joinerPosition?: 'start' | 'end';
   /** How "than" is marked in comparisons. */
   comparison?: ComparisonRule;
+  /** Leave out subject pronouns when building: never (default), when the verb shows who (a person ending), always. */
+  subjectPronouns?: 'never' | 'verbShows' | 'always';
   /** Verb second (German): the verb that carries person second in a main clause, the rest of the verb at the end;
    * after a joining word like "that" or "because" all of the verb at the end. */
   verbSecond?: boolean;
