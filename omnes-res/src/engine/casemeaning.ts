@@ -47,12 +47,17 @@ export function casePrep(c: Category, valueId: ID): string | undefined {
   return CASE_GUESS.find(([re]) => re.test(v.abbr) || re.test(v.name))?.[1];
 }
 
+// (asked for thousands of times while a sentence is read)
+const meansGuessed = new Map<string, EnglishMeans | undefined>();
+
 /** A verb value's English meaning: the author's setting, else a guess from its name. */
 export function valueMeans(c: Category, valueId: ID): EnglishMeans | undefined {
   const v = c.values.find((x) => x.id === valueId);
   if (!v) return undefined;
   if (v.english?.means) return v.english.means;
-  return MEANS_GUESS.find(([re]) => re.test(v.abbr) || re.test(v.name))?.[1];
+  const k = `${v.abbr}\n${v.name}`;
+  if (!meansGuessed.has(k)) meansGuessed.set(k, MEANS_GUESS.find(([re]) => re.test(v.abbr) || re.test(v.name))?.[1]);
+  return meansGuessed.get(k);
 }
 
 export const guessCasePrep = (abbr: string, name: string) => CASE_GUESS.find(([re]) => re.test(abbr) || re.test(name))?.[1];

@@ -271,5 +271,20 @@ export function useLang(): LanguageDoc {
   return useStore((s) => s.lang!) as LanguageDoc;
 }
 
+let engineCopy: LanguageDoc | null = null;
+/** The language as the checker sees it: the same object until something other than a text changes, so typing in a text
+ * doesn't build the index of every word's forms again. Its `texts` can be out of date: take those from useLang(). */
+export function engineLang(lang: LanguageDoc): LanguageDoc {
+  // (none is open for a moment when a language is closed)
+  if (!lang) return lang;
+  const a = lang as unknown as Record<string, unknown>;
+  const b = engineCopy as unknown as Record<string, unknown> | null;
+  if (b && [...new Set([...Object.keys(a), ...Object.keys(b)])].every((k) => k === 'texts' || a[k] === b[k])) return engineCopy!;
+  return (engineCopy = lang);
+}
+export function useEngineLang(): LanguageDoc {
+  return useStore((s) => engineLang(s.lang!)) as LanguageDoc;
+}
+
 export const update = (recipe: (d: Draft<LanguageDoc>) => void, coalesce?: string) => useStore.getState().update(recipe, coalesce);
 export const toast = (t: string) => useStore.getState().toast(t);

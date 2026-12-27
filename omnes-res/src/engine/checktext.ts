@@ -1,8 +1,9 @@
 // Checking running text for writing apps: sentences and problems with exact
 // positions in the input, as UTF-16 offsets (JavaScript string indices).
 
-import { tokenize, glossText } from './gloss';
-import { checkSentence, type IssueKind, type SentenceIssue } from './syntax';
+import { tokenize, glossText, type FormEntry } from './gloss';
+import { checkSentence, type CheckResult, type IssueKind, type SentenceIssue } from './syntax';
+import { englishToConlang, renderEnglish, settleWithEnglish } from './translate';
 import { primaryGloss } from './morphology';
 import type { ID, LanguageDoc } from './types';
 
@@ -96,4 +97,101 @@ export function knownWords(lang: LanguageDoc, words: string[]): { word: string; 
     });
     return { word, known: lemmas.length > 0, lemmas };
   });
+}
+
+// ---------------------------------------------------------------- a text and its translation
+
+/** Sentences with where they sit in the text, so one can be replaced in place. */
+export function sentenceSpans(s: string): { start: number; end: number; text: string }[] {
+  const out: { start: number; end: number; text: string }[] = [];
+  for (const m of s.matchAll(/[^.!?…\n]+[.!?…]*["”’)]*/g)) {
+    const raw = m[0];
+    const lead = raw.length - raw.trimStart().length;
+    const t = raw.trim();
+    if (!/\p{L}/u.test(t)) continue;
+    out.push({ start: m.index! + lead, end: m.index! + lead + t.length, text: t });
+  }
+  return out;
+}
+
+const kept = new WeakMap<LanguageDoc, Map<string, unknown>>();
+/** Work on one sentence, kept while the language is the same object: typing in one sentence doesn't redo the others. */
+function keep<T>(lang: LanguageDoc, key: string, f: () => T): T {
+  let m = kept.get(lang);
+  if (!m) kept.set(lang, (m = new Map()));
+  const had = m.has(key);
+  const v = had ? (m.get(key) as T) : f();
+  // the ones used last stay
+  m.delete(key);
+  m.set(key, v);
+  if (!had && m.size > 600) m.delete(m.keys().next().value!);
+  return v;
+}
+
+export interface PassageSentence {
+  start: number;
+  end: number;
+  conlang: string;
+  /** its English, when the text and the translation have as many sentences */
+  english?: { start: number; end: number; text: string };
+  result: CheckResult;
+  /** the checker's reading in English */
+  rendered: string;
+}
+
+/** Picks of readings for one sentence: −(token + 1) → reading, clause → option. */
+export type ReadingPicks = Record<number, number>;
+
+/** A text read sentence by sentence, with the author's picks and what its translation settles. */
+export function checkPassage(lang: LanguageDoc, body: string, translation: string, picks: Record<string, ReadingPicks> = {}): PassageSentence[] {
+  const cs = sentenceSpans(body);
+  const es = sentenceSpans(translation);
+  const paired = cs.length === es.length;
+  let before: { key: string; result: CheckResult; end: number; prev?: { key: string; result: CheckResult } } | undefined;
+  return cs.map((c, i) => {
+    const english = paired ? es[i] : undefined;
+    const own = picks[c.text];
+    const key = JSON.stringify([c.text, english?.text ?? null, own ?? null]);
+    const result = keep(lang, 'c' + key, () => checkSentence(lang, c.text, english ? settleWithEnglish(lang, c.text, english.text, own) : own));
+    // a new line is a new paragraph: nothing carries over
+    const prev = before && !body.slice(before.end, c.start).includes('\n') ? before : undefined;
+    const rendered = keep(lang, `r${key}\n${prev?.key ?? ''}\n${prev?.prev?.key ?? ''}`, () => renderEnglish(lang, result, prev && { ...prev.result, before: prev.prev?.result }));
+    before = { key, result, end: c.end, prev: prev && { key: prev.key, result: prev.result } };
+    return { ...c, conlang: c.text, english, result, rendered };
+  });
+}
+
+/** Each English sentence built in the language, with the one before it for what "it" stands for. */
+export function buildPassage(lang: LanguageDoc, english: string): { text: string; built: ReturnType<typeof englishToConlang> }[] {
+  const es = sentenceSpans(english);
+  return es.map((s, i) => {
+    const next = (k: number) => k > 0 && !english.slice(es[k - 1].end, es[k].start).includes('\n');
+    // (when that one says "it" as well, what it stands for is in the one before it)
+    const prev = !next(i) ? undefined : /\bits?\b/i.test(es[i - 1].text) && next(i - 1) ? `${es[i - 2].text} ${es[i - 1].text}` : es[i - 1].text;
+    return { text: s.text, built: keep(lang, `b${JSON.stringify([s.text, prev ?? null])}`, () => englishToConlang(lang, s.text, prev)) };
+  });
+}
+
+/** Where each word of a text's gloss is in its checked sentences, and which of its readings the checker used. */
+export function passageReadings(sentences: PassageSentence[], words: { text: string; readings: FormEntry[] }[]): ({ sentence: number; token: number; reading: number } | undefined)[] {
+  const flat = sentences.flatMap((s, si) => s.result.tokens.flatMap((t, ti) => (t.text ? [{ t, si, ti }] : [])));
+  let at = 0;
+  return words.map((w) => {
+    let k = at;
+    while (k < flat.length && flat[k].t.text !== w.text) k++;
+    if (k >= flat.length) return undefined;
+    at = k + 1;
+    const { t, si, ti } = flat[k];
+    const same = (e: FormEntry) => { const x = e.bundle ?? {}, y = t.bundle ?? {}; return Object.keys({ ...x, ...y }).every((c) => x[c] === y[c]); };
+    const mine = w.readings.map((e, i) => ({ e, i })).filter(({ e }) => e.wordId === t.wordId);
+    const reading = (mine.find(({ e }) => same(e)) ?? mine[0])?.i ?? 0;
+    return { sentence: si, token: ti, reading };
+  });
+}
+
+/** The picks with one more: the latest one wins, for a word (−(token + 1)) or a whole clause. */
+export function pickReading(picks: ReadingPicks | undefined, at: number, option: number): ReadingPicks {
+  // (a clause's readings are counted among the ones left, so picking a word starts them again)
+  const rest = at < 0 ? Object.fromEntries(Object.entries(picks ?? {}).filter(([k]) => Number(k) < 0)) : { ...picks };
+  return { ...rest, [at]: option };
 }

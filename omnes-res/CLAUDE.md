@@ -114,7 +114,19 @@ Quick probes: write a throwaway `src/engine/zz.test.ts` that builds a fixture, c
   penalised; a relative word outside a relative clause with "to be" reads "that".
 - **Ties are common** (twin readings of the same structure). Changing an unrelated penalty can flip which twin
   wins; check the real-language runs after any scoring change.
-- Speed: `signature()` is cached; ambiguous little words ("es" = you / and) multiply readings fast.
+- **A verb left out** (`withLentVerb`): a clause with no verb is read again with the verb of the one before it, else the one
+  after it. That verb is a token of its own at the end of `r.tokens` (`repeats` = the real one, `text` empty), so filter
+  on `text` when listing words. It needs a subject, something more, and no error; "not" counts only where the verb would
+  stand. The renderer says a verb once (`again`), in the first half. From English: `leftOutFrom` / `fillLeftOut`; the
+  builder leaves the verb out, and says it again (`BuildOptions.full`) when the short form doesn't read back.
+- **The sentence before** (`renderEnglish(lang, r, before)`, `englishToConlang(lang, english, before)`): a dropped "he" / "she"
+  with the same person and number, and "it" for a noun whose kinds don't include a person (`saidPronoun`, `thingGender`).
+- **"Gallia est omnis divisa"** (`ptcpPredicate`): "to be" and a participle apart are "is divided", never "has been".
+- **"Hastens to …"** (`TAKES_INF`): hasten, begin, dare and the like take an infinitive with no setting.
+- Speed: `sentenceContext` keeps the index of forms for as long as the language is the same object, and `once` what the
+  readings of a sentence share. The app reads sentences through `useEngineLang()`, which stays the same object while a text
+  is typed, and `checkPassage` / `buildPassage` (checktext.ts), which keep each sentence. Never give the checker `useLang()` on
+  the Translation page: every letter would index the whole dictionary again. `signature()` is cached; ambiguous little words ("es" = you / and) multiply readings fast.
 
 ## Settings each language can have (where to find them)
 
@@ -130,7 +142,7 @@ helper per verb, tags (incl. "Don't use when translating"). Phonology: start-of-
 
 ## Testing
 
-- `src/engine/*.test.ts`: `round12`…`round21` are per version; fixtures: `teleslive.fixture.ts` (a Teles-like
+- `src/engine/*.test.ts`: `round12`…`round22` are per version; fixtures: `telesbig.fixture.ts` (the next one with more words), `teleslive.fixture.ts` (a Teles-like
   conlang: kor boy, mater mother, pater father, dom house, ato and, case endings -m / -p), `latin.fixture.ts`,
   `reallangs.fixture.ts` (`latin`, `latinCases`, `russian`, `welsh`, `english`, `englishDo`, `german`).
 - On every change: run the whole suite, and probe the same sentence in the Teles-like fixture **and** a real
@@ -147,7 +159,8 @@ helper per verb, tags (incl. "Don't use when translating"). Phonology: start-of-
 - "Would" after "that" / "because" is listed as missing when the language has no conditional, and so is "would" / "will" in
   a clause that becomes an infinitive with no future of its own.
 - "The boy who has to run sings" leaves out "has to" (listed as missing) when the language says it with a gerundive.
-- "I say that A came and B fled" builds the second half, with a subject of its own, as a clause after the main one.
+- "I say that A came, and B fled" (with the comma) builds the second half as a clause after the main one.
+- A verb left out is not found across ";" or ":", nor when a half has only a subject ("kor gert, mon").
 - "The boy who would run sang" is built, but reads back "who was running" (see `bareWould` above).
 - German: "Die Kinder schläft" is only a warning (a dative reading competes); an article's or pronoun's
   adjective ending must be set by hand on each word.

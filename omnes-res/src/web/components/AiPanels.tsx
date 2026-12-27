@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertTriangle, BadgeCheck, Bot, CheckCircle2, Send, Undo2 } from 'lucide-react';
-import { checkCorpusText, checkSentence, corpusLines, grammarHash, type LanguageDoc, type SentenceIssue, type SentenceType, type Text } from '../../engine';
+import { checkCorpusText, corpusLines, grammarHash, type LanguageDoc, type SentenceIssue, type SentenceType, type Text } from '../../engine';
 import { api, ApiError } from '../api';
-import { toast, update, useLang } from '../store';
+import { toast, update, useEngineLang } from '../store';
+import { usePassage } from './EnglishAssist';
 import { useDebounced } from './ui';
 
 export const SENTENCE_TYPES: { value: SentenceType; label: string }[] = [
@@ -16,14 +17,6 @@ export const SENTENCE_TYPES: { value: SentenceType; label: string }[] = [
 ];
 
 type Edit = (fn: (t: Text) => void, key?: string) => void;
-
-export function sentences(body: string): string[] {
-  return body
-    .split(/\n+/)
-    .flatMap((l) => l.match(/[^.!?…]+[.!?…]*["”’)]*/g) ?? [])
-    .map((s) => s.trim())
-    .filter((s) => /\p{L}/u.test(s));
-}
 
 const setMark = (key: string, v: 'ok' | 'wrong' | undefined) =>
   update((d) => {
@@ -55,11 +48,9 @@ function MeaningMark({ m }: { m: NonNullable<SentenceIssue['meaning']> }) {
 
 /** Live grammar check of the text: unknown words, word order, agreement. */
 export function SentenceIssues({ text, edit }: { text: Text; edit: Edit }) {
-  const lang = useLang();
-  const body = useDebounced(text.body, 300);
-  const results = useMemo(() => sentences(body).map((s) => ({ s, r: checkSentence(lang, s, text.parseChoices?.[s]) })), [lang, body, text.parseChoices]);
-  const problems = results.flatMap(({ s, r }) => r.issues.filter((i) => !i.message.includes('isn’t in the dictionary')).map((i) => ({ s, r, i })));
-  if (!body.trim()) return null;
+  const passage = usePassage(text);
+  const problems = passage.flatMap(({ conlang: s, result: r }) => r.issues.filter((i) => !i.message.includes('isn’t in the dictionary')).map((i) => ({ s, r, i })));
+  if (!text.body.trim()) return null;
   return (
     <div className="stack tight">
       <span className="label">Grammar check</span>
@@ -102,10 +93,11 @@ export function SentenceIssues({ text, edit }: { text: Text; edit: Edit }) {
 
 /** Status, type and tags that make a text part of the training corpus. */
 export function CorpusControls({ text, edit }: { text: Text; edit: Edit }) {
-  const lang = useLang();
+  const lang = useEngineLang();
   const approved = text.status === 'approved' && text.approved;
-  const check = useMemo(() => (approved ? checkCorpusText(lang, text) : null), [lang, text, approved]);
-  const current = useMemo(() => (approved ? corpusLines(lang, text).map((l) => l.conlang).join('\n') : ''), [lang, text, approved]);
+  const settled = useDebounced(text, 300);
+  const check = useMemo(() => (approved ? checkCorpusText(lang, settled) : null), [lang, settled, approved]);
+  const current = useMemo(() => (approved ? corpusLines(lang, settled).map((l) => l.conlang).join('\n') : ''), [lang, settled, approved]);
   const edited = approved && current !== text.approved!.lines.map((l) => l.conlang).join('\n');
   const approve = () =>
     edit((t) => {

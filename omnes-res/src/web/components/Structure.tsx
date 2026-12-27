@@ -119,9 +119,12 @@ export function StructureView({ lang, result, onChoose, compact }: { lang: Langu
   }, [sig]);
 
   // Taller arcs for longer links, so nested ones don't overlap.
-  const spans = result.links.map((l) => Math.abs(words.findIndex((w) => w.i === l.from) - words.findIndex((w) => w.i === l.to)));
+  // (a verb left out stands at the one it repeats: "the girl to the forest" hangs on "runs")
+  const place = (k: number) => result.tokens[k]?.repeats ?? k;
+  const links = result.links.map((l) => ({ ...l, from: place(l.from), to: place(l.to), shared: l.shared || place(l.to) !== l.to || place(l.from) !== l.from })).filter((l) => l.from !== l.to);
+  const spans = links.map((l) => Math.abs(words.findIndex((w) => w.i === l.from) - words.findIndex((w) => w.i === l.to)));
   const levels = [...new Set(spans)].sort((a, b) => a - b);
-  const height = result.links.length ? 18 + 14 * levels.length : 4;
+  const height = links.length ? 18 + 14 * levels.length : 4;
   const width = Math.max(0, ...xs.filter((x) => x !== undefined)) + 40;
 
   return (
@@ -129,7 +132,7 @@ export function StructureView({ lang, result, onChoose, compact }: { lang: Langu
       <div className="structure" ref={wrap}>
         <svg className="arcs" width={width} height={height} aria-hidden>
           {xs.length > 0 &&
-            result.links.map((l, k) => {
+            links.map((l, k) => {
               const x1 = xs[l.from];
               const x2 = xs[l.to];
               if (x1 === undefined || x2 === undefined) return null;

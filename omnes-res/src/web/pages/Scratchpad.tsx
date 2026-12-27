@@ -1,15 +1,15 @@
 import { useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Copy, Plus, ScrollText, Trash2, Search, Table2, X } from 'lucide-react';
-import { checkSentence, PTCP, effectiveLemma, glossLines, glossText, lemmaContext, primaryGloss, readingLabel, searchDictionary, spell, uid, type GlossToken, type LanguageDoc } from '../../engine';
+import { PTCP, effectiveLemma, glossLines, glossText, lemmaContext, passageReadings, pickReading, primaryGloss, readingLabel, searchDictionary, spell, uid, type GlossToken, type LanguageDoc } from '../../engine';
 import { ParadigmTable } from '../components/Paradigm';
-import { toast, update, useLang, useStore } from '../store';
+import { toast, update, useEngineLang, useLang, useStore } from '../store';
 import { confirmDialog, Empty, TextInput, useDebounced } from '../components/ui';
 import { insertText, ScriptText } from '../components/lang';
-import { AskModel, CorpusControls, SentenceIssues, sentences } from '../components/AiPanels';
+import { AskModel, CorpusControls, SentenceIssues } from '../components/AiPanels';
 import { StructureView, UnderlineBar } from '../components/Structure';
 import { QuickAdd } from '../components/QuickAdd';
-import { ConlangSuggestion, EnglishCheck, markedCount, TranslationField, useConlangSuggestion } from '../components/EnglishAssist';
+import { ConlangSuggestion, EnglishCheck, markedCount, TranslationField, useConlangSuggestion, usePassage } from '../components/EnglishAssist';
 
 interface Row {
   tokens: { tok: GlossToken; index: number }[];
@@ -24,13 +24,13 @@ function lineToRows(lang: LanguageDoc, body: string): Row[] {
   }));
 }
 
-function plainGloss(lang: LanguageDoc, rows: Row[], choices: Record<number, number>): string {
+function plainGloss(lang: LanguageDoc, rows: Row[], readingAt: (tok: GlossToken, index: number) => number): string {
   const byId = new Map(lang.words.map((w) => [w.id, w]));
   return rows
     .filter((r) => r.tokens.length)
     .map((r) => {
       const cols = r.tokens.map(({ tok, index }) => {
-        const reading = tok.readings[choices[index] ?? 0];
+        const reading = tok.readings[readingAt(tok, index)];
         const l = glossLines(lang, tok, reading, reading ? byId.get(reading.wordId) : undefined);
         return [tok.text + tok.trail.trim(), l.morphs, l.gloss];
       });
@@ -69,13 +69,17 @@ function FormsPreview({ lang, wordId, onClose }: { lang: LanguageDoc; wordId: st
   );
 }
 
+const NO_TEXT = { id: '', title: '', body: '', translation: '', updated: 0 };
+
 export default function Scratchpad() {
-  const lang = useLang();
+  // the checker's copy of the language stays the same while a text is typed; the texts come from the live one
+  const lang = useEngineLang();
+  const texts = useLang().texts;
   const { textId } = useParams();
   const nav = useNavigate();
   const prefs = useStore((s) => s.prefs);
   const setPrefs = useStore((s) => s.setPrefs);
-  const text = lang.texts.find((t) => t.id === textId) ?? (textId ? undefined : lang.texts[0]);
+  const text = texts.find((t) => t.id === textId) ?? (textId ? undefined : texts[0]);
   const [adding, setAdding] = useState<{ ipa: string } | null>(null);
   const [lookup, setLookup] = useState('');
   const [preview, setPreview] = useState<string | null>(null);
@@ -83,13 +87,16 @@ export default function Scratchpad() {
   const body = useDebounced(text?.body ?? '', 150);
   const rows = useMemo(() => (text ? lineToRows(lang, body) : []), [lang, body, text?.id]);
   const byId = useMemo(() => new Map(lang.words.map((w) => [w.id, w])), [lang.words]);
-  const choices = text?.choices ?? {};
   const script = lang.scripts.find((s) => s.id === prefs.glossScriptId);
   const unknown = rows.flatMap((r) => r.tokens.filter((t) => t.tok.readings.length === 0));
-  const structures = useMemo(() => (text ? sentences(body).slice(0, 40).map((s) => ({ s, r: checkSentence(lang, s, text.parseChoices?.[s]) })) : []), [lang, body, text?.parseChoices]);
-  const suggestion = useConlangSuggestion(text ?? { id: '', title: '', body: 'x', translation: '', updated: 0 });
+  const passage = usePassage(text ?? NO_TEXT, 150);
+  const structures = passage.slice(0, 40).map((p) => ({ s: p.conlang, r: p.result }));
+  // the menus under the gloss show the reading the checker used, and picking one there is the same pick as "could also be"
+  const placed = useMemo(() => passageReadings(passage, rows.flatMap((r) => r.tokens.map((t) => t.tok))), [passage, rows]);
+  const readingAt = (tok: GlossToken, index: number) => Math.min(placed[index]?.reading ?? 0, Math.max(0, tok.readings.length - 1));
+  const suggestion = useConlangSuggestion(text ?? NO_TEXT);
   const [onlyMarked, setOnlyMarked] = useState(false);
-  const shownTexts = onlyMarked ? lang.texts.filter((t) => markedCount(t) > 0 || t.id === text?.id) : lang.texts;
+  const shownTexts = onlyMarked ? texts.filter((t) => markedCount(t) > 0 || t.id === text?.id) : texts;
   const lookupHits = useMemo(() => (lookup.trim() ? searchDictionary(lang, { query: lookup, direction: 'english' }).slice(0, 8) : []), [lang, lookup]);
 
   const editText = (fn: (t: NonNullable<typeof text>) => void, key?: string) =>
@@ -100,6 +107,11 @@ export default function Scratchpad() {
         t.updated = Date.now();
       }
     }, key);
+
+  const pick = (sentence: string, at: number, option: number) =>
+    editText((t) => {
+      t.parseChoices = { ...(t.parseChoices ?? {}), [sentence]: pickReading(t.parseChoices?.[sentence], at, option) };
+    });
 
   const newText = () => {
     const id = uid('txt_');
@@ -197,7 +209,7 @@ export default function Scratchpad() {
                 <button
                   className="btn sm"
                   onClick={async () => {
-                    await navigator.clipboard.writeText(plainGloss(lang, rows, choices) + (text.translation ? `\n‘${text.translation}’` : ''));
+                    await navigator.clipboard.writeText(plainGloss(lang, rows, readingAt) + (text.translation ? `\n‘${text.translation}’` : ''));
                     toast('Gloss copied as text');
                   }}
                 >
@@ -221,7 +233,8 @@ export default function Scratchpad() {
                   )}
                   <div className="interlinear">
                     {r.tokens.map(({ tok, index }) => {
-                      const ci = Math.min(choices[index] ?? 0, Math.max(0, tok.readings.length - 1));
+                      const ci = readingAt(tok, index);
+                      const at = placed[index];
                       const reading = tok.readings[ci];
                       const word = reading ? byId.get(reading.wordId) : undefined;
                       const l = glossLines(lang, tok, reading, word);
@@ -248,12 +261,12 @@ export default function Scratchpad() {
                           <span className="m">{l.morphs}</span>
                           <span className="g">{l.gloss}</span>
                           {prefs.showIpaInGloss && <span className="p">/{l.ipa}/</span>}
-                          {tok.readings.length > 1 && (
+                          {tok.readings.length > 1 && at && (
                             <select
                               className="input sm"
                               style={{ height: 24, fontSize: '0.75rem', padding: '0 4px', width: 'auto' }}
                               value={ci}
-                              onChange={(e) => editText((t) => void (t.choices = { ...(t.choices ?? {}), [index]: Number(e.target.value) }))}
+                              onChange={(e) => pick(passage[at.sentence].conlang, -(at.token + 1), Number(e.target.value))}
                               aria-label="Choose reading"
                             >
                               {tok.readings.map((rd, i) => (
@@ -285,12 +298,7 @@ export default function Scratchpad() {
                   key={k + s}
                   lang={lang}
                   result={r}
-                  onChoose={(clause, option) =>
-                    editText((t) => {
-                      t.parseChoices ??= {};
-                      t.parseChoices[s] = { ...(t.parseChoices[s] ?? {}), [clause]: option };
-                    })
-                  }
+                  onChoose={(clause, option) => pick(s, clause, option)}
                 />
               ))}
             </div>

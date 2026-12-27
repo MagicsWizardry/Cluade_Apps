@@ -333,6 +333,8 @@ export interface LemmaContext {
   inv: Inventory;
   /** the participles of every verb, as adjective-like words */
   participles: Word[];
+  /** how many words the language had (see sentenceContext) */
+  words?: number;
 }
 
 export function lemmaContext(lang: LanguageDoc): LemmaContext {
@@ -345,6 +347,15 @@ export function lemmaContext(lang: LanguageDoc): LemmaContext {
         ctx.byId.set(pw.id, pw);
         ctx.participles.push(pw);
       }
+  return ctx;
+}
+
+const engineContexts = new WeakMap<LanguageDoc, LemmaContext>();
+/** The same context for as long as the language is the same object, for reading and building sentences (every verb's
+ * participles are worked out for it). Not for a document that is still being changed in place. */
+export function sentenceContext(lang: LanguageDoc): LemmaContext {
+  let ctx = engineContexts.get(lang);
+  if (!ctx || ctx.words !== lang.words.length) engineContexts.set(lang, (ctx = { ...lemmaContext(lang), words: lang.words.length }));
   return ctx;
 }
 
