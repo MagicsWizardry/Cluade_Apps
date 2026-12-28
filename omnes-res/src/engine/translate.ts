@@ -2582,7 +2582,12 @@ export function readEnglish(lang: LanguageDoc, typed: string, afterVerb = false,
         // ("in the house the boy loves the girl sang": what follows has its own verb)
         const e1 = phraseEnd(v1 + 1);
         const another = (x: number) => !!toks[x] && toks[x].text !== 'to' && verbAt(x) && toks[x].lex.some((l) => l.kind === 'verb' && l.form !== 'base');
-        const bare = w1?.valency === 'transitive' && (!toks[v1 + 1] || toks[v1 + 1].punct || another(v1 + 1) || (e1 > 0 && another(e1)));
+        const ends = !toks[v1 + 1] || !!toks[v1 + 1].punct;
+        // ("is good but in the house the boy sings": with no place before "but" for this one to join, it's a new clause)
+        let c0 = ph - 1;
+        while (c0 > 0 && !toks[c0 - 1].punct && !PREPS.includes(toks[c0].text)) c0--;
+        const starts = ends && ph > 0 && ['and', 'but', 'or'].includes(toks[ph - 1].text) && !PREPS.includes(toks[c0].text) && toks.slice(c0, ph - 1).some((_, x) => verbAt(c0 + x) || AUX.has(toks[c0 + x].text));
+        const bare = w1?.valency === 'transitive' && !starts && (ends || another(v1 + 1) || (e1 > 0 && another(e1)));
         if (!bare) continue;
       }
       let from = k - 1;
@@ -2766,9 +2771,15 @@ export function readEnglish(lang: LanguageDoc, typed: string, afterVerb = false,
     if (['for', 'since', 'before', 'after', 'until'].includes(toks[i].text) && PREPS.includes(toks[i].text)) {
       let k = i + 1;
       // "For many days the boy ran": a length of time, then who does it
-      while (toks[k] && !toks[k].punct && describes(toks[k]) && !isNounLex(toks[k])) k++;
+      while (toks[k] && !toks[k].punct && !isTimeNoun(toks[k]) && (describes(toks[k]) || /^(many|few|several|some)$/.test(toks[k].text)) && !isNounLex(toks[k])) k++;
       const nx = toks[k + 1];
       if (toks[i].text === 'for' && isTimeNoun(toks[k]) && nx && !nx.punct && !AUX.has(nx.text) && (DET.has(nx.text) || !!PRON[nx.text] || isNounLex(nx)) && !verbAt(k + 1)) return null;
+      // "For the girl he sang": somebody or something, then who does it, and one verb for the two
+      if (nx && !nx.punct && DET.has(toks[i + 1]?.text) && (isNounLex(toks[k]) || !toks[k].lex.length) && !verbAt(k) && (DET.has(nx.text) || !!PRON[nx.text])) {
+        let e = k + 1, verbs = 0;
+        for (; e < toks.length && !toks[e].punct && !['and', 'but', 'or'].includes(toks[e].text); e++) if (toks[e].lex.some((l) => l.kind === 'verb' && l.form !== 'ing') && !DET.has(toks[e - 1].text)) verbs++;
+        if (verbs === 1) return null;
+      }
       k = i + 1;
       while (k < toks.length && !toks[k].punct && !toks[k].lex.some((l) => l.kind === 'verb' && l.form !== 'ing') && !AUX.has(toks[k].text)) k++;
       if (k >= toks.length || toks[k].punct) return null;
@@ -2779,7 +2790,7 @@ export function readEnglish(lang: LanguageDoc, typed: string, afterVerb = false,
     }
     return null;
   };
-  const isTimeNoun = (x: Tok | undefined) => !!x?.lex.some((l) => l.kind === 'noun' && (ptcpCtx.byId.get(l.wordId!)?.kinds?.includes('time') || /^(moment|hour|day|night|week|month|season|year|century|age)$/i.test(cleanGloss(primaryGloss(ptcpCtx.byId.get(l.wordId!)!)))));
+  const isTimeNoun = (x: Tok | undefined) => (!!x && !x.lex.length && /^(moment|hour|day|night|week|month|season|year|centur(y|ie)|age)s?$/i.test(x.text)) || !!x?.lex.some((l) => l.kind === 'noun' && (ptcpCtx.byId.get(l.wordId!)?.kinds?.includes('time') || /^(moment|hour|day|night|week|month|season|year|century|age)$/i.test(cleanGloss(primaryGloss(ptcpCtx.byId.get(l.wordId!)!)))));
   const nounish2 = (x: Tok | undefined) => !!x && !x.punct && (DET.has(x.text) || !!PRON[x.text] || x.lex.some((l) => l.kind === 'noun' || l.kind === 'adj'));
   /** Whether "the girl to the forest", "the girl the man" stands here to its end: a noun, then what answers to a phrase of the
    * clause before (the same preposition, or an object), and no verb. */
@@ -3584,7 +3595,7 @@ export function readEnglish(lang: LanguageDoc, typed: string, afterVerb = false,
     if (!t.lex.length && !AUX.has(w)) {
       cur.unknown.push(w);
       // "through the gate Anna sang", with no word for "gate": its "through" isn't Anna's
-      if (prep && DET.has(toks[i - 1]?.text ?? '') && !DET.has(w) && toks[i + 1] && (DET.has(toks[i + 1].text) || !!PRON[toks[i + 1].text] || (isNounLex(toks[i + 1]) && verbAt(i + 2)))) { prep = undefined; det = ''; detAdjs = []; }
+      if (prep && (DET.has(toks[i - 1]?.text ?? '') || isTimeNoun(t)) && !DET.has(w) && toks[i + 1] && (DET.has(toks[i + 1].text) || !!PRON[toks[i + 1].text] || (isNounLex(toks[i + 1]) && verbAt(i + 2)))) { prep = undefined; det = ''; detAdjs = []; }
     }
   }
   flush();

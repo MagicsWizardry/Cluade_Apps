@@ -140,3 +140,45 @@ describe('a Latin-like language', () => {
     mean('dico', 'say');
   });
 });
+
+describe('sent back from testing', () => {
+  // "through" and "to be" written alike, with "through" first in the dictionary
+  const L = bigTeles();
+  const through = L.words.find((w) => w.lemma === 'tru')!;
+  L.words.unshift({ ...through, id: 'rire', lemma: 'rire' });
+  L.words.push(word('dot', 'dot', 'conj', 'for'));
+  L.grammar.syntax!.connectorWordIds!.push('dot');
+  L.grammar.categories.find((c) => c.id === 'case')!.values.find((v) => v.id === 'dat')!.english = { prep: 'to; for' };
+  L.words.find((w) => w.meanings[0].gloss === 'sing')!.valency = 'transitive';
+  const reads = (s: string) => renderEnglish(L, checkSentence(L, s));
+  const builds = (s: string) => { const b = englishToConlang(L, s); return [b.text, b.missing]; };
+
+  it.each([
+    ['Kor is monm rire dikt.', 'The boy says that he is a king.'],
+    ['Kor tirm monm rire dikat.', 'The boy said that the girl was a king.'],
+    ['Kor monm rire vest.', 'The boy wants to be a king.'],
+    ['Kor mon rire vest.', 'The boy wants to be a king.'],
+    ['Kor tirm bonam rire dikt.', 'The boy says that the girl is good.'],
+    ['Kor domm rire gert.', 'The boy runs through the house.'],
+    ['Kor domm rire gerre vest.', 'The boy wants to run through the house.'],
+    ['Kor tirm domm rire put.', 'The boy sees the girl through the house.'],
+    ['Dom bona rit, fer es torre tarat.', 'The house is good but it could come.'],
+    ['Dom bona rit, fer es pure tarat.', 'The house is good but could see you.'],
+  ])('%s', (s, english) => expect(reads(s)).toBe(english));
+
+  it.each([
+    ['For the girl he sang.', 'Is tird kakat.', []],
+    ['For the girl the boy sang.', 'Kor tird kakat.', []],
+    ['For many days the boy ran.', 'Kor gerat.', ['many', 'days']],
+    ['For the boy ran, and the girl sang.', 'Dot kor gerat, ato tir kakat.', []],
+    ['The house is good but in the house the boy sings.', 'Dom bona rit, fer kor domeb kakt.', []],
+    ['The house is good and under the house the boy sings.', 'Dom bona rit, ato kor dome tes kakt.', []],
+  ])('%s', (s, text, missing) => expect(builds(s)).toEqual([text, missing]));
+
+  it('the second half gets what the first got', () => {
+    const all = (s: string) => checkPassage(L, s, '').map((p) => p.rendered).join(' ');
+    expect(all('Kor gerat. Es mort ato es lart.')).toBe('The boy ran. He loves you and he praises you.');
+    expect(all('Kor gerat. Es lart.')).toBe('The boy ran. He praises you.');
+    expect(all('Es mort ato es lart.')).toBe('It loves and it praises.');
+  });
+});

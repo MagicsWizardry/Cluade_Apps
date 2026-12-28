@@ -115,21 +115,26 @@ export function chooseReadings(lang: LanguageDoc, r0: CheckResult, said: Said, p
   let r = r0;
   // "The boy came. Es lart.": "it" as the one who praises, where nothing it could be was named, is less likely than "me" or "you"
   // (only right after a sentence about somebody else, who can be the one who does it)
-  if (said.about && said.about.gender !== 'n' && said.named?.length && r.near) {
+  const wanted = new Map<number, string>();
+  // (again after each change: "He loves you and praises you", where the second half shares what the first one got)
+  for (let more = !!said.about && said.about.gender !== 'n' && !!said.named?.length, turn = 0; more && r.near && turn < 4; turn++) {
     const fits = (words: { wordId: ID; bundle: Bundle; role?: string }[]) => words.reduce((t, w) => {
       if (w.role !== 'subject' || !isPron(w.wordId) || ctx.byId.get(w.wordId)?.special) return t;
       const f = features(lang, w.bundle);
-      return f.person === 3 && f.gender && !said.named!.some((m) => (m.gender ?? f.gender) === f.gender && (m.plural ?? f.plural) === f.plural) ? t - 0.3 : t;
+      return f.person === 3 && f.gender && !said.named!.some((m) => (m.gender ?? f.gender) === f.gender && (m.plural ?? f.plural) === f.plural) ? t - (turn ? 0.5 : 0.3) : t;
     }, 0);
-    const wanted = new Map<number, string>();
+    more = false;
     for (const n of r.near) {
       const now = n.list[n.chosen];
       if (!now) continue;
       const worth = (x: (typeof n.list)[number]) => fits(x.words) - x.score;
       const top = n.list.reduce((a, b) => (worth(b) > worth(a) + 1e-9 ? b : a), now);
-      if (worth(top) > worth(now) + LEAVE) wanted.set(n.clause, top.shape);
+      if (worth(top) <= worth(now) + LEAVE || wanted.has(n.clause)) continue;
+      wanted.set(n.clause, top.shape);
+      more = true;
+      break;
     }
-    if (wanted.size) r = reread(wanted);
+    if (more) r = reread(new Map(wanted));
   }
   // "es" (me, you or it) beside a verb: the one that fits best; the rest are in the menu
   r.tokens.forEach((_, i) => {

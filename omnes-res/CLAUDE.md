@@ -140,6 +140,8 @@ Quick probes: write a throwaway `src/engine/zz.test.ts` that builds a fixture, c
   English beside the text, come first. Another shape of a clause is read again with `wanted`; another form of a word is only swapped (`withForm`).
 - **"es" = me / you / it** (`personFits`): "you" once somebody was spoken to; else "it" when a neuter thing was just named; else "me" when somebody says "I"; else "you". Never the one the verb already
   says does it: a command alone is about "me". "Kor torat. Es lart." is "He praises you": "it" needs something it can be. Gender never decides between "me" and "you".
+- **"rise" = through / to be** (`alsoBe`): after a verb that takes a clause it is "to be", unless what's said is something that can be said. Two equal readings go to the word that comes first
+  in the dictionary, so test such words in both orders.
 - **Speech** (`joinSpeech` in checktext.ts): sentences inside marks are joined to their narration when it is attached (a comma before the last mark, or a small letter after it).
   In the checker each sentence of the quotation is a clause with `end`.
 - **No noun** (`headless`, `standsAlone`, `looseInf`): "who comes is good", "omnia bona sunt", "to sing is good". An adjective takes the role its case gives it only when nothing else has it.
@@ -186,6 +188,7 @@ helper per verb, tags (incl. "Don't use when translating"). Phonology: start-of-
 ## Known still wrong (by pattern)
 
 - Context isn't used when building from English, nor to choose between two nouns or two dictionary words. In a quotation, a new speaker in the same paragraph is taken for the one before.
+- "Says that he wants to be a king", with "through" written like "to be", still reads "through"; "He runs in the city and in the house the boy sings", with "sing" set to take an object, loses its end.
 - "Inprudens dissentiam" (a describing word for the "I" in the verb) is marked as having no noun.
 - "Puer cum puella et cum rege venit", with "cum" also "when", reads the second as "when".
 - "Milites currere" (an infinitive telling a past event) reads "the soldiers to run": as a past it would hide a forgotten verb ("the boy ... to run").
