@@ -1254,7 +1254,9 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   const personCats = new Set(lang.grammar.categories.filter((c) => c.values.some((v) => /^[123]/.test(v.abbr) || /^(first|second|third)/i.test(v.name))).map((c) => c.id));
   const agreeCats = ['gender', 'number', 'case'].map((n) => lang.grammar.categories.find((c) => c.id === n || c.name.toLowerCase() === n)?.id).filter((x): x is ID => !!x);
   const pronMod = (c: Choice) => {
-    if (c.kind !== 'noun' || !pronIds.has(c.word.posId) || c.word.special || Object.keys(c.bundle).some((k) => personCats.has(k))) return undefined;
+    // ("Openo kor torat?": which boy came, not with "to be", as in "who is the boy")
+    const asksWhich = c.word.special === 'question' && Object.keys(c.bundle).length > 1 && ch.some((x) => x.kind === 'noun' && x.tok > c.tok && !pronIds.has(x.word.posId)) && !ch.some((x) => x.kind === 'verb' && isCopula(x.word));
+    if (c.kind !== 'noun' || !pronIds.has(c.word.posId) || (c.word.special && !asksWhich) || Object.keys(c.bundle).some((k) => personCats.has(k))) return undefined;
     // the noun next to it, or past adjectives that stand between ("ero miro kor" = this wonderful boy)
     const nearNoun = (dir: number) => {
       for (let k = c.tok + dir; ; k += dir) {
@@ -1267,7 +1269,7 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
       }
     };
     const agrees = (n: Choice) => agreeCats.every((k) => c.bundle[k] === undefined || (n.bundle[k] ?? fixedOf(n)[k]) === undefined || c.bundle[k] === (n.bundle[k] ?? fixedOf(n)[k]));
-    return [nearNoun(1), nearNoun(-1)].find((n) => n && agrees(n));
+    return (asksWhich ? [nearNoun(1)] : [nearNoun(1), nearNoun(-1)]).find((n) => n && agrees(n));
   };
   const fixedOf = (n: Choice) => fixedValues(lang, n.word, ctx);
   // "Kor alzom ato tirm put" (the others and the girl): a describing word joined to a noun is one itself here
@@ -1319,11 +1321,15 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     const os = nouns.filter((n) => matches(n.bundle, syn.roleMarking.object) && !matches(n.bundle, syn.roleMarking.subject)).length || ch.filter((a) => aloneMany(a) && matches(a.bundle, syn.roleMarking.object)).length;
     return i.length === 1 && !nouns.some((n) => matches(n.bundle, syn.roleMarking.subject)) && (i[0].word.valency === 'intransitive' || isCopula(i[0].word) ? os > 0 : i[0].word.valency === 'transitive' && os > 1);
   })();
+  const passiveValue = (b: Bundle) => Object.entries(b).some(([c, x]) => /^passive/i.test(lang.grammar.categories.find((k) => k.id === c)?.values.find((k) => k.id === x)?.name ?? ''));
   const sureThat = !!v && isCopula(v.word) && !isInf(v) && !v.word.complement && allVerbs.length > 1 && (() => {
     const sure = ch.filter((c) => isSure(c) || (thatClause && c.kind === 'adjective' && !c.word.participleOf && !isArticle(syn, c.word)));
     const i = allVerbs.filter((c) => c !== v && isInf(c));
     if (!sure.length || !i.length || !once(ctx, 'accInf', () => lang.words.some((w) => w.complement?.type === 'accInf'))) return false;
     const o = nouns.filter((n) => matches(n.bundle, syn.roleMarking.object) && !matches(n.bundle, syn.roleMarking.subject));
+    // "Kor monm pure hapo rit" (happy to see the king): one person only, whom the infinitive can take as its object
+    if (!thatClause && i.length === 1 && o.length === 1 && ['transitive', 'ditransitive'].includes(i[0].word.valency ?? '') && !isCopula(i[0].word) && !passiveValue(i[0].bundle)
+      && !cc.coord?.size && !cc.halves && nouns.some((n) => n !== o[0] && matches(n.bundle, syn.roleMarking.subject)) && !['mismatch', 'wrong'].includes(fits(lang, i[0].word, 'object', o[0].word))) return false;
     return Object.keys(syn.roleMarking.object ?? {}).length > 0 && (o.length > 0 || thatClause);
   })();
   // "Kor tirm gerre rogat" (asked the girl to run), also where "ask" takes a question
@@ -2204,6 +2210,7 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     }
   }
 
+  const numberIsPlural = (b: Bundle) => Object.entries(b).some(([c, x]) => { const cat = lang.grammar.categories.find((k) => k.id === c); return !!cat && numberPerson(cat, x).plural === true; });
   // 6. Adjectives: linked to the noun they agree with, anywhere in the clause.
   const adjRule = orderRule(syn, 'adjective');
   // "der alte Mann": the article before a noun, for the ending it asks of the adjectives
@@ -2222,6 +2229,14 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     if (v && !isInf(v) && v.word.valency === 'intransitive' && a.word.meanings.some((m) => /^(more|less|much|most)$/i.test(m.gloss.trim())) && matches(a.bundle, syn.roleMarking.object) && !matches(a.bundle, syn.roleMarking.subject) && !nouns.some((n) => matches(n.bundle, syn.roleMarking.object))) {
       roles.set(a.tok, 'object');
       links.push({ from: a.tok, to: v.tok, type: 'object' });
+      continue;
+    }
+    // "Kor tirm plusom mort" (loves the girl more): the same beside one girl, who can't be more
+    const muchOf = v && !isInf(v) && v.word.valency !== 'ditransitive' && a.kind === 'adjective' && a.word.meanings.some((m) => /^more$/i.test(m.gloss.trim())) && matches(a.bundle, syn.roleMarking.object) && !matches(a.bundle, syn.roleMarking.subject)
+      ? (byRole.get('object') ?? []).filter((n) => n.kind === 'noun') : [];
+    if (muchOf.length === 1 && !numberIsPlural(muchOf[0].bundle) && !numberIsPlural(a.bundle) && !muchOf[0].word.kinds?.some((k) => k === 'substance' || k === 'idea')) {
+      roles.set(a.tok, 'object');
+      links.push({ from: a.tok, to: v!.tok, type: 'object' });
       continue;
     }
     // Best noun: agrees, then on the usual side, then nearest.

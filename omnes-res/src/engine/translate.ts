@@ -13,7 +13,7 @@ import { PAST, PAST_PARTICIPLE, PLURALS, englishParticiple, participleWording } 
 import { englishIng, englishPast, englishPastParticiple, englishPlural, englishThird, IRREGULAR_VERBS, pastIsBase } from './englishforms';
 import { bundleLabel, effectiveLemma, fixedValues, inflect, participleDef, sentenceContext, posBundles, posCategories, primaryGloss } from './morphology';
 import { adverbDegree, englishAdverb } from './morphology';
-import { asksHow, knowsWhat, checkSentence, GOES_ON, isTimeWord, FEARS, STANDS_FOR, numberPerson, existentialMode, bareWould, bareWouldHave, bundleWants, completeBundle, infinitiveNot, hortativeForm, isArticle, linkingOf, passiveAgent, unrealForms, absoluteCase, deponentIn, isCopula, pronounPos, buildClause, coordinates, onlyAlso, helperParticiples, ASKS_THAT, SEES_DOING, SAYS, TAKES_INF, isMotion, resolveSyntax, wordKind, governedCases, type CheckedToken, type CheckResult, takesQuestion, type ClauseSpec, type InfinitiveSpec, type PhraseSpec, type ResolvedSyntax, type SentenceIssue } from './syntax';
+import { SURE_THAT, asksHow, knowsWhat, checkSentence, GOES_ON, isTimeWord, FEARS, STANDS_FOR, numberPerson, existentialMode, bareWould, bareWouldHave, bundleWants, completeBundle, infinitiveNot, hortativeForm, isArticle, linkingOf, passiveAgent, unrealForms, absoluteCase, deponentIn, isCopula, pronounPos, buildClause, coordinates, onlyAlso, helperParticiples, ASKS_THAT, SEES_DOING, SAYS, TAKES_INF, isMotion, resolveSyntax, wordKind, governedCases, type CheckedToken, type CheckResult, takesQuestion, type ClauseSpec, type InfinitiveSpec, type PhraseSpec, type ResolvedSyntax, type SentenceIssue } from './syntax';
 import { fits } from './meanings';
 import { spell } from './orthography';
 import { caseMayMean, casePreps, genderOf, valueMeans, valueMeansAll } from './casemeaning';
@@ -378,6 +378,11 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
   const syn = resolveSyntax(lang);
   const ctx = sentenceContext(lang);
   r = { ...r, clauses: [...r.clauses] };
+  // "Kor monm pure hapo rit", picked as "happy that the king sees"
+  for (const [i, t] of r.tokens.entries()) {
+    const e = t.sense ? eitherSure(lang, r, i) : undefined;
+    if (e) r = { ...r, tokens: r.tokens.map((x, k) => (k === e.who ? { ...x, role: 'subject' as const } : x)), links: r.links.map((l) => (l.from === e.who && l.to === e.inf ? { ...l, type: 'subject' as const } : l.from === e.inf && l.to === i ? { ...l, to: e.verb } : l)) };
+  }
   const toks = r.tokens;
   const wordAt = (i: number) => (toks[i]?.wordId ? ctx.byId.get(toks[i].wordId!) : undefined);
   const linksTo = (i: number, type?: string) => r.links.filter((l) => l.to === i && (!type || l.type === type));
@@ -562,6 +567,7 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
   const adjText = (i: number): string => [...noBefore(i), ...soBefore(i), adjPlain(i), ...ofAfter(i)].join(' ');
   const adjPlain = (i: number): string => {
     const w = wordAt(i);
+    if (w?.special === 'question' && linkFrom(i, 'modifier')) return 'which';
     if (isPronoun(w)) return pronounWord(i, false, true);
     const g = w ? cleanGloss(primaryGloss(w)) : `[${toks[i].text}]`;
     if (isSuperlative(i)) return englishSuperlative(g);
@@ -1411,7 +1417,9 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
     const qTok0 = howTok !== undefined ? undefined : cl.kind === 'question' && cl.head !== undefined ? cl.head : !embedded && (!cl.kind || cl.kind === 'quote') ? cl.toks.find((i) => wordAt(i)?.special === 'question') ?? cl.toks.find((i) => wordAt(i)?.special === 'relative' && i === Math.min(...cl.toks) + 1 && linkFrom(i, 'adposition')?.to === i - 1) : undefined;
     // "Whose house is good?": the question word owns a noun; that noun is what's asked about
     const qOwned = qTok0 !== undefined ? r.links.find((l) => l.from === qTok0 && l.type === 'possessor')?.to : undefined;
-    const qTok = qOwned ?? qTok0;
+    // "Which boy came?": the noun it goes with is what's asked about
+    const qWhich = qTok0 !== undefined && wordAt(qTok0)?.special === 'question' ? r.links.find((l) => l.from === qTok0 && l.type === 'modifier')?.to : undefined;
+    const qTok = qOwned ?? qWhich ?? qTok0;
     const qIsSubject = qTok !== undefined && subjLink?.from === qTok;
     const mainQuestion = isQ && !embedded && (!cl.kind || cl.kind === 'quote') && cl.joiner === undefined && !qIsSubject;
     // each clause has its own "not"
@@ -2238,6 +2246,19 @@ function placeOf(lang: LanguageDoc, r: CheckResult, i: number): { noun: number; 
 }
 const isCopulaIn = (lang: LanguageDoc, id: ID | undefined) => { const w = id ? sentenceContext(lang).byId.get(id) : undefined; return !!w && isCopula(w); };
 
+/** "Kor monm pure hapo rit": "happy to see the king", or "happy that the king sees". */
+function eitherSure(lang: LanguageDoc, r: CheckResult, adj: number): { who: number; inf: number; verb: number } | undefined {
+  const byId = sentenceContext(lang).byId;
+  const word = (k: number) => byId.get(r.tokens[k].wordId ?? '');
+  if (r.tokens[adj].kind !== 'adjective' || !word(adj)?.meanings.some((m) => SURE_THAT.test(m.gloss.trim())) || !lang.words.some((w) => w.complement?.type === 'accInf')) return undefined;
+  const inf = r.links.find((l) => l.to === adj && l.type === 'complement' && r.tokens[l.from].kind === 'verb')?.from;
+  const noun = r.links.find((l) => l.from === adj && l.type === 'modifier')?.to;
+  const verb = r.links.find((l) => l.from === noun && l.type === 'subject')?.to;
+  if (inf === undefined || verb === undefined) return undefined;
+  const who = r.links.filter((l) => l.to === inf && ['object', 'subject'].includes(l.type));
+  return who.length === 1 && who[0].type === 'object' ? { who: who[0].from, inf, verb } : undefined;
+}
+
 /** "Mon bono, tir maga.": a whole sentence of two halves, each a noun and what's said of it, with no verb anywhere */
 function twoHalves(lang: LanguageDoc, r: CheckResult): { noun: number; adj: number }[] | undefined {
   if (r.clauses.length !== 2 || r.question || r.exclaim) return undefined;
@@ -2289,6 +2310,15 @@ function sensesOf(lang: LanguageDoc, r: CheckResult, i: number): { text: string;
   const l = r.links.find((x) => x.from === i && !x.shared);
   const verb = t.role === 'verb' && !w.participleOf;
   const at = verb ? undefined : placeOf(lang, r, i);
+  // ("happy to see the king", "happy that the king sees")
+  const sure = t.kind === 'adjective' ? eitherSure(lang, r, i) : undefined;
+  if (sure) {
+    const g = (k: number) => cleanGloss(primaryGloss(sentenceContext(lang).byId.get(r.tokens[k].wordId!)!));
+    const does = head(g(sure.inf)).head;
+    const f = verbFeatures(lang, r.tokens[sure.inf].bundle ?? {}, sentenceContext(lang).byId.get(r.tokens[sure.inf].wordId!), 0);
+    const past = f.tense === 'past' || f.aspect === 'perfect';
+    return [`${g(i)} to ${past ? `have ${ppOf(does)}` : does}`, `${g(i)} that … ${past ? pastOf(does) : thirdOf(does)}`].map((text, k) => ({ text, pick: (t.reading ?? 0) + 1000 * k, chosen: Number(!!t.sense) === k }));
+  }
   // ("the king is good, the girl great", "the good king, the great girl")
   if (twoHalves(lang, r)?.some((h) => h.adj === i)) {
     const g = cleanGloss(primaryGloss(w));
@@ -2431,6 +2461,7 @@ export function readEnglish(lang: LanguageDoc, typed: string, afterVerb = false,
   const askWord = (w: string) => lang.words.find((x) => asksHow(syn, x) && !notForTranslation(lang, x) && x.meanings.some((m) => cleanGloss(m.gloss).toLowerCase() === w));
   const question = /\?\s*["”»]?\s*$/.test(english);
   let pendingMods: ID[] = [];
+  let askedObject = false;
   // "whose" before the next noun, in a question
   let ownerQuestion = false;
   // the noun whose participle takes the next noun as its object ("praising the boy") or doer ("praised by the boy")
@@ -2908,6 +2939,8 @@ export function readEnglish(lang: LanguageDoc, typed: string, afterVerb = false,
   // "both", with no "and" to come: the language's own word, or "two" with "both" listed
   const bothAlone = (k: number) => {
     if (toks[k].text !== 'both') return false;
+    // ("the boy and the girl both ran": that is a pair, said with "and")
+    for (let x = k - 1; x > 0 && isNounLex(toks[k - 1]) && verbAt(k + 1) && !toks[x].punct && !verbAt(x); x--) if (toks[x].text === 'and') return false;
     for (let x = k + 1; x < toks.length && !toks[x].punct; x++) if (toks[x].text === 'and') return false;
     return true;
   };
@@ -2964,7 +2997,7 @@ export function readEnglish(lang: LanguageDoc, typed: string, afterVerb = false,
     if (word === 'more' && ((!moreWord && !manyMore.length) || toks[k - 1]?.text === 'no' || (!first && toks[k].lex.some((l) => l.kind !== 'adj' && l.wordId)))) continue;
     const from: Tok = word === 'more' ? { ...toks[k], lex: manyMore.length ? manyMore : [{ words: ['more'], wordId: moreWord!.id, kind: 'adj', form: 'base' } as Lex] }
       : word === 'others' && !toks[k].lex.some((l) => l.kind === 'adj') ? { ...toks[k], lex: tokOf('other').lex } : toks[k];
-    if (!from.lex.some((l) => l.kind === 'adj') || (describes(toks[k - 1]) && !(/^others?$/.test(word) && toks[k - 1].text === 'the')
+    if (!from.lex.some((l) => l.kind === 'adj') || (describes(toks[k - 1]) && !(/^others?$/.test(word) && toks[k - 1].text === 'the') && !(word === 'more' && toks[k - 1].text === 'her')
       // ("knows that many came")
       && !(toks[k - 1].text === 'that' && k > 1 && verbAt(k + 1) && (verbAt(k - 2) || toks[k - 2].lex.some((l) => l.kind === 'adj'))))) continue;
     const y = toks[k + 1];
@@ -3739,7 +3772,7 @@ export function readEnglish(lang: LanguageDoc, typed: string, afterVerb = false,
       continue;
     }
     // "that"/"who"/"which" after a noun: a relative clause, read on its own and hung on the noun
-    const asksNow = !!qWord && !t.of && verbSeen && ['who', 'whom', 'what', 'whose'].includes(w) && !!cur.verb?.wordIds.some((id) => { const v = ptcpCtx.byId.get(id); return !!v && (takesQuestion(v) || SAYS.test(primaryGloss(v)) || /^(to )?(see|ask|understand|learn|remember|forget)$/i.test(primaryGloss(v))); }) && isVerbLex(toks[i - 1]);
+    const asksNow = !!qWord && !t.of && verbSeen && (['who', 'whom', 'what', 'whose'].includes(w) || (w === 'which' && !!toks[i + 1] && isNounLex(toks[i + 1]))) && !!cur.verb?.wordIds.some((id) => { const v = ptcpCtx.byId.get(id); return !!v && (takesQuestion(v) || SAYS.test(primaryGloss(v)) || /^(to )?(see|ask|understand|learn|remember|forget)$/i.test(primaryGloss(v))); }) && isVerbLex(toks[i - 1]);
     // "The king asks who opened the door": a question that hangs on "ask"
     if (asksNow) {
       flush();
@@ -3765,6 +3798,15 @@ export function readEnglish(lang: LanguageDoc, typed: string, afterVerb = false,
         (cur.said ??= []).push(w);
         continue;
       }
+    }
+    // "The house where the boy sings is good": the house in which he sings
+    if (w === 'where' && relWord && !question && !prep && lastNoun && cur.nouns[cur.nouns.length - 1] === lastNoun && !lastNoun.pronoun && !lastNoun.pronWord && isNounLex(toks[i - 1])
+      && !lastNoun.wordIds.some((id) => ptcpCtx.byId.get(id)?.kinds?.some((k) => k === 'person' || k === 'animal')) && toks[i + 1] && !toks[i + 1].punct && !verbAt(i + 1) && toks.slice(i + 2).some((_, k) => verbAt(i + 2 + k))) {
+      prep = 'in';
+      (cur.said ??= []).push('where');
+      toks[i] = tokOf('which');
+      i--;
+      continue;
     }
     // "Who comes is good", "praises what the girl has": a relative clause with no noun
     const loose = !asksNow && !question && /^(who|whoever|whom|what|whatever)$/.test(w) && !!relWord && !(cur.nouns.length && cur.nouns[cur.nouns.length - 1] === lastNoun && isNounLex(toks[i - 1])) && (verbSeen ? isVerbLex(toks[i - 1]) || !!prep : !cur.nouns.length && relEnd(i, false).main);
@@ -3797,6 +3839,25 @@ export function readEnglish(lang: LanguageDoc, typed: string, afterVerb = false,
     if (qWord && w === 'whose' && (question || i === 0 || asksNow)) {
       ownerQuestion = true;
       continue;
+    }
+    // "Which boy came?", "What house does the boy see?": the question word beside its noun, where it can agree with one
+    if ((question || i === 0 || asksNow) && /^(which|what)$/.test(w) && !det && !pendingMods.length) {
+      let nn = i + 1;
+      while (toks[nn] && !toks[nn].punct && !isNounLex(toks[nn]) && toks[nn].lex.some((l) => l.kind === 'adj') && !verbAt(nn)) nn++;
+      const at2 = toks[nn], nx = toks[nn + 1];
+      if (at2 && !at2.punct && isNounLex(at2) && !AUX.has(at2.text) && !DET.has(at2.text) && !PRON[at2.text] && !(verbAt(nn) && !(nx && (verbAt(nn + 1) || AUX.has(nx.text))))) {
+        const own = lang.words.find((x) => x.special !== 'relative' && !notForTranslation(lang, x) && ['noun', 'adjective'].includes(wordKind(syn, x)) && x.meanings.some((m) => /^which$/i.test(cleanGloss(m.gloss).trim())));
+        const agrees = (x: Word) => posCategories(lang, lang.grammar.partsOfSpeech.find((p) => p.id === x.posId)).some((c) => /^(gender|case)$/i.test(c.name) || c.id === 'gender' || c.id === 'case');
+        const by = own ?? (qWord && agrees(qWord) ? qWord : undefined);
+        if (by) { pendingMods.push(by.id); (cur.said ??= []).push(w); }
+        else lostWords.push(w);
+        // ("which house does the boy see": seen, not seeing)
+        const after = toks[nn + 2]?.text === 'not' ? toks[nn + 3] : toks[nn + 2];
+        if (asksNow && !prep && nx && (DET.has(nx.text) || !!PRON[nx.text] || (isNounLex(nx) && !verbAt(nn + 1))) && toks.slice(nn + 2).some((_, x) => verbAt(nn + 2 + x))) askedObject = true;
+        if (!prep && nx && AUX.has(nx.text) && !!after && !after.punct && (DET.has(after.text) || !!PRON[after.text] || (isNounLex(after) && !verbAt(nn + 2)))
+          && toks.slice(nn + 3).some((x, k) => verbAt(nn + 3 + k))) askedObject = true;
+        continue;
+      }
     }
     // question words: "Who runs?", "Whom does the boy see?"
     if (qWord && ['who', 'whom', 'what'].includes(w) && (question || i === 0 || asksNow)) {
@@ -3951,7 +4012,7 @@ export function readEnglish(lang: LanguageDoc, typed: string, afterVerb = false,
       continue;
     }
     // "her" is a possessive only before a noun or adjective ("her house"); otherwise the pronoun ("sees her")
-    const herAlone = w === 'her' && (!!toks[i + 1]?.of || !toks[i + 1]?.lex.some((l) => l.kind === 'noun' || l.kind === 'adj'));
+    const herAlone = w === 'her' && (!!toks[i + 1]?.of || !toks[i + 1]?.lex.some((l) => l.kind === 'noun' || l.kind === 'adj') || (/^more$/.test(toks[i + 1].text) && (!toks[i + 2] || !!toks[i + 2].punct || toks[i + 2].text === 'than')));
     if (DET.has(w) && !(w === 'that' && !toks[i + 1]) && !herAlone) {
       if (detAdjs.length) stashPred();
       det = w;
@@ -4238,7 +4299,8 @@ export function readEnglish(lang: LanguageDoc, typed: string, afterVerb = false,
       }
     }
     if (nouns.length) {
-      const n: EnglishNoun = { wordIds: [...new Set(nouns.map((x) => x.wordId!))], text: [prep, det, t.text].filter(Boolean).join(' '), plural: nouns.every((x) => x.plural), rel: prep ?? (verbSeen ? 'object' : 'subject'), ...(prep && phraseAt >= 0 && ofAt === phraseAt + 1 ? { comma: true } : {}) };
+      const n: EnglishNoun = { wordIds: [...new Set(nouns.map((x) => x.wordId!))], text: [prep, det, t.text].filter(Boolean).join(' '), plural: nouns.every((x) => x.plural), rel: prep ?? (verbSeen || askedObject ? 'object' : 'subject'), ...(prep && phraseAt >= 0 && ofAt === phraseAt + 1 ? { comma: true } : {}) };
+      askedObject = false;
       if (nounBefore?.name) {
         n.beside = { ...nounBefore.n, wordIds: n.wordIds, text: t.text, bare: true };
         n.wordIds = nounBefore.n.wordIds;
@@ -5444,12 +5506,14 @@ function englishToConlangPlain(lang: LanguageDoc, english: string, opts: BuildOp
     // noun in the same case (subject / object), not as an object or recipient
     const linkV = ctx.byId.get(vId);
     const linkKind = linkV ? linkingOf(linkV) : undefined;
+    // "loves the girl more": how much, in the object's case as in "runs more"; nobody is given anything
+    const howMuch = objs.length === 2 && objs[1].text === 'more' && linkV?.valency !== 'ditransitive' && linkKind !== 'object' ? objs[1] : undefined;
     if (linkKind === 'subject' && objs.length === 1) objs[0].rel = 'subjectComplement';
     if (linkKind === 'object' && objs.length === 2) objs[1].rel = 'objectComplement';
     else if (syn.roleMarking.indirect && Object.keys(syn.roleMarking.indirect).length) {
-      if (objs.length === 2) objs[0].rel = 'indirect';
+      if (objs.length === 2 && !howMuch) objs[0].rel = 'indirect';
       for (const x of ec.nouns) if (x.rel === 'to' && personLike(x)) x.rel = 'indirect';
-    } else if (objs.length === 2) objs[0].rel = 'indirect'; // no cases: the recipient by its place ("gives the child an apple")
+    } else if (objs.length === 2 && !howMuch) objs[0].rel = 'indirect'; // no cases: the recipient by its place ("gives the child an apple")
     // "the boy and the man": a noun joined by "and" goes with the one before it
     let lastPhrase: PhraseSpec | undefined;
     // the noun each one hangs its joined nouns on: the first of its list
@@ -5569,6 +5633,7 @@ function englishToConlangPlain(lang: LanguageDoc, english: string, opts: BuildOp
       }
       lastPhrase = p;
       if (n.rel === 'subject') spec.subject = p;
+      else if (n === howMuch && syn.roleMarking.object) spec.obliques!.push({ case: syn.roleMarking.object, noun: p });
       else if (n.rel === 'object') spec.object = p;
       else if (n.rel === 'subjectComplement') spec.predicate = p;
       else if (n.rel === 'objectComplement') spec.objectComplement = p;
@@ -5858,9 +5923,15 @@ function englishToConlangPlain(lang: LanguageDoc, english: string, opts: BuildOp
       if (k > 0) {
         // with what belongs to it: its postposition ("werot ti"), or the noun it owns ("werop dom")
         let to = k + 1;
+        // ("which old house": the noun it asks about, and the words describing it)
+        const which = ec.nouns.find((n) => n.pronMods?.includes(frontId));
+        const mine = new Set(which ? [...which.wordIds, ...(which.adjIds ?? []), ...which.pronMods!] : []);
+        while (b.words[to]?.wordId && mine.has(b.words[to].wordId!)) to++;
         if (b.words[to]?.role === 'adposition') to++;
-        const from = k;
-        const moved = b.words.slice(from, to);
+        let from = k;
+        while (from > 0 && b.words[from - 1].wordId && mine.has(b.words[from - 1].wordId!)) from--;
+        const run = b.words.slice(from, to);
+        const moved = [b.words[k], ...run.filter((x) => x !== b.words[k])];
         b.words = [...moved, ...b.words.slice(0, from), ...b.words.slice(to)];
         const sp = b.words.map((x) => x.spelling).join(' ');
         b.text = sp[0].toUpperCase() + sp.slice(1) + b.text.slice(-1);

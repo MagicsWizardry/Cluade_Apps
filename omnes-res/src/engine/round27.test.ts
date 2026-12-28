@@ -234,3 +234,37 @@ it('times with "in", and words standing alone in a pair', () => {
   expect(built(L, 'The others and the girl ran.')).toEqual(['Alzos ato tir gerant.', 'The others and the girl ran.', []]);
   expect(built(L, 'The girl and the others ran.')).toEqual(['Tir ato alzos gerant.', 'The girl and the others ran.', []]);
 });
+describe('1.22.0, after testing', () => {
+  it.each([
+    ['The boy is happy to see the king.', 'Kor monm pure hapo rit.', 'The boy is happy to see the king.'],
+    ['The boy is sure to see the king.', 'Kor monm pure suro rit.', 'The boy is sure to see the king.'],
+    ['The boy is happy that the king saw the house.', 'Kor monm domm puare hapo rit.', 'The boy is happy that the king saw the house.'],
+    ['The boy is happy that the girl came.', 'Kor tirm torare hapo rit.', 'The boy is happy that the girl came.'],
+    ['The boy is happy that the girl was praised.', 'Kor tirm larareur hapo rit.', 'The boy is happy that the girl was praised.'],
+    ['The boy is ready to see the king.', 'Kor monm pure rdio rit.', 'The boy is ready to see the king.'],
+    ['The boy and the girl both ran.', 'Kor ato tir ato gerant.', 'Both the boy and the girl ran.'],
+    ['The boy and the girl both saw the king.', 'Kor ato tir ato monm puant.', 'Both the boy and the girl saw the king.'],
+    ['They both ran.', 'Ambos gerant.', 'Both ran.'],
+    ['The boy loves the girl more.', 'Kor tirm plusom mort.', 'The boy loves the girl more.'],
+    ['The boy sees the girl more than the king.', 'Kor tirm plusom mon kwam put.', 'The boy sees the girl more than the king.'],
+    ['The boy loves her more.', 'Kor as plusom mort.', 'The boy loves her more.'],
+    ['The boy gives the girl more.', 'Kor tird plusom dont.', 'The boy gives more to the girl.'],
+    ['Which boy came?', 'Openo kor torat?', 'Which boy came?'],
+    ['Which house does the boy see?', 'Openusu domm kor put?', 'Which house does the boy see?'],
+    ['Which old house does he see?', 'Openusu domm oldam is put?', 'Which old house does he see?'],
+    ['In which house does the boy sing?', 'Openebu domeb kor kakt?', 'In which house does the boy sing?'],
+    ['The boy knows which girl came.', 'Kor openou tir torat savt.', 'The boy knows which girl came.'],
+    ['Who is the boy?', 'Openo kor rit?', 'Who is the boy?'],
+    ['The house where the boy sings is good.', 'Dom, werebu kor kakt, bona rit.', 'The house in which the boy sings is good.'],
+    ['The boy ran to the house where the girl sings.', 'Kor domm, werebu tir kakt, stu gerat.', 'The boy ran to the house in which the girl sings.'],
+    ['The girl saw the house where the boy sang.', 'Tir domm duv kor kakat puat.', 'The girl saw the house where the boy sang.'],
+  ])('%s', (en, text, back) => expect(built(L, en)).toEqual([text, back, []]));
+  it('the menu: "happy to see" or "happy that … sees"', () => {
+    const r = checkSentence(L, 'Kor monm pure hapo rit.');
+    expect(englishSenses(L, r, 3).map((x) => [x.text, renderEnglish(L, checkSentence(L, 'Kor monm pure hapo rit.', { [-4]: x.pick }))])).toEqual([['happy to see', 'The boy is happy to see the king.'], ['happy that … sees', 'The boy is happy that the king sees.']]);
+  });
+  it('"which" is listed where no word can say it, and the rest is kept', () => {
+    const T = lang((X) => { X.words = X.words.filter((w) => w.special !== 'question'); });
+    expect(built(T, 'Which house does the boy see?')).toEqual(['Kor domm put?', 'Does the boy see the house?', ['which']]);
+  });
+});
