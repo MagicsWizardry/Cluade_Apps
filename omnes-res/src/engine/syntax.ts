@@ -203,6 +203,8 @@ export interface PhraseSpec {
   object?: PhraseSpec;
   /** a passive participle's doer ("praised by the boy") */
   agent?: PhraseSpec;
+  /** where a participle happens ("running to the house") */
+  places?: { wordId?: ID; meaning?: number; case?: Record<ID, ID>; noun: PhraseSpec }[];
   /** another noun for the same person, in the same case ("the man, a king,"; `bare`: with no commas, "Lucius Brutus") */
   beside?: PhraseSpec & { bare?: boolean };
 }
@@ -377,6 +379,13 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
         // "praising the boy", "praised by the boy": the participle's own object or doer, on the side its verb would have it
         const extra: BuiltWord[] = [];
         if (m.object) extra.push(...(phrase(m.object, 'complement', syn.roleMarking.object ?? {})?.words ?? []));
+        for (const x of m.places ?? []) {
+          const aw = x.wordId ? get(x.wordId) : undefined;
+          const gc = aw ? governedCases(aw) : [];
+          const np = phrase(x.noun, 'complement', (aw ? (gc.find((c) => c.i === x.meaning) ?? gc[0])?.bundle : x.case) ?? {});
+          const adp = aw ? [buildWord(lang, ctx, aw, {}, 'adposition', errors, x.meaning)] : [];
+          if (np) extra.push(...(syn.adposition === 'post' ? [...np.words, ...adp] : [...adp, ...np.words]));
+        }
         if (m.agent) {
           const ag = passiveAgent(lang, syn);
           if (ag?.wordId) {
@@ -455,7 +464,9 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
     if (!aw) return [];
     const cases = governedCases(aw);
     const m = cases.find((c) => c.i === pp.meaning) ?? cases[0];
-    const np = phrase(pp.noun, 'complement', m?.bundle ?? {});
+    // (a gerund with a word that asks for no case: as an object, so it isn't left without a form)
+    const gerund = ctx.byId.get(pp.noun.wordId);
+    const np = phrase(pp.noun, 'complement', m?.bundle ?? (gerund?.participleOf && participleDef(lang, gerund)?.kind === 'gerund' ? syn.roleMarking.object : undefined) ?? {});
     const a = buildWord(lang, ctx, aw, {}, 'adposition', errors, m?.i ?? pp.meaning);
     if (!np) return [...joinW, a];
     const all = [...joinW, ...(syn.adposition === 'post' ? [...np.words, a] : [a, ...np.words])];
@@ -1082,6 +1093,8 @@ const matches = (b: Bundle, m: Record<ID, ID> | undefined) => !!m && Object.keys
 
 const verbFeaturesPassive = (lang: LanguageDoc, b: Bundle) => Object.entries(b).some(([c, x]) => { const cat = lang.grammar.categories.find((y) => y.id === c); return !!cat && valueMeans(cat, x) === 'passive'; });
 /** "wants the girl to run": verbs whose infinitive can have somebody else as its doer. */
+/** a verb with somebody and what that one is doing: "saw the boy running" */
+export const SEES_DOING = /^(to )?(see|hear|watch|feel|notice|observe|find|catch)$/i;
 const WANTS_THAT = /^(to )?(want|wish|desire|prefer|expect|need|order|command|ask|allow|let|force|teach|tell|urge)$/i;
 /** "one of the boys", "many of the soldiers", "the best of the kings" */
 const NOTHING_OF = /^(nothing|something|anything|what|whatever)$/i;
@@ -1585,6 +1598,32 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     roles.set(n.tok, 'object');
     links.push({ from: n.tok, to: g.tok, type: 'object' });
   }
+  // "Tir korm domm stu angerom put" (sees the boy running to the house), "korm skelm antenom" (holding the sword): with a verb
+  // of seeing, what stands between its object and that one's participle is the participle's
+  const seenDoing = ((): { a: Choice; n: Choice } | undefined => {
+    if (!v || cc.phrase || !v.word.meanings.some((m) => SEES_DOING.test(m.gloss.trim())) || !Object.keys(syn.roleMarking.object ?? {}).length) return undefined;
+    const a = ch.find((c) => c.kind === 'adjective' && c.word.participleOf && participleDef(lang, c.word)?.english === 'ing' && matches(c.bundle, syn.roleMarking.object));
+    if (!a) return undefined;
+    const last = /V$/.test(syn.wordOrder);
+    if (last !== a.tok < v.tok || ch.some((c) => c.kind !== 'adverb' && c.tok > Math.min(a.tok, v.tok) && c.tok < Math.max(a.tok, v.tok) && last)) return undefined;
+    const agrees = (n: Choice) => posCategories(lang, posOf(lang, a.word)).every((c) => { const x = n.bundle[c.id] ?? fixedOf(n)[c.id]; return x === undefined || a.bundle[c.id] === undefined || x === a.bundle[c.id]; });
+    // (the first of them, beside a verb that comes last: "sees the boy the sword holding")
+    const n = nouns.filter((x) => !taken.has(x.tok) && x.tok < a.tok && matches(x.bundle, syn.roleMarking.object) && agrees(x)).sort((x, y) => x.tok - y.tok)[0];
+    if (!n || cc.coord?.size) return undefined;
+    const own = ch.filter((c) => (last ? c.tok > n.tok && c.tok < a.tok : c.tok > a.tok) && c.kind !== 'other');
+    if (!own.length || own.some((c) => c.kind === 'verb')) return undefined;
+    const pv = ctx.byId.get(a.word.participleOf!.verbId);
+    const mine = own.filter((c) => c.kind === 'noun' && !taken.has(c.tok));
+    const objs = mine.filter((c) => matches(c.bundle, syn.roleMarking.object));
+    const places = mine.filter((c) => !objs.includes(c) && !matches(c.bundle, syn.roleMarking.possessor));
+    if (objs.length > 1 || (objs.length && pv?.valency === 'intransitive') || places.some((c) => matches(c.bundle, syn.roleMarking.subject))) return undefined;
+    const adps = own.filter((c) => c.kind === 'adposition' && links.some((l) => l.type === 'adposition' && l.to === c.tok));
+    if (!objs.length && !places.length && !adps.length) return undefined;
+    for (const o of objs) { taken.add(o.tok); roles.set(o.tok, 'object'); links.push({ from: o.tok, to: a.tok, type: 'object' }); }
+    for (const p of places) { taken.add(p.tok); const r = (['indirect', 'location', 'instrument'] as ClauseRole[]).find((x) => matches(p.bundle, syn.roleMarking[x])); roles.set(p.tok, r ?? 'location'); links.push({ from: p.tok, to: a.tok, type: r ?? 'oblique' }); }
+    for (const p of adps) links.push({ from: p.tok, to: a.tok, type: 'oblique' });
+    return { a, n };
+  })();
   // Accusative + infinitive: the first noun in the infinitive's subject case is its subject, a second its object.
   if (infV && comp?.type === 'accInf') {
     const sc = comp.subjectCase && Object.keys(comp.subjectCase).length ? comp.subjectCase : syn.roleMarking.object;
@@ -2190,7 +2229,7 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
       }
     }
     if (phrasePtcps.includes(a) && !nouns.some((n) => !cc.phrase!.includes(n.tok) && matches(n.bundle, syn.roleMarking.subject))) continue;
-    const pool = phrasePtcps.includes(a) ? nouns.filter((n) => !cc.phrase!.includes(n.tok)) : comparatives.includes(a) ? nouns.filter((n) => !standards.some((s) => s.n === n)) : near.some((n) => !mismatches(n).length) ? near : allNouns;
+    const pool = seenDoing?.a === a ? [seenDoing.n] : phrasePtcps.includes(a) ? nouns.filter((n) => !cc.phrase!.includes(n.tok)) : comparatives.includes(a) ? nouns.filter((n) => !standards.some((s) => s.n === n)) : near.some((n) => !mismatches(n).length) ? near : allNouns;
     // "as good as him": the adjective isn't said of the pronoun after "as"
     const likePron = (n: Choice) => n.kind !== 'noun' && links.some((l) => l.type === 'adposition' && l.from === n.tok && ch.some((c) => c.tok === l.to && c.kind === 'adposition' && wordKind(syn, c.word) !== 'adposition'));
     const ranked = pool.filter((n) => !likePron(n)).sort((x, y) => mismatches(x).length - mismatches(y).length || Number(sideOk(y)) - Number(sideOk(x)) || dist(x) - dist(y));

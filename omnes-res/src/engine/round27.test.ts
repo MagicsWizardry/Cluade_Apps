@@ -19,9 +19,9 @@ function lang(change: (T: ReturnType<typeof bigTeles>) => void = () => {}) {
     v('stop', 'stop'), v('kep', 'keep'), v('sal', 'save'), v('kover', 'cover'), v('kom', 'begin'), v('vost', 'to need', { ...inf, valency: 'transitive' }),
     a('omni', 'all'), a('multo', 'many'), a('awar', 'aware'), a('old', 'old'), a('tal', 'such'), a('unu', 'one'), a('dif', 'different'), a('mios', 'mine'), a('nul', 'no'), a('alz', 'other'), a('plus', 'more'),
     n('fol', 'leaf'), n('zan', 'forest'), n('dag', 'day'), n('temp', 'time'),
-    v('look', 'look'), v('help', 'help', { valency: 'transitive' }), v('tink', 'think', { complement: { type: 'accInf' }, valency: 'transitive' }), v('val', 'wait'), v('feel', 'feel'), v('thk', 'thank', { valency: 'transitive' }),
+    { ...word('fael', 'fael', 'post', 'after'), meanings: [{ gloss: 'after', governs: { case: 'acc' } }] } as never, v('sit', 'sit'), v('look', 'look'), v('help', 'help', { valency: 'transitive' }), v('tink', 'think', { complement: { type: 'accInf' }, valency: 'transitive' }), v('val', 'wait'), v('feel', 'feel'), v('thk', 'thank', { valency: 'transitive' }),
     a('tait', 'tired'), a('silen', 'silent'), a('sur', 'sure'), a('hap', 'happy'), a('fast', 'fast'), a('larg', 'big'), a('few2', 'few'), a('amb', 'both'), a('nov', 'new'), a('vir', 'true'), a('prim', 'first'), a('rdi', 'ready'),
-    n('way', 'way'), n('arm', 'army'), n('thg', 'thing'), n('kamp', 'camp'), word('kwo', 'kwo', pos(/^Adverb$/), 'how'), word('wer2', 'wer', pos(/^Adverb$/), 'where'),
+    a('duo', 'two'), n('way', 'way'), n('arm', 'army'), n('thg', 'thing'), n('kamp', 'camp'), word('kwo', 'kwo', pos(/^Adverb$/), 'how'), word('wer2', 'wer', pos(/^Adverb$/), 'where'),
     word('soo', 'soo', pos(/^Adverb$/), 'so'), word('wai', 'wai', pos(/^Adverb$/), 'why'), word('sik', 'sik', pos(/particle/i), 'yes'), word('ili', 'ili', 'pron', 'each other'),
   );
   change(T);
@@ -72,6 +72,18 @@ describe('1.22.0: English built and read back', () => {
     ['The boy runs but the girl does not.', 'Kor gert, fer tir le.', 'The boy runs but the girl does not.', []],
     ['The boy sang because he could.', 'Kor kakat, yosir is kakre tarat.', 'The boy sang, he could sing.', []],
     ['I do not think that the boy can run.', 'E korm gerre tarre tinko le.', 'I do not think that the boy can run.', []],
+    ['The boy stood holding the sword.', 'Skelm anteno, kor staat.', 'Holding the sword, the boy stood.', []],
+    ['The boy came running.', 'Angero, kor torat.', 'Running, the boy came.', []],
+    ['The girl saw the boy running to the house.', 'Tir korm domm stu angerom puat.', 'The girl saw the boy running to the house.', []],
+    ['The girl saw the boy holding the sword.', 'Tir korm skelm antenom puat.', 'The girl saw the boy holding the sword.', []],
+    ['The girl saw the boy running.', 'Tir korm angerom puat.', 'The girl saw the running boy.', []],
+    ['The girl saw the boy run.', 'Tir korm gerre puat.', 'The girl saw the boy run.', []],
+    ['Holding the sword the boy ran.', 'Skelm anteno, kor gerat.', 'Holding the sword, the boy ran.', []],
+    ['Seeing the girl in the house the boy ran.', 'Tirm domeb anpuo, kor gerat.', 'Seeing the girl in the house, the boy ran.', []],
+    ['After helping the girl the boy ran.', 'Kor tirm helpandm fael gerat.', 'The boy ran after helping the girl.', []],
+    ['The boy ran after helping the girl.', 'Kor tirm helpandm fael gerat.', 'The boy ran after helping the girl.', []],
+    ['Praising the boy is good.', 'Korm larre bon rit.', 'To praise the boy is good.', []],
+    ['After he helped the girl, the boy ran.', 'Is tirm helpat, kor gerat.', 'He helped the girl, the boy ran.', ['after']],
 //B
   ] as [string, string, string, string[]][])('%s', (e, text, back, missing) => {
     expect(built(L, e)).toEqual([text, back, missing]);
@@ -98,4 +110,9 @@ describe('1.22.0: reading', () => {
   ])('%s', (s, english) => {
     expect(read(s)).toBe(english);
   });
+});
+
+it('"after helping the girl", where "after" only joins clauses', () => {
+  const T = lang((X) => { X.words = X.words.filter((w) => w.id !== 'fael'); X.words.push(word('postm', 'postm', 'conj', 'after')); X.grammar.syntax!.connectorWordIds!.push('postm'); });
+  expect(built(T, 'After helping the girl, the boy ran.')).toEqual(['Postm is tirm helpat, kor gerat.', 'After he helped the girl, the boy ran.', []]);
 });
