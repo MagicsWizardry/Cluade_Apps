@@ -226,6 +226,8 @@ export interface InfinitiveSpec {
   and?: { wordId: ID; infinitive: InfinitiveSpec }[];
 }
 
+/** "seeing the girl (and singing)" */
+export interface ParticipialSpec { wordId: ID; agrees: PhraseSpec; object?: PhraseSpec; adpositional?: ClauseSpec['adpositional']; obliques?: ClauseSpec['obliques']; adverbs?: PhraseSpec[]; more?: ParticipialSpec; joinId?: ID }
 export interface ClauseSpec {
   verb: PhraseSpec;
   subject?: PhraseSpec;
@@ -236,7 +238,7 @@ export interface ClauseSpec {
   adverbs?: PhraseSpec[];
   /** Prepositional phrases: the preposition, which of its meanings, and its noun. With `case` and no word, a noun in that
    * case ("to the house and to the river"); `join` is the word that joins it to the one before. */
-  adpositional?: { wordId?: ID; meaning?: number; noun: PhraseSpec; case?: Record<ID, ID>; join?: ID }[];
+  adpositional?: { wordId?: ID; meaning?: number; noun: PhraseSpec; case?: Record<ID, ID>; join?: ID; comma?: boolean }[];
   /** Nouns in a case with a meaning of its own ("in the building" as a locative). */
   obliques?: { case: Record<ID, ID>; noun: PhraseSpec }[];
   /** What is said of the subject with "to be": an adjective (agreeing with the subject) or a noun (in the subject's case). */
@@ -255,7 +257,7 @@ export interface ClauseSpec {
    */
   infinitive?: InfinitiveSpec;
   /** "Seeing the girl, the boy ran": a participle that agrees with the subject, with what it takes, set off before the clause */
-  participial?: { wordId: ID; agrees: PhraseSpec; object?: PhraseSpec; adpositional?: ClauseSpec['adpositional']; obliques?: ClauseSpec['obliques']; adverbs?: PhraseSpec[] };
+  participial?: ParticipialSpec;
   /** Absolute phrases set off before the clause: a noun with a participle among its modifiers, in this case. */
   absolutes?: { case: Record<ID, ID>; noun: PhraseSpec }[];
   negative?: boolean;
@@ -294,17 +296,19 @@ export interface BuiltWord {
   role: ClauseRole | 'verb' | 'modifier' | 'adverb' | 'particle' | 'adposition' | 'complement';
   morphs: string;
   gloss: string;
+  /** written after a comma */
+  comma?: boolean;
 }
 
 /** Words as text, with clitics written onto their neighbour (puellaque; in glosses girl=and). */
-export function joinBuilt(lang: LanguageDoc, words: Pick<BuiltWord, 'wordId' | 'spelling' | 'ipa' | 'morphs' | 'gloss'>[], key: 'spelling' | 'ipa' | 'morphs' | 'gloss'): string {
+export function joinBuilt(lang: LanguageDoc, words: Pick<BuiltWord, 'wordId' | 'spelling' | 'ipa' | 'morphs' | 'gloss' | 'comma'>[], key: 'spelling' | 'ipa' | 'morphs' | 'gloss'): string {
   const mark = key === 'morphs' || key === 'gloss' ? '=' : '';
   let out = '';
   let glue = false;
   for (const w of words) {
     const c = lang.words.find((x) => x.id === w.wordId)?.clitic;
     if (c === 'before' && out) out += mark + w[key];
-    else out += (out && !glue ? ' ' : '') + w[key] + (c === 'after' ? mark : '');
+    else out += (out && !glue ? (w.comma && key === 'spelling' ? ', ' : ' ') : '') + w[key] + (c === 'after' ? mark : '');
     glue = c === 'after';
   }
   return out;
@@ -453,7 +457,8 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
     const np = phrase(pp.noun, 'complement', m?.bundle ?? {});
     const a = buildWord(lang, ctx, aw, {}, 'adposition', errors, m?.i ?? pp.meaning);
     if (!np) return [...joinW, a];
-    return [...joinW, ...(syn.adposition === 'post' ? [...np.words, a] : [a, ...np.words])];
+    const all = [...joinW, ...(syn.adposition === 'post' ? [...np.words, a] : [a, ...np.words])];
+    return pp.comma ? [{ ...all[0], comma: true }, ...all.slice(1)] : all;
   });
   const pps = ppWords(spec.adpositional);
   const oblWords = (list: ClauseSpec['obliques']) => (list ?? []).flatMap((o) => phrase(o.noun, 'complement', o.case)?.words ?? []);
@@ -472,7 +477,7 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
     if (spec.subject?.and?.length && (spec.subject.join ?? 'and') !== 'and') {
       const last = spec.subject.and[spec.subject.and.length - 1];
       const lw = ctx.byId.get(last.wordId);
-      if (lw) for (const cat of syn.verbAgreesWith) if (last.bundle?.[cat]) vb[cat] = last.bundle[cat];
+      if (lw) for (const cat of syn.verbAgreesWith) { const x = last.bundle?.[cat] ?? syn.nounAgreement[cat]; if (x) vb[cat] = x; }
     } else if (spec.subject?.and?.length)
       for (const cat of syn.verbAgreesWith) {
         const pl = lang.grammar.categories.find((c) => c.id === cat)?.values.find((v) => v.abbr.toUpperCase() === 'PL' || /^plural/i.test(v.name));
@@ -584,7 +589,8 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
   let subjWords = subj?.words ?? [];
   if (spec.infinitive || spec.infinitiveSubject) {
     // (one hanging on another, and the halves of "said that … and …", each with its own phrases)
-    const infPhrase = (x: InfinitiveSpec, host: Word | undefined): BuiltWord[] => {
+    // ("says that he wants to be a king": the king is said of "he", so he takes that one's case)
+    const infPhrase = (x: InfinitiveSpec, host: Word | undefined, of?: { sc: Bundle; bundle: Bundle }): BuiltWord[] => {
       const iv = get(x.verb.wordId);
       const comp = host?.complement;
       const sc = comp?.subjectCase && Object.keys(comp.subjectCase).length ? comp.subjectCase : syn.roleMarking.object ?? {};
@@ -596,20 +602,21 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
       const notW = x.negative && syn.negation?.particleWordId ? get(syn.negation.particleWordId) : undefined;
       if (notW && ivw.length) ivw.splice(syn.negation!.position === 'after-verb' ? 1 : 0, 0, buildWord(lang, ctx, notW, {}, 'particle', errors));
       // "filium bonum esse" (that the son is good): what's said of its subject agrees with it
+      const own = is ? { sc, bundle: { ...fixedValues(lang, get(x.subject!.wordId)!, ctx), ...is.bundle } } : of;
       const ip = x.predicate;
       const ipw = ip ? get(ip.wordId) : undefined;
       const predW = [
-        ...(ip && ipw ? (wordKind(syn, ipw) === 'noun' ? (phrase(ip, 'complement', is ? sc : (syn.roleMarking.subject ?? {}))?.words ?? []) : adjectives(ip, is ? { ...fixedValues(lang, get(x.subject!.wordId)!, ctx), ...is.bundle } : subjBundle, 'modifier')) : []),
+        ...(ip && ipw ? (wordKind(syn, ipw) === 'noun' ? (phrase(ip, 'complement', own ? own.sc : (syn.roleMarking.subject ?? {}))?.words ?? []) : adjectives(ip, own ? own.bundle : subjBundle, 'modifier')) : []),
         ...thanWords(x.comparison),
       ];
       const more = [...ppWords(x.adpositional), ...oblWords(x.obliques), ...(x.adverbs ?? []).flatMap((a) => { const w = get(a.wordId); return w ? [buildWord(lang, ctx, w, a.bundle ?? {}, 'adverb', errors)] : []; })];
-      const inner = x.infinitive ? infPhrase(x.infinitive, iv ?? undefined) : [];
+      const inner = x.infinitive ? infPhrase(x.infinitive, iv ?? undefined, own) : [];
       const half = vFinalOrder(spec, syn)
         ? [...(is?.words ?? []), ...(ii?.words ?? []), ...(io?.words ?? []), ...more, ...predW, ...inner, ...ivw]
         : [...(is?.words ?? []), ...ivw, ...predW, ...(ii?.words ?? []), ...(io?.words ?? []), ...inner, ...more];
       return [...half, ...(x.and ?? []).flatMap((a) => {
         const jw = get(a.wordId);
-        const next = infPhrase(a.infinitive, host);
+        const next = infPhrase(a.infinitive, host, of);
         if (!jw || !next.length) return next;
         const j = buildWord(lang, ctx, jw, {}, 'particle', errors);
         // "-que": written onto the first word of its half
@@ -695,14 +702,18 @@ export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
     return np ? [np.words] : [];
   });
   if (spec.participial) {
-    const pt = spec.participial;
-    const head = phrase(pt.agrees, 'subject');
-    const pw = get(pt.wordId);
-    if (head && pw) {
+    const one = (pt: ParticipialSpec): BuiltWord[] => {
+      const head = phrase(pt.agrees, 'subject');
+      const pw = get(pt.wordId);
+      if (!head || !pw) return [];
       const ptcp = buildWord(lang, ctx, pw, agreeWith(lang, pw, { ...fixedValues(lang, get(pt.agrees.wordId)!, ctx), ...head.bundle }), 'modifier', errors);
       const with_ = [...(pt.object ? (phrase(pt.object, 'complement', syn.roleMarking.object ?? {})?.words ?? []) : []), ...ppWords(pt.adpositional), ...oblWords(pt.obliques), ...(pt.adverbs ?? []).flatMap((a) => { const w = get(a.wordId); return w ? [buildWord(lang, ctx, w, a.bundle ?? {}, 'adverb', errors)] : []; })];
-      absPhrases.push(vFinalOrder(spec, syn) ? [...with_, ptcp] : [ptcp, ...with_]);
-    }
+      const words = vFinalOrder(spec, syn) ? [...with_, ptcp] : [ptcp, ...with_];
+      const jw = pt.more && pt.joinId ? get(pt.joinId) : undefined;
+      return jw ? [...words, buildWord(lang, ctx, jw, {}, 'particle', errors), ...one(pt.more!)] : words;
+    };
+    const ws = one(spec.participial);
+    if (ws.length) absPhrases.push(ws);
   }
   const join = (k: 'spelling' | 'ipa' | 'morphs' | 'gloss', sep: string) => [...absPhrases.map((ws) => joinBuilt(lang, ws, k)), joinBuilt(lang, words, k)].filter(Boolean).join(sep);
   const text = join('spelling', ', ');
@@ -812,6 +823,10 @@ export interface CheckedClause {
   joiner?: number;
   /** the "but" of "but when the king comes, …": a joining word right before this clause's own one */
   lead?: number;
+  /** "non ut pugnet": the "not" before the joining word */
+  notJoin?: number;
+  /** commas between phrases of one list ("through the river, through the forest and to the house"): the word before each */
+  commas?: number[];
   kind?: 'relative' | 'question' | 'absolute' | 'quote';
   /** a quotation's marks as typed, and the punctuation inside them */
   marks?: { open: string; close: string; punct: string };
@@ -1071,6 +1086,12 @@ const NOTHING_OF = /^(nothing|something|anything|what|whatever)$/i;
 const PART_OF = /^(one|two|three|four|five|six|seven|eight|nine|ten|some|any|many|few|several|each|every|all|none|no|most|more|both|half|part|other|another|which|who|first|second|third|last)$/i;
 /** "hastens to set out", "dares to speak": verbs that take an infinitive with no setting for it. */
 export const TAKES_INF = /^(to )?(hasten|hurry|begin|start|dare|decide|attempt|strive|hesitate|cease|undertake)$/i;
+/** Verbs English says another verb in -ing after: "stopped singing", "keeps running". */
+export const GOES_ON = /^(to )?(stop|keep|keep on|go on|finish|enjoy|avoid|quit)$/i;
+/** "aware of the king", "full of water" */
+const TAKES_OF = /^(aware|unaware|full|worthy|unworthy|proud|fond|guilty|afraid|ignorant|capable|incapable|certain|sure|jealous|mindful|forgetful|desirous|greedy|envious|deprived|devoid|skilled)( of)?$/i;
+/** "no", "many", "one": how many of them, not what they're like */
+const saysHowMany = (w: Word) => w.meanings.some((m) => PART_OF.test(m.gloss.trim()));
 /** Verbs that ask or order that something be done ("rogat ut veniam" = he asks that I come). */
 export const ASKS_THAT = /^(to )?(ask|beg|order|command|urge|warn|persuade|demand|request|advise|wish|want|pray|seek)( for)?$/i;
 export const FEARS = /^(to )?(fear|be afraid|dread|worry)( of)?$/i;
@@ -1081,10 +1102,12 @@ export function helperParticiples(lang: LanguageDoc): Set<ID> {
   for (const p of lang.grammar.partsOfSpeech) for (const d of p.helperForms ?? []) { const h = lang.words.find((w) => w.id === d.helperWordId); if (!d.infinitive && h && isCopula(h)) out.add(d.participleId); }
   return out;
 }
+/** a word for a time: by its kinds, or, with none set, by its meaning ("day", "year") */
+export const isTimeWord = (w: Word) => (w.kinds?.length ? w.kinds.includes('time') : /^(moment|hour|day|night|week|month|season|year|century|age)$/i.test(primaryGloss(w).trim()));
 /** What infinitive a verb takes, if any: its setting, or a purpose after a verb of motion ("sent the soldiers to fight"). */
 function infTypeOf(w: Word): VerbComplement | undefined {
   if (w.complement) return w.complement.type === 'question' ? undefined : w.complement;
-  if (w.meanings.some((m) => TAKES_INF.test(m.gloss.trim()))) return { type: 'infinitive' };
+  if (w.meanings.some((m) => TAKES_INF.test(m.gloss.trim())) || GOES_ON.test(primaryGloss(w).trim())) return { type: 'infinitive' };
   if (!isMotion(w)) return undefined;
   return { type: w.meanings.some((m) => /^(to )?send$/i.test(m.gloss.trim())) ? 'accInf' : 'infinitive' };
 }
@@ -1141,6 +1164,8 @@ type ClauseContext = {
   verbPossible?: boolean;
   /** words that are an adposition or "to be" in the infinitive ("rise") */
   alsoBe?: Set<number>;
+  /** words that are also "it" as a subject */
+  alsoIt?: Set<number>;
   /** "said that the enemies came and the soldiers fled": the words of each infinitive's half, in order */
   halves?: number[][];
   /** the second of two nouns joined by "or", "nor" or "but" rather than "and" */
@@ -1256,9 +1281,22 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   // "sees the girl run", "made him go": a verb of seeing, hearing, making or letting takes an object and a plain verb
   const SEE_MAKE = /^(to )?(see|hear|watch|feel|notice|make|let|observe)$/i;
   const comp0 = v?.word.complement ?? (v && v.word.meanings.some((m) => SEE_MAKE.test(m.gloss.trim())) && allVerbs.some((c) => c !== v && isInf(c)) ? ({ type: 'accInf' } as VerbComplement) : v && !isInf(v) && allVerbs.some((c) => c !== v && isInf(c)) ? infTypeOf(v.word) : undefined);
+  // "Kor domm monm pure leskat" (left the house to see the king), "Rit temp nulo kakre" (there is no time to sing): one
+  // infinitive beside a verb that takes none says what it's for
+  const purpose = ((): boolean => {
+    if (!v || comp0 || v.word.complement || isInf(v) || v.word.impersonal || cc.halves || allVerbs.length !== 2) return false;
+    const i = allVerbs.find((c) => c !== v)!;
+    if (!isInf(i)) return false;
+    // ("to be" with nothing said is no purpose)
+    if (isCopula(i.word) && !ch.some((c) => c !== v && c !== i && ((c.kind === 'adjective' && !isArticle(syn, c.word)) || (c.kind === 'noun' && nouns.length > 1)))) return false;
+    if (!isCopula(v.word)) return linkingOf(v.word) !== 'subject';
+    // (with "to be", only of something there is: nothing else said of it)
+    return existentialMode(syn) === 'beFirst' && v.tok < i.tok && !ch.some((c) => c.tok < v.tok && c.kind !== 'other' && c.kind !== 'adverb') && nouns.some((n) => matches(n.bundle, syn.roleMarking.subject)) && !ch.some((c) => c.kind === 'adjective' && !isArticle(syn, c.word) && !saysHowMany(c.word) && matches(c.bundle, syn.roleMarking.subject) && !pronIds.has(c.word.posId));
+  })();
   // "Kor tirm gerre vest" (the boy wants the girl to run): somebody in the object's case beside "want" and a verb that
   // takes no object is the one who is to do it
   const comp = ((): typeof comp0 => {
+    if (purpose) return { type: 'infinitive' };
     if (!v || comp0?.type !== 'infinitive' || !v.word.meanings.some((m) => WANTS_THAT.test(m.gloss.trim()))) return comp0;
     const infs = allVerbs.filter((c) => c !== v && isInf(c));
     const os = nouns.filter((n) => matches(n.bundle, syn.roleMarking.object) && !cc.coord?.has(n.tok) && !ch.some((a) => a.kind === 'adposition' && Math.abs(a.tok - n.tok) === 1 && a.tok - n.tok === (syn.adposition === 'post' ? 1 : -1)));
@@ -1298,7 +1336,7 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     if (!v || isInf(v) || comp || !(isCopula(v.word) || linkingOf(v.word) === 'subject') || cc.halves) return undefined;
     const i = allVerbs.filter((c) => c !== v && isInf(c) && !isCopula(c.word));
     const sc = syn.roleMarking.subject ?? {};
-    const as = ch.filter((c) => c.kind === 'adjective' && !c.word.participleOf && !isArticle(syn, c.word) && !pronIds.has(c.word.posId) && (!Object.keys(sc).length || matches(c.bundle, sc)));
+    const as = ch.filter((c) => c.kind === 'adjective' && !c.word.participleOf && !isArticle(syn, c.word) && !pronIds.has(c.word.posId) && !(existentialMode(syn) === 'beFirst' && saysHowMany(c.word)) && (!Object.keys(sc).length || matches(c.bundle, sc)));
     if (i.length !== 1 || !as.length) return undefined;
     const a = as.sort((x, y) => Math.abs(x.tok - v.tok) - Math.abs(y.tok - v.tok))[0];
     const val = (c: Choice, re: RegExp) => Object.entries(c.bundle).map(([cid, vid]) => lang.grammar.categories.find((k) => k.id === cid)?.values.find((k) => k.id === vid)).find((k) => !!k && re.test(k.name));
@@ -1314,6 +1352,10 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   const caseLanguage = !!(syn.roleMarking.subject && Object.keys(syn.roleMarking.subject).length) || !!(syn.roleMarking.object && Object.keys(syn.roleMarking.object).length);
   const words = (c: Choice) => primaryGloss(c.word) || spell(c.word.lemma, lang.orthography);
   let penalty = 0;
+  // ("The king has come": a helper's form is nearer than a purpose)
+  if (purpose) penalty += 0.2;
+  // ("sequi fugere, occidi capi": hardly "I killed to be captured")
+  if (purpose && verbFeaturesPassive(lang, allVerbs.find((c) => c !== v)!.bundle) && !allVerbs.find((c) => c !== v)!.word.deponent) penalty += 1.5;
   // "dicit quid viderit" (what he saw): the same form is "will have seen", which a question inside a sentence hardly says
   if (cc.asksInside && v && Object.entries(v.bundle).some(([cid, vid]) => { const c = lang.grammar.categories.find((x) => x.id === cid); return !!c && valueMeans(c, vid) === 'futurePerfect'; })) penalty += 0.6;
 
@@ -1459,6 +1501,21 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
       links.push({ from: g.tok, to: some.tok, type: 'possessor' });
       continue;
     }
+    // "Kor monp awaro rit" (is aware of the king): beside a describing word that takes "of", and "to be"
+    const besideOf = (k: number) => {
+      const isOwner = (t: number) => possessors.some((x) => x.tok === t);
+      if (isOwner(g.tok + (syn.genitive === 'before' ? 1 : -1))) return false;
+      const d = k > g.tok ? 1 : -1;
+      let t = g.tok + d;
+      while (t !== k && isOwner(t)) t += d;
+      return t === k;
+    };
+    const ofIt = v && isCopula(v.word) && !g.word.special ? ch.find((a) => a.kind === 'adjective' && !a.word.participleOf && besideOf(a.tok) && TAKES_OF.test(primaryGloss(a.word).trim()) && matches(a.bundle, syn.roleMarking.subject)) : undefined;
+    if (ofIt) {
+      links.push({ from: g.tok, to: ofIt.tok, type: 'complement' });
+      roles.set(g.tok, 'complement');
+      continue;
+    }
     const preferred = heads.filter((h) => (syn.genitive === 'before' ? h.tok > g.tok : h.tok < g.tok));
     const pool = preferred.length ? preferred : heads;
     // "brodi frondip monip" (the brother of the friend of the king): right beside another owner on the owners' side,
@@ -1488,9 +1545,14 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   // describing words that stand for a noun ("the other")
   const standIn = new Set<number>();
   // "Seeing the girl in the house, …": what stands in a participle phrase set off by commas is the participle's
-  const phrasePtcp = cc.phrase && ch.find((c) => cc.phrase!.includes(c.tok) && c.kind === 'adjective' && c.word.participleOf && matches(c.bundle, syn.roleMarking.subject));
-  if (phrasePtcp) {
+  const phrasePtcps = !cc.phrase ? [] : ch.filter((c) => cc.phrase!.includes(c.tok) && c.kind === 'adjective' && c.word.participleOf && matches(c.bundle, syn.roleMarking.subject));
+  // (each of them said of the same one)
+  if (phrasePtcps.length && ch.some((c) => cc.phrase!.includes(c.tok) && c.kind === 'adjective' && c.word.participleOf && !phrasePtcps.includes(c))) penalty += 1;
+  if (phrasePtcps.length) {
     for (const n of heads) {
+      // (of two, "holding his sword and singing", the one it stands beside)
+      const side = /V$/.test(syn.wordOrder) ? 1 : -1;
+      const phrasePtcp = [...phrasePtcps].sort((a, b) => Number((b.tok - n.tok) * side > 0) - Number((a.tok - n.tok) * side > 0) || Math.abs(a.tok - n.tok) - Math.abs(b.tok - n.tok))[0];
       if (taken.has(n.tok) || !cc.phrase!.includes(n.tok)) continue;
       const r = (['object', 'indirect', 'location', 'instrument'] as ClauseRole[]).find((x) => matches(n.bundle, frameOf(syn, ctx.byId.get(phrasePtcp.word.participleOf!.verbId))[x]));
       if (matches(n.bundle, syn.roleMarking.subject)) continue;
@@ -1650,10 +1712,10 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   // with no preposition, says when or how long
   if (v)
     for (const n of heads) {
-      if (taken.has(n.tok) || !n.word.kinds?.includes('time')) continue;
+      if (taken.has(n.tok) || !isTimeWord(n.word)) continue;
       const asObj = matches(n.bundle, syn.roleMarking.object ?? { '-': '-' });
       const asIns = matches(n.bundle, syn.roleMarking.instrument ?? { '-': '-' });
-      const otherObj = heads.some((x) => x !== n && !taken.has(x.tok) && !x.word.kinds?.includes('time') && matches(x.bundle, syn.roleMarking.object ?? { '-': '-' }));
+      const otherObj = heads.some((x) => x !== n && !taken.has(x.tok) && !isTimeWord(x.word) && matches(x.bundle, syn.roleMarking.object ?? { '-': '-' }));
       if ((asObj && (otherObj || v.word.valency === 'intransitive')) || asIns) {
         taken.add(n.tok);
         roles.set(n.tok, 'location');
@@ -1667,6 +1729,13 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
       byRole.set(r, [...(byRole.get(r) ?? []), n]);
     } else unplaced.push(n);
   }
+  // "Kores ili punt" (the boys see each other): a word with one form for every case is never who does it
+  if (caseLanguage && v)
+    for (const n of (byRole.get('subject') ?? []).filter((x) => x.word.meanings.some((m) => /^(each other|one another)$/i.test(m.gloss.trim())))) {
+      if ((byRole.get('subject') ?? []).length < 2 || v.word.valency === 'intransitive' || byRole.get('object')?.length) continue;
+      byRole.set('subject', byRole.get('subject')!.filter((x) => x !== n));
+      byRole.set('object', [n]);
+    }
   // "Leik gert", "E leik puo": a particle for "no one" has no case; it does it, or it's what is seen
   if (caseLanguage && v)
     for (const n of [...unplaced]) {
@@ -1716,6 +1785,16 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   // "want to run": the object belongs to the infinitive.
   // (with one hanging on another, "wants to try to take the city", to the innermost that can take one)
   const argVerb = (role: ClauseRole, n: Choice) => {
+    if (purpose && infV && role === 'object') {
+      // of two, the one beside the infinitive is its own; one alone is, unless the main verb can't do without it
+      const side = /V$/.test(syn.wordOrder) ? -1 : 1;
+      const os = (byRole.get('object') ?? []).filter((x) => !cc.coord?.has(x.tok));
+      const its = [...os].sort((a, b) => Number((b.tok - infV.tok) * side > 0) - Number((a.tok - infV.tok) * side > 0) || Math.abs(a.tok - infV.tok) - Math.abs(b.tok - infV.tok))[0];
+      const root = os.find((x) => x === n || cc.coord?.get(n.tok) === x.tok) ?? n;
+      if (infV.word.valency === 'intransitive' || root !== its) return v;
+      const cant = ['mismatch', 'wrong'].includes(fits(lang, infV.word, 'object', root.word)) && !['mismatch', 'wrong'].includes(fits(lang, v!.word, 'object', root.word));
+      return os.length === 1 && v!.word.valency !== 'intransitive' && (cant || (v!.word.valency === 'transitive' && infV.word.valency !== 'transitive')) ? v : infV;
+    }
     if (looseInf && role === 'object' && looseInf.i.word.valency !== 'intransitive') return looseInf.i;
     if (!infV || comp?.type !== 'infinitive' || role !== 'object') return v;
     const t = topInfs.find((x) => cc.halves && halfOf(x.tok) === halfOf(n.tok)) ?? infV;
@@ -1760,6 +1839,7 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   if (subj.length > 1 && v && isCopula(v.word) && subj[0].word.special === 'question') subj.push(subj.shift()!);
   const obj = (byRole.get('object') ?? []).filter((n) => !joined(n));
   const coordSubject = subjAll.length > subj.length;
+  if (purpose) for (let k = obj.length - 1; k >= 0; k--) if (links.some((l) => l.from === obj[k].tok && l.to === infV?.tok)) obj.splice(k, 1);
   if (looseInf) for (let k = obj.length - 1; k >= 0; k--) if (links.some((l) => l.from === obj[k].tok && l.to === looseInf.i.tok)) obj.splice(k, 1);
   // "Kor mon rire vest" (wants to be a king): with "to be" among the infinitives, a second noun in the subject's case, or
   // the only one when nothing else is said of him, is what somebody wants to be
@@ -1853,6 +1933,9 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     if (agrees) {
       sharedSubject = s0;
       links.push({ from: s0.tok, to: v.tok, type: 'subject', shared: true });
+      // "Dom bona rit ato es gert" (the house is good and it runs): after a thing, beside a verb that takes no object, a
+      // word that is "you" and "it" is "it"
+      if (v.word.valency === 'intransitive' && !s0.word.kinds?.includes('person') && !pronPosIds.has(s0.word.posId) && isNeuter(lang, { ...fixedOf(s0), ...s0.bundle }) && ch.some((c) => c !== v && cc.alsoIt?.has(c.tok) && links.some((l) => l.from === c.tok && l.to === v.tok && ['object', 'location', 'indirect'].includes(l.type)))) penalty += 0.2;
     }
   }
   if (v && !obj.length && !unplaced.length && !infV && cc.shared?.object && v.word.valency !== 'intransitive' && (!comp || comp.type !== 'question')) {
@@ -1937,7 +2020,7 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   // verb second: the verb is second (or last after a joining word), whatever stands first
   if (v && clauseSev && syn.wordOrder !== 'free' && caseLanguage && !syn.verbSecond) {
     // "rin dulaeb tiri" (there is a boy in the house): "to be" first, with a subject and nothing said of it, is no unusual order
-    const thereIs = existentialMode(syn) === 'beFirst' && isCopula(v.word) && v.tok === Math.min(...ch.map((x) => x.tok)) && subj.length === 1 && !ch.some((c) => c.kind === 'adjective' && links.some((l) => l.from === c.tok && l.to === subj[0].tok)) && !links.some((l) => l.type === 'complement' && l.to === v.tok);
+    const thereIs = existentialMode(syn) === 'beFirst' && isCopula(v.word) && v.tok === Math.min(...ch.map((x) => x.tok)) && subj.length === 1 && !ch.some((c) => c.kind === 'adjective' && links.some((l) => l.from === c.tok && l.to === subj[0].tok)) && !links.some((l) => l.type === 'complement' && l.to === v.tok && !(purpose && l.from === infV?.tok));
     // a relative or question word stands at the start of its clause wherever its role would put it ("werus riri pumin")
     const fronted = (c?: Choice) => !!c && (c.word.special === 'relative' || c.word.special === 'question') && c.tok === Math.min(...ch.map((x) => x.tok));
     const ownObj = obj.find((o) => ch.includes(o) && !fronted(o));
@@ -1995,7 +2078,7 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     // with a passive verb the subject is what it's done to ("the letter was written")
     const passiveV = Object.entries(v.bundle).some(([cid, vid]) => { const c = lang.grammar.categories.find((x) => x.id === cid); return !!c && valueMeans(c, vid) === 'passive'; }) && !v.word.deponent;
     for (const [role, n] of (passiveV ? [['object', subj[0]]] : [['subject', subj[0]], ['object', obj[0]]]) as [MeaningRole, Choice | undefined][]) {
-      if (!n || !ch.includes(n) || (role === 'object' && infV && comp?.type === 'infinitive')) continue;
+      if (!n || !ch.includes(n) || (role === 'object' && infV && comp?.type === 'infinitive' && !purpose)) continue;
       const f = fits(lang, v.word, role, n.word);
       if (f !== 'mismatch' && f !== 'wrong') continue;
       const vg = words(v);
@@ -2042,6 +2125,23 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
         continue;
       }
     }
+    // … and that "more", a describing word for no noun here, is what's said
+    if (v && a.kind === 'adjective' && a.word.meanings.some((m) => /^more$/i.test(m.gloss.trim())) && !near.some((n) => !mismatches(n).length) && !(byRole.get('object') ?? []).length && links.some((l) => l.to === a.tok && l.type === 'modifier')) {
+      roles.set(a.tok, 'object');
+      links.push({ from: a.tok, to: v.tok, type: 'object' });
+      byRole.set('object', [a]);
+      for (let k = issues.length - 1; k >= 0; k--) if (issues[k].token === v.tok && /usually takes an object/.test(issues[k].message)) issues.splice(k, 1);
+      continue;
+    }
+    // "said no more", "are no different": a "no" that goes with no noun, right before "more" or what's said of the subject
+    if (a.word.meanings.some((m) => /^(no|none)$/i.test(m.gloss.trim())) && !near.some((n) => !mismatches(n).length)) {
+      const y = ch.find((c) => c.tok === a.tok + 1);
+      const more = y?.kind === 'adverb' && comparatives.includes(y) || (y && y.kind !== 'verb' && y.word.meanings.some((m) => /^more$/i.test(m.gloss.trim())));
+      if (y && (more || (y.kind === 'adjective' && !y.word.participleOf && !!v && isCopula(v.word) && (!!byRole.get('subject')?.length || Object.entries(v.bundle).some(([c, x]) => { const cat = lang.grammar.categories.find((k) => k.id === c); return !!cat && [1, 2].includes(numberPerson(cat, x).person ?? 0); }))))) {
+        links.push({ from: a.tok, to: y.tok, type: 'modifier' });
+        continue;
+      }
+    }
     if (a === elided?.p) {
       roles.set(a.tok, 'complement');
       continue;
@@ -2056,8 +2156,18 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
       links.push({ from: a.tok, to: beInf.tok, type: 'complement' });
       continue;
     }
-    if (a === phrasePtcp && !nouns.some((n) => !cc.phrase!.includes(n.tok) && matches(n.bundle, syn.roleMarking.subject))) continue;
-    const pool = a === phrasePtcp ? nouns.filter((n) => !cc.phrase!.includes(n.tok)) : comparatives.includes(a) ? nouns.filter((n) => !standards.some((s) => s.n === n)) : near.some((n) => !mismatches(n).length) ? near : allNouns;
+    // "Kor tirm bonam rire vesre dikt" (says that the girl wants to be good): the same of whoever the infinitive is about
+    if (beInf && comp?.type === 'accInf' && a.kind === 'adjective' && Math.abs(a.tok - beInf.tok) === 1 && !a.word.participleOf && !isArticle(syn, a.word) && !pronIds.has(a.word.posId) && !links.some((l) => l.to === beInf.tok && (l.type === 'complement' || l.type === 'subject'))) {
+      const over = [...governs].find(([, x]) => x === beInf)?.[0];
+      const who = over === undefined ? undefined : ch.find((c) => links.some((l) => l.from === c.tok && l.to === over && l.type === 'subject'));
+      if (who && cats.every((c) => { const x = who.bundle[c.id] ?? fixedOf(who)[c.id]; return x === undefined || a.bundle[c.id] === undefined || x === a.bundle[c.id]; })) {
+        roles.set(a.tok, 'complement');
+        links.push({ from: a.tok, to: beInf.tok, type: 'complement' });
+        continue;
+      }
+    }
+    if (phrasePtcps.includes(a) && !nouns.some((n) => !cc.phrase!.includes(n.tok) && matches(n.bundle, syn.roleMarking.subject))) continue;
+    const pool = phrasePtcps.includes(a) ? nouns.filter((n) => !cc.phrase!.includes(n.tok)) : comparatives.includes(a) ? nouns.filter((n) => !standards.some((s) => s.n === n)) : near.some((n) => !mismatches(n).length) ? near : allNouns;
     // "as good as him": the adjective isn't said of the pronoun after "as"
     const likePron = (n: Choice) => n.kind !== 'noun' && links.some((l) => l.type === 'adposition' && l.from === n.tok && ch.some((c) => c.tok === l.to && c.kind === 'adposition' && wordKind(syn, c.word) !== 'adposition'));
     const ranked = pool.filter((n) => !likePron(n)).sort((x, y) => mismatches(x).length - mismatches(y).length || Number(sideOk(y)) - Number(sideOk(x)) || dist(x) - dist(y));
@@ -2081,13 +2191,15 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     if (!head) {
       // "Omnia vidi" (I saw everything), "Bonum amo": alone, in a case the verb has no noun for, it stands for a noun
       const person12 = v && Object.entries(v.bundle).some(([cid, vid]) => { const c = lang.grammar.categories.find((x) => x.id === cid); return !!c && [1, 2].includes(numberPerson(c, vid).person ?? 0); });
-      const need = v && !a.word.participleOf && !isArticle(syn, a.word) && !isCopula(v.word) && !linkingOf(v.word) ? (['object', 'subject', 'indirect'] as ClauseRole[]).find((r) => Object.keys(syn.roleMarking[r] ?? {}).length > 0 && matches(a.bundle, syn.roleMarking[r]) && !(byRole.get(r) ?? []).length && (r === 'object' ? v.word.valency !== 'intransitive' : r === 'indirect' ? v.word.valency === 'ditransitive' : !person12)) : undefined;
+      const need = v && !a.word.participleOf && !isArticle(syn, a.word) && !isCopula(v.word) && (!linkingOf(v.word) || (linkingOf(v.word) === 'object' && !ch.some((c) => c !== a && c.kind === 'adjective') && a.word.meanings.some((m) => PART_OF.test(m.gloss.trim())))) ? (['object', 'subject', 'indirect'] as ClauseRole[]).find((r) => Object.keys(syn.roleMarking[r] ?? {}).length > 0 && matches(a.bundle, syn.roleMarking[r]) && !(byRole.get(r) ?? []).length && (r === 'object' ? v.word.valency !== 'intransitive' : r === 'indirect' ? v.word.valency === 'ditransitive' : !person12)) : undefined;
       if (need && v) {
         roles.set(a.tok, need);
         links.push({ from: a.tok, to: v.tok, type: need });
         byRole.set(need, [...(byRole.get(need) ?? []), a]);
         if (need === 'object') for (let k = issues.length - 1; k >= 0; k--) if (issues[k].token === v.tok && /usually takes an object/.test(issues[k].message)) issues.splice(k, 1);
         if (need === 'subject' && syn.verbAgreesWith.some((cat) => a.bundle[cat] !== undefined && v.bundle[cat] !== undefined && a.bundle[cat] !== v.bundle[cat])) penalty += 1.5;
+        // ("Multa dicit": says many things, not "much says")
+        if (need === 'subject' && v.word.valency !== 'intransitive' && !(byRole.get('object') ?? []).length && a.word.meanings.some((m) => PART_OF.test(m.gloss.trim()))) penalty += 0.2;
         penalty += 0.2;
         continue;
       }
@@ -2303,6 +2415,12 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   if (v && !attached.length && comp?.type === 'accInf' && obj.length && caseLanguage) for (const a of ch) {
     if (a.kind !== 'adposition' || !links.some((l) => l.to === a.tok && l.type === 'adposition') || fits(lang, v.word, 'object', obj[0].word) === 'ok') continue;
     if (cc.alsoBe?.has(a.tok)) penalty += 0.3;
+  }
+  // "kor is monm rire vesre dikt" (says that he wants to be a king): the same, before an infinitive that is left with
+  // nothing to want
+  if (comp?.type === 'accInf' && caseLanguage) for (const a of ch) {
+    if (a.kind !== 'adposition' || !cc.alsoBe?.has(a.tok) || !links.some((l) => l.to === a.tok && l.type === 'adposition')) continue;
+    if (attached.some((c) => infTypeOf(c.word) && !governs.has(c.tok) && !links.some((l) => l.to === c.tok && l.type === 'object') && Math.abs(c.tok - a.tok) === 1)) penalty += 0.3;
   }
   // "but it could fall", not "could fall it": a verb that takes no object, said with "can" or "want"
   if (attached.length && comp?.type === 'infinitive') for (const o of [...obj, ...(byRole.get('location') ?? []).filter((n) => pronIds.has(n.word.posId) && !n.word.special)]) {
@@ -2680,7 +2798,7 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
   // introduces the clause after it (or, when joining words come last, the one before it).
   // A relative pronoun starts a clause inside the one it's in; a question word after a verb
   // like "ask" starts an indirect question.
-  type Clause = { toks: number[]; phrase?: number[]; halves?: number[][]; joiner?: Joiner; lead?: number; kind?: 'relative' | 'question' | 'absolute' | 'quote'; head?: number; parent?: number; span?: number; cont?: Clause };
+  type Clause = { toks: number[]; phrase?: number[]; halves?: number[][]; joiner?: Joiner; lead?: number; notJoin?: number; commas?: number[]; kind?: 'relative' | 'question' | 'absolute' | 'quote'; head?: number; parent?: number; span?: number; cont?: Clause };
   // Quotations: the words between “ and ” (or " and "), told from the marks after each word; each quotation has its number.
   const quoted: boolean[] = [];
   const spanOf: number[] = [];
@@ -2900,6 +3018,40 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
     if (after < 0 || !toks.slice(after).some((_, x) => finiteTok(after + x)) || toks.slice(after).some((_, x) => nounCases(after + x).size > 0 && fitsRole(after + x, 'subject') && !fitsRole(after + x, 'object')) || toks[after].readings.some((r) => syn.connectorWordIds.includes(r.wordId))) return undefined;
     return n;
   };
+  /** "so" right before a describing word, in a piece of the sentence with "to be" as its one verb */
+  const soGood = (i: number, cw: Word): boolean => {
+    if (!all[at].toks.length || rel || !cw.meanings.some((m) => /^so$/i.test(m.gloss.trim())) || /[,.;:!?]/.test(toks[near(i, -1)]?.trail ?? ',')) return false;
+    const n = near(i, 1);
+    if (n < 0 || nounCases(n).size || isVerbTok(n) || !wordsAt(n).some((w) => wordKind(syn, w) === 'adjective')) return false;
+    const verbs = all[at].toks.filter(finiteTok);
+    for (let k = n; k >= 0; k = near(k, 1)) {
+      if (toks[k].readings.some((e) => syn.connectorWordIds.includes(e.wordId))) return false;
+      if (finiteTok(k)) verbs.push(k);
+      if (/[,.;:!?]/.test(toks[k].trail)) break;
+    }
+    return verbs.length === 1 && wordsAt(verbs[0]).some(isCopula);
+  };
+  /** a comma between two phrases with a preposition, in a sentence with one verb for them all */
+  const phraseList = (i: number, nx: number): boolean => {
+    if (syn.adposition === 'none') return false;
+    const inPhrase = (k: number) => !isVerbTok(k) && (nounCases(k).size > 0 || wordsAt(k).some((w) => wordKind(syn, w) === 'adjective'));
+    const reach = (from: number, d: number): boolean => {
+      let k = from, n = 0;
+      while (k >= 0 && !adpTok(k) && inPhrase(k) && !(nounCases(k).size && fitsRole(k, 'subject') && !fitsRole(k, 'object') && !fitsRole(k, 'possessor')) && (k === from || !/[,.;:!?]/.test(toks[d > 0 ? near(k, -1) : k].trail))) { k = near(k, d); n++; }
+      return n > 0 && k >= 0 && adpTok(k) && !/[,.;:!?]/.test(d > 0 ? toks[near(k, -1)].trail : toks[k].trail);
+    };
+    const post = syn.adposition === 'post';
+    if (!(post ? adpTok(i) && near(i, -1) >= 0 && inPhrase(near(i, -1)) && reach(nx, 1) : reach(i, -1) && adpTok(nx) && nounCases(near(nx, 1)).size > 0)) return false;
+    // (a word that may be a noun as well, "regi", counts only when there's no other verb)
+    let verbs = all[at].toks.filter((k) => finiteTok(k) && !nounCases(k).size).length;
+    let maybe = all[at].toks.filter((k) => finiteTok(k) && nounCases(k).size > 0).length;
+    for (let k = nx; k >= 0 && k < toks.length; k = near(k, 1)) {
+      if (finiteTok(k) && !(adpTok(k) && nounCases(near(k, post ? -1 : 1)).size)) nounCases(k).size ? maybe++ : verbs++;
+      if (wordsAt(k).some((w) => w.special === 'relative' || w.special === 'question') || toks[k].readings.some((e) => syn.connectorWordIds.includes(e.wordId) && !coordinates(ctx.byId.get(e.wordId)!))) return false;
+      if (/[.;:!?]/.test(toks[k].trail)) break;
+    }
+    return verbs === 1 || (!verbs && maybe === 1);
+  };
   const openClause = () => {
     all.push({ toks: [] });
     at = all.length - 1;
@@ -2943,6 +3095,9 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
         rel = { parent: lastRel.parent ?? 0, verbSeen: false, clause: c };
       } else if (cw && onlyAlso(cw) && !([...nounCases(near(i, -1))].some((k) => nounCases(near(i, 1)).has(k))) && !(all[at].toks.some(finiteTok) && toks.slice(i + 1).some((_, k) => finiteTok(i + 1 + k)))) {
         // "Etiam rex venit" (the king also comes): it links nothing here
+        all[at].toks.push(i);
+      } else if (cw && soGood(i, cw)) {
+        // "Tir soo bona rit" (the girl is so good), with a "so" that can join too
         all[at].toks.push(i);
       } else if (cw && coordinates(cw) && adjPair(i, !!t.clitic)) {
         andToks.add(i);
@@ -3163,6 +3318,9 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
       } else if (comma && nx >= 0 && !isVerbTok(i) && !isVerbTok(nx) && nounCases(i).size && [...nounCases(nx)].some((k) => nounCases(i).has(k) && !vocKey(k)) && !toks[i].readings.some((e) => wordsAt(i).some((w) => w.participleOf)) && !singularVerbFor(i)) {
         // "lingua, institutis, legibus": nouns in the same case with commas between are one list
         coord.set(nx, i);
+      } else if (comma && nx >= 0 && !rel && phraseList(i, nx)) {
+        // "Tir rivm rire, zanm rire ato domm stu gert" (through the river, through the forest and to the house)
+        (all[at].commas ??= []).push(i);
       } else {
         rel = undefined;
         openClause();
@@ -3176,10 +3334,20 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
     const isSubj = (e: FormEntry) => subjCase.length > 0 && !!e.bundle && subjCase.every(([c, x]) => e.bundle![c] === x);
     const ptcp = (e: FormEntry) => !!ctx.byId.get(e.wordId)?.participleOf;
     const doer = (k: number) => nounCases(k).size > 0 && toks[k].readings.some((e) => isSubj(e) && !ptcp(e));
+    // "holding his sword and singing": the two halves are one phrase
+    const mates = all.filter((c) => c.toks.length && !c.kind);
+    for (let a = mates.length - 2; a >= 0; a--) {
+      const [c, d] = [mates[a], mates[a + 1]];
+      const only = (x: Clause) => x.toks.some((k) => toks[k].readings.some((e) => ptcp(e) && isSubj(e))) && !x.toks.some((k) => isVerbTok(k) || !toks[k].readings.length || (doer(k) && !toks[k].readings.some((e) => ptcp(e) && isSubj(e))));
+      if (!d.joiner || c.joiner || !coordinates(d.joiner.word) || !only(c) || !only(d) || /[,.;:!?]/.test(toks[Math.max(...c.toks)].trail)) continue;
+      andToks.add(d.joiner.tok);
+      c.toks = [...c.toks, ...d.toks];
+      d.toks = [];
+    }
     const top = all.filter((c) => c.toks.length && !c.kind);
     top.forEach((c, a) => {
       const ps = c.toks.filter((k) => toks[k].readings.some((e) => ptcp(e) && isSubj(e)));
-      if (c.joiner || ps.length !== 1 || (c.toks.length < 2 && !toks[ps[0]].readings.every(ptcp)) || c.toks.some(isVerbTok) || c.toks.some((k) => k !== ps[0] && (doer(k) || !toks[k].readings.length))) return;
+      if (c.joiner || !ps.length || ps.some((k, x) => x > 0 && ![...andToks].some((t) => t > ps[x - 1] && t < k)) || (c.toks.length < 2 && !toks[ps[0]].readings.every(ptcp)) || c.toks.some(isVerbTok) || c.toks.some((k) => !ps.includes(k) && (doer(k) || !toks[k].readings.length))) return;
       const next = top[a + 1];
       if (!next || next.joiner || !next.toks.some(isVerbTok) || !/,\s*$/.test(toks[Math.max(...c.toks)].trail)) return;
       const before = top[a - 1];
@@ -3286,6 +3454,16 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
       a++;
     }
   }
+  // "non ut pugnet, sed ut maneat" (not so that it fights …): a "not" right before a joining word is about that whole clause
+  for (let a = 1; a < all.length; a++) {
+    const c = all[a - 1], d = all[a], k = c.toks[c.toks.length - 1];
+    if (c.kind || d.kind || k === undefined || !d.joiner || coordinates(d.joiner.word) || near(k, 1) !== d.joiner.tok || /[,.;:!?]/.test(toks[k].trail) || !toks[k].readings.length || !toks[k].readings.every((e) => negIds.has(e.wordId))) continue;
+    // (after its verb, where the language says "not" before the verb)
+    if (c.toks.length > 1 && !(syn.negation?.position !== 'after-verb' && c.toks.some((x) => x < k && finiteTok(x)))) continue;
+    d.notJoin = k;
+    if (c.toks.length === 1 && c.joiner) d.lead ??= c.joiner.tok;
+    c.toks = c.toks.slice(0, -1);
+  }
   const clauseList = all.filter((c) => c.toks.length);
   // the marks of a quotation as typed: “ ” or " ", and the punctuation inside it
   const quoteMarks = (ts: number[]) => {
@@ -3339,7 +3517,8 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
     // "and" between two clauses: the second may share the first one's subject and object.
     const endsQ0 = /\?/.test([...toks].reverse().find((t) => t.text)?.trail ?? '');
     const alsoBe = new Set(clause.toks.filter((k) => adpTok(k) && toks[k].readings.some((e) => e.bundle && isCopula(ctx.byId.get(e.wordId)!) && bundleWants(lang, e.bundle, ['infinitive']))));
-    const cc: ClauseContext = { ...(alsoBe.size ? { alsoBe } : {}), coord, joinAfter, beside, whole: clauseList.length === 1, asksInside: clause.kind === 'question', notAnd, halves: clause.halves, phrase: clause.phrase, askedFor: !!clause.joiner && ci > 0 && !!verbOf(results.get(clauseList[ci - 1]))?.word.meanings.some((m) => ASKS_THAT.test(m.gloss.trim())), quoteObject: !clause.kind && clauseList.some((c) => c.kind === 'quote'), question: endsQ0 && !clause.kind, relative: clause.kind === 'relative', personalAt: new Set(clause.toks.filter((k) => toks[k].readings.some((e) => { const w = ctx.byId.get(e.wordId); return !!w && pronounPos(lang).some((p) => p.id === w.posId) && Object.keys(e.bundle ?? {}).some((cid) => lang.grammar.categories.find((c) => c.id === cid)?.values.some((x) => /^[123]/.test(x.abbr))); })
+    const alsoIt = clause.joiner === undefined ? new Set<number>() : new Set(clause.toks.filter((k) => toks[k].readings.some((e) => e.bundle && pronounPos(lang).some((p) => p.id === ctx.byId.get(e.wordId)?.posId) && matches(e.bundle, syn.roleMarking.subject) && isNeuter(lang, e.bundle))));
+    const cc: ClauseContext = { ...(alsoBe.size ? { alsoBe } : {}), ...(alsoIt.size ? { alsoIt } : {}), coord, joinAfter, beside, whole: clauseList.length === 1, asksInside: clause.kind === 'question', notAnd, halves: clause.halves, phrase: clause.phrase, askedFor: !!clause.joiner && ci > 0 && !!verbOf(results.get(clauseList[ci - 1]))?.word.meanings.some((m) => ASKS_THAT.test(m.gloss.trim())), quoteObject: !clause.kind && clauseList.some((c) => c.kind === 'quote'), question: endsQ0 && !clause.kind, relative: clause.kind === 'relative', personalAt: new Set(clause.toks.filter((k) => toks[k].readings.some((e) => { const w = ctx.byId.get(e.wordId); return !!w && pronounPos(lang).some((p) => p.id === w.posId) && Object.keys(e.bundle ?? {}).some((cid) => lang.grammar.categories.find((c) => c.id === cid)?.values.some((x) => /^[123]/.test(x.abbr))); })
       // (not "ad eos mercatores", where it can describe the noun after it)
       && !(toks[k + 1]?.readings ?? []).some((n) => { const nw = ctx.byId.get(n.wordId); return !!nw && wordKind(syn, nw) === 'noun' && toks[k].readings.some((e) => caseKey(e.bundle) === caseKey(n.bundle) && Object.entries(n.bundle ?? {}).every(([c, x]) => e.bundle?.[c] === undefined || e.bundle[c] === x)); }))), verbPossible: clauseList.length === 1 && clause.toks.some((k) => toks[k].readings.some((e) => { const w = ctx.byId.get(e.wordId); return !!w && !w.participleOf && wordKind(syn, w) === 'verb'; })), hosted, exclaim: /!/.test([...toks].reverse().find((t) => t.text)?.trail ?? '') };
     if (clause.joiner && coordinates(clause.joiner.word)) {
@@ -3515,6 +3694,7 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
     const j = clause.joiner;
     if (j) tokens[j.tok].role = 'joiner';
     if (clause.lead !== undefined) tokens[clause.lead].role = 'joiner';
+    if (clause.notJoin !== undefined) tokens[clause.notJoin].role = 'joiner';
     return true;
   };
   /**
@@ -3797,6 +3977,8 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
     ...(c.phrase ? { phrase: c.phrase } : {}),
     ...(c.joiner ? { joiner: c.joiner.tok } : {}),
     ...(c.lead !== undefined ? { lead: c.lead } : {}),
+    ...(c.commas ? { commas: c.commas } : {}),
+    ...(c.notJoin !== undefined ? { notJoin: c.notJoin } : {}),
     ...(c.toks.length && /^\s*:/.test(toks[Math.max(...c.toks)].trail) ? { colon: true as const } : {}),
     ...(c.kind ? { kind: c.kind, head: c.head } : {}),
     ...(c.parent !== undefined && clauseList.includes(all[c.parent]) ? { parent: clauseList.indexOf(all[c.parent]) } : {}),

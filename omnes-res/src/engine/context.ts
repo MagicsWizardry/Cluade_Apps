@@ -56,7 +56,7 @@ function settledPerson(lang: LanguageDoc, t: CheckedToken, pron: Set<ID>): Perso
 const pronounIds = (lang: LanguageDoc) => new Set(pronounPos(lang).map((p) => p.id));
 
 /** What one sentence tells the ones around it: inside its quotations, and outside them. */
-export interface Tells { plain: { speaker: boolean; addressed: boolean }; quote: { speaker: boolean; addressed: boolean }; thing: boolean; named: Mention[]; about?: Mention }
+export interface Tells { plain: { speaker: boolean; addressed: boolean }; quote: { speaker: boolean; addressed: boolean }; thing: boolean; named: Mention[]; about?: Mention; /** who says its quotation, when a noun names them */ by?: ID }
 const toldBy = new WeakMap<CheckResult, Tells>();
 export function tells(lang: LanguageDoc, r: CheckResult): Tells {
   let t = toldBy.get(r);
@@ -80,7 +80,9 @@ function tellsOf(lang: LanguageDoc, r: CheckResult): Tells {
   const s = main?.toks.filter((k) => r.tokens[k].role === 'subject') ?? [];
   const f = s.length === 1 && !r.links.some((l) => l.type === 'and' && (l.from === s[0] || l.to === s[0])) ? features(lang, { ...ctx.byId.get(r.tokens[s[0]].wordId ?? '')?.fixed, ...r.tokens[s[0]].bundle }) : undefined;
   const about = f && !f.plural && (f.person ?? 3) === 3 ? { gender: f.gender, plural: f.plural } : undefined;
-  return { ...(about ? { about } : {}), plain: side(false), quote: side(true), thing: r.tokens.some((t) => isThing(lang, t)), named };
+  const teller = s.length === 1 && r.clauses.some((c) => c.kind === 'quote') ? ctx.byId.get(r.tokens[s[0]].wordId ?? '') : undefined;
+  const by = teller && !pron.has(teller.posId) && !teller.special ? teller.id : undefined;
+  return { ...(about ? { about } : {}), ...(by ? { by } : {}), plain: side(false), quote: side(true), thing: r.tokens.some((t) => isThing(lang, t)), named };
 }
 
 /** What a sentence knows from the ones before it in its paragraph, and from the one or two after it. */
@@ -88,7 +90,19 @@ export function saidAround(r: CheckResult, before: Tells[], after: Tells[]): Sai
   // a sentence that is all quotation goes on from the quotations; any other from what is said around them
   const own = r.clauses.filter((c) => c.toks.length);
   const side = own.length > 0 && own.every((c) => c.kind === 'quote') ? 'quote' : 'plain';
-  const has = (k: 'speaker' | 'addressed') => (before.some((b) => b[side][k]) ? true : after.some((a) => a[side][k]) ? ('later' as const) : undefined);
+  // "“E kakt,” kor dikat. “Kor es lart,” tir dikat. “Tir es mort.”": a quotation goes on with the one who spoke last, and
+  // what another said before is no longer theirs
+  const same = new Set<Tells>([...before, ...after]);
+  if (side === 'quote') {
+    const now = before.reduce<ID | undefined>((x, b) => b.by ?? x, undefined);
+    let who: ID | undefined;
+    if (now) for (const b of [...before, ...after]) {
+      if (b === after[0]) who = now;
+      who = b.by ?? who;
+      if (who && who !== now) same.delete(b);
+    }
+  }
+  const has = (k: 'speaker' | 'addressed') => (before.some((b) => same.has(b) && b[side][k]) ? true : after.some((a) => same.has(a) && a[side][k]) ? ('later' as const) : undefined);
   return { speaker: has('speaker'), addressed: has('addressed'), thing: before.at(-1)?.thing, about: before.at(-1)?.about, named: [...new Map(before.flatMap((b) => b.named).map((m) => [`${m.gender}|${m.plural}`, m])).values()] };
 }
 

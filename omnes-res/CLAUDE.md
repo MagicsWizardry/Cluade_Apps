@@ -142,6 +142,13 @@ Quick probes: write a throwaway `src/engine/zz.test.ts` that builds a fixture, c
   says does it: a command alone is about "me". "Kor torat. Es lart." is "He praises you": "it" needs something it can be. Gender never decides between "me" and "you".
 - **"rise" = through / to be** (`alsoBe`): after a verb that takes a clause it is "to be", unless what's said is something that can be said. Two equal readings go to the word that comes first
   in the dictionary, so test such words in both orders.
+- **A purpose** (`purpose` in `evaluate`): one infinitive left beside a verb that takes none ("left the house to see the king"). It costs a little, so a helper's form ("has come") wins, and more when passive. "To be" with nothing said is none.
+- **"And it runs"** (`alsoIt`): after a thing "es" can stand for, beside a verb that takes no object. After a person it is as before.
+- **Who says a quotation** (`Tells.by`): a sentence that is all quotation counts only what the one who spoke last said.
+- **Phrases with commas** (`phraseList`): "through the river, through the forest and to the house", only with one verb for them all; `Clause.commas` keeps the commas for the English.
+- **"Not so that he fights"** (`notJoin`): a "not" before a joining word is said before it.
+- **Alone** (`Tok.alone`, `Tok.of`): "this one", "many ran" and "him who runs" are marked before reading: the first two stand alone in the right gender, the last is "who" with the pronoun's gender and number.
+- **Nothing vanishes** (end of `englishToConlangPlain`): "who", "not", "no", "must", "had to", "would" are little words English needs, so they have checks of their own; add one for any new word that can get lost.
 - **Speech** (`joinSpeech` in checktext.ts): sentences inside marks are joined to their narration when it is attached (a comma before the last mark, or a small letter after it).
   In the checker each sentence of the quotation is a clause with `end`.
 - **No noun** (`headless`, `standsAlone`, `looseInf`): "who comes is good", "omnia bona sunt", "to sing is good". An adjective takes the role its case gives it only when nothing else has it.
@@ -175,7 +182,7 @@ helper per verb, tags (incl. "Don't use when translating"). Phonology: start-of-
 
 ## Testing
 
-- `src/engine/*.test.ts`: `round12`…`round25` are per version; fixtures: `telesbig.fixture.ts` (the next one with more words), `teleslive.fixture.ts` (a Teles-like
+- `src/engine/*.test.ts`: `round12`…`round26` are per version; fixtures: `telesbig.fixture.ts` (the next one with more words), `teleslive.fixture.ts` (a Teles-like
   conlang: kor boy, mater mother, pater father, dom house, ato and, case endings -m / -p), `latin.fixture.ts`,
   `reallangs.fixture.ts` (`latin`, `latinCases`, `russian`, `welsh`, `english`, `englishDo`, `german`).
 - On every change: run the whole suite, and probe the same sentence in the Teles-like fixture **and** a real
@@ -187,14 +194,14 @@ helper per verb, tags (incl. "Don't use when translating"). Phonology: start-of-
 
 ## Known still wrong (by pattern)
 
-- Context isn't used when building from English, nor to choose between two nouns or two dictionary words. In a quotation, a new speaker in the same paragraph is taken for the one before.
-- "Says that he wants to be a king", with "through" written like "to be", still reads "through"; "He runs in the city and in the house the boy sings", with "sing" set to take an object, loses its end.
+- Context isn't used when building from English, nor to choose between two nouns or two dictionary words.
+- "The girl is so good that she sings" leaves out "good" (listed). "The boy sees nothing good" does too. "Had to be good", "Who could he be?", "But why would they?" are listed as missing, not built.
+- A list of phrases whose last one is in a bare case ("through the river, through the forest and to the king", with "to the king" a dative) puts that one first, with no "and".
 - "Inprudens dissentiam" (a describing word for the "I" in the verb) is marked as having no noun.
 - "Puer cum puella et cum rege venit", with "cum" also "when", reads the second as "when".
 - "Milites currere" (an infinitive telling a past event) reads "the soldiers to run": as a past it would hide a forgotten verb ("the boy ... to run").
 - "Can run and sing" inside "who ..." or "says that ..." is built with "can" twice (`oneCan`); with one "can" the checker reads it with the nearest verb only.
 - "Dixit illi" is "said to him" only as the one said or given to; "illum videt" stays "sees that".
-- "Neither you nor the boy runs" is built with the verb of the first ("you"), not the nearer one.
 - "The best boy" is built "the good boy" with nothing listed when the language has no superlative.
 - "Paratus est pugnare" pairs as a passive verb; "The boy did not" reads "does not", with no tense to go by; "openus" in the fixture is both "each other" and "whom".
 - "Arae dulae pene rin" (this/that first, noun, adjective, "to be") reads "That house is good", though the builder makes the
