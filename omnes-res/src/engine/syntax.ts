@@ -1391,6 +1391,12 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
       // "mecum" (with me): written onto the word it goes with
       n = cc.hosted?.has(a.tok) ? nouns.find((x) => x.tok === a.tok - 1 && !taken.has(x.tok) && fits(x)) : undefined;
       n ??= cands.find(fits);
+      // "Kor alzom stu gert" (runs to the others), "bonom stu" (to the good one): a describing word with no noun of its own
+      if (!n && syn.adposition !== 'none') {
+        const d = ch.find((x) => x.tok === a.tok + ppSide && x.kind === 'adjective' && !x.word.participleOf && !isArticle(syn, x.word) && fits(x));
+        const agrees = (x: Choice) => Object.entries(d!.bundle).every(([k, y]) => { const z = x.bundle[k] ?? fixedOf(x)[k]; return z === undefined || z === y; });
+        if (d && !nouns.some(agrees)) n = d;
+      }
       if (!n) {
         // On the wrong side of its noun: link it anyway and say where it goes.
         const other = sideNouns(a.tok, -ppSide).find(fits);
@@ -1437,7 +1443,7 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   }
   // The standard of comparison ("than X"): with a word, like a preposition; with a case, when something is in the comparative.
   const cmp = syn.comparison;
-  const comparatives = cmp?.degree && Object.keys(cmp.degree).length ? ch.filter((c) => (c.kind === 'adjective' || c.kind === 'adverb') && (matches(c.bundle, cmp.degree) || c.word.adverbOf?.degree === 'comparative')) : [];
+  const comparatives = cmp?.degree && Object.keys(cmp.degree).length ? ch.filter((c) => (c.kind === 'adjective' || c.kind === 'adverb') && (matches(c.bundle, cmp.degree) || c.word.adverbOf?.degree === 'comparative' || c.word.meanings.some((m) => /^more$/i.test(m.gloss.trim())))) : [];
   const standards: { n: Choice; than?: Choice }[] = [];
   if (cmp?.marking === 'word' && cmp.wordId) {
     for (const t of ch.filter((c) => c.word.id === cmp.wordId)) {
@@ -1810,7 +1816,9 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   }
   // Nouns joined by "and" fill one role together.
   const joined = (n: Choice) => cc.coord?.has(n.tok) && ch.some((x) => x.tok === cc.coord!.get(n.tok) && roles.get(x.tok) === roles.get(n.tok));
-  for (const n of ch) if (cc.coord?.has(n.tok)) links.push({ from: n.tok, to: cc.coord.get(n.tok)!, type: 'and', ...(cc.joinAfter?.has(n.tok) ? { joinTok: cc.joinAfter.get(n.tok) } : {}) });
+  // ("seeing the girl and holding the sword": what each participle takes is its own, not a pair)
+  const ownOf = (k: number) => links.find((l) => l.from === k && phrasePtcps.some((p) => p.tok === l.to))?.to;
+  for (const n of ch) if (cc.coord?.has(n.tok) && !(ownOf(n.tok) !== undefined && ownOf(cc.coord.get(n.tok)!) !== undefined && ownOf(n.tok) !== ownOf(cc.coord.get(n.tok)!))) links.push({ from: n.tok, to: cc.coord.get(n.tok)!, type: 'and', ...(cc.joinAfter?.has(n.tok) ? { joinTok: cc.joinAfter.get(n.tok) } : {}) });
   // the participle of a two-word verb agrees with the subject (gender, number, case)
   for (const x of pairs) {
     if (!v || x.verb.tok !== v.tok) continue;
@@ -2100,7 +2108,7 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   const adjRule = orderRule(syn, 'adjective');
   // "der alte Mann": the article before a noun, for the ending it asks of the adjectives
   const articleBefore = (headTok: number) => ch.find((x) => (isArticle(syn, x.word) || (once(ctx, 'pron', () => pronounPos(lang)).some((pp) => pp.id === x.word.posId) && x.kind === 'adjective')) && x.tok < headTok && !ch.some((y) => y.tok > x.tok && y.tok < headTok && y.kind !== 'adjective'));
-  for (const a of ch.filter((c) => c.kind === 'adjective' && !standIn.has(c.tok))) {
+  for (const a of ch.filter((c) => c.kind === 'adjective' && !standIn.has(c.tok) && !taken.has(c.tok))) {
     roles.set(a.tok, 'modifier');
     const cats = posCategories(lang, posOf(lang, a.word)).filter((c) => !syn.adjectiveAgreesWith || syn.adjectiveAgreesWith.includes(c.id));
     const mismatches = (n: Choice) => cats.filter((c) => n.bundle[c.id] && a.bundle[c.id] !== n.bundle[c.id]);
@@ -2420,7 +2428,7 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   // nothing to want
   if (comp?.type === 'accInf' && caseLanguage) for (const a of ch) {
     if (a.kind !== 'adposition' || !cc.alsoBe?.has(a.tok) || !links.some((l) => l.to === a.tok && l.type === 'adposition')) continue;
-    if (attached.some((c) => infTypeOf(c.word) && !governs.has(c.tok) && !links.some((l) => l.to === c.tok && l.type === 'object') && Math.abs(c.tok - a.tok) === 1)) penalty += 0.3;
+    if (attached.some((c) => infTypeOf(c.word) && !isMotion(c.word) && !governs.has(c.tok) && !links.some((l) => l.to === c.tok && l.type === 'object') && Math.abs(c.tok - a.tok) === 1)) penalty += 0.3;
   }
   // "but it could fall", not "could fall it": a verb that takes no object, said with "can" or "want"
   if (attached.length && comp?.type === 'infinitive') for (const o of [...obj, ...(byRole.get('location') ?? []).filter((n) => pronIds.has(n.word.posId) && !n.word.special)]) {
@@ -3333,7 +3341,9 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
     const subjCase = Object.entries(syn.roleMarking.subject ?? {});
     const isSubj = (e: FormEntry) => subjCase.length > 0 && !!e.bundle && subjCase.every(([c, x]) => e.bundle![c] === x);
     const ptcp = (e: FormEntry) => !!ctx.byId.get(e.wordId)?.participleOf;
-    const doer = (k: number) => nounCases(k).size > 0 && toks[k].readings.some((e) => isSubj(e) && !ptcp(e));
+    // ("Mon pav larito, kor staat", praised by the king: a noun beside its postposition does nothing here)
+    const ppNoun = (k: number) => syn.adposition !== 'none' && wordsAt(k + (syn.adposition === 'post' ? 1 : -1)).some((w) => wordKind(syn, w) === 'adposition' && (!governedCases(w).length || governedCases(w).some((g) => Object.entries(g.bundle).every(([c, x]) => (syn.roleMarking.subject ?? {})[c] === x))));
+    const doer = (k: number) => nounCases(k).size > 0 && toks[k].readings.some((e) => isSubj(e) && !ptcp(e)) && !ppNoun(k);
     // "holding his sword and singing": the two halves are one phrase
     const mates = all.filter((c) => c.toks.length && !c.kind);
     for (let a = mates.length - 2; a >= 0; a--) {

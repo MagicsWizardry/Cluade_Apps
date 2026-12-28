@@ -148,6 +148,8 @@ Quick probes: write a throwaway `src/engine/zz.test.ts` that builds a fixture, c
 - **Phrases with commas** (`phraseList`): "through the river, through the forest and to the house", only with one verb for them all; `Clause.commas` keeps the commas for the English.
 - **"Not so that he fights"** (`notJoin`): a "not" before a joining word is said before it.
 - **Alone** (`Tok.alone`, `Tok.of`): "this one", "many ran" and "him who runs" are marked before reading: the first two stand alone in the right gender, the last is "who" with the pronoun's gender and number.
+- **An infinitive that is a verb of motion takes no infinitive of its own** ("says that the girl runs through the house", with "through" written like "to be"): not "runs to be a house".
+- **"By" or "with" beside a passive participle** (`ptcpSaid`): a person or animal in the instrument's case is who did it, a thing is as the case says.
 - **Nothing vanishes** (end of `englishToConlangPlain`): "who", "not", "no", "must", "had to", "would" are little words English needs, so they have checks of their own; add one for any new word that can get lost.
 - **Speech** (`joinSpeech` in checktext.ts): sentences inside marks are joined to their narration when it is attached (a comma before the last mark, or a small letter after it).
   In the checker each sentence of the quotation is a clause with `end`.

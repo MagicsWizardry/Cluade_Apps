@@ -159,3 +159,41 @@ describe('1.21.0: reading', () => {
     expect([...alternativeEnglish(T, r, 2), ...englishSenses(T, r, 2)].map((x) => x.text).filter((x) => /can(s|n)/.test(x))).toEqual([]);
   });
 });
+
+describe('1.21.0: found in testing', () => {
+  const go = (x: ReturnType<typeof bigTeles>) => { x.words.find((w) => w.meanings[0].gloss === 'run')!.complement = { type: 'infinitive' }; };
+  it.each([
+    ['Kor tirm domm rire gerre dikt.', 'The boy says that the girl runs through the house.'],
+    ['Kor is domm rire gerre dikt.', 'The boy says that he runs through the house.'],
+    ['Kor tirm domm rire gerre vest.', 'The boy wants the girl to run through the house.'],
+    ['Kor tirm zanm rire torre ato domm rire gerre dikt.', 'The boy says that the girl comes through the forest and runs through the house.'],
+    ['Kor is monm rire vesre dikt.', 'The boy says that he wants to be a king.'],
+  ])('%s, also when "run" can take an infinitive', (s, e) => {
+    expect(read(s)).toBe(e);
+    expect(read(s, lang(go))).toBe(e);
+  });
+  it.each([
+    ['The boy has more.', 'Kor plusom habt.', 'The boy has more.', []],
+    ['More came.', 'Plusos torant.', 'More came.', []],
+    // (the stand-in's adjectives have one form for "other" and "others" here)
+    ['The boy sees the others.', 'Kor alzom put.', 'The boy sees the other.', []],
+    ['The others saw the girl.', 'Alzos tirm puant.', 'The others saw the girl.', []],
+    ['The boy sees the other.', 'Kor alzom put.', 'The boy sees the other.', []],
+  ])('%s', (e, ...r) => expect(built(L, e)).toEqual(r));
+  it('"more" with no word for it', () => {
+    const T = lang((x) => { x.words = x.words.filter((w) => !/^(more|much|many|great|big)$/.test(w.meanings[0]?.gloss ?? '')); });
+    expect(built(T, 'The boy said no more.')).toEqual(['Kor dikat.', 'The boy said.', ['no', 'more']]);
+    expect(built(T, 'The boy has more.')[2]).toEqual(['more']);
+    expect(built(T, 'More came.')[2]).toEqual(['more']);
+  });
+  it.each([
+    ['Tirm anpuo ato skelm anteno, kor gerat.', 'Seeing the girl and holding the sword, the boy ran.'],
+    ['Tirm ato skelm anpuo, kor gerat.', 'Seeing the girl and the sword, the boy ran.'],
+    ['Kor bonom stu gert.', 'The boy runs to the good man.'],
+  ])('%s', (s, e) => expect(read(s)).toBe(e));
+  it('who did it, beside a passive participle', () => {
+    const T = lang((x) => { for (const c of x.grammar.categories) for (const v of c.values) if (v.abbr === 'INS') v.english = { prep: 'with' }; x.words.push(word('pav', 'pav', 'post', 'by')); });
+    expect(read('Mone larito, kor gerat.', T)).toBe('Having been praised by the king, the boy ran.');
+    expect(read('Mon pav larito, kor gerat.', T)).toBe('Having been praised by the king, the boy ran.');
+  });
+});
