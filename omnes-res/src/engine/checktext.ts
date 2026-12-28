@@ -2,8 +2,9 @@
 // positions in the input, as UTF-16 offsets (JavaScript string indices).
 
 import { tokenize, glossText, type FormEntry } from './gloss';
-import { addressesSomebody, checkSentence, isThing, settlePronouns, type CheckResult, type IssueKind, type SentenceIssue } from './syntax';
+import { checkSentence, settleReading, type CheckResult, type IssueKind, type SentenceIssue } from './syntax';
 import { englishToConlang, leftOutWords, renderWith, settleWithEnglish, type SubjectSaid } from './translate';
+import { saidAround, tells } from './context';
 import { primaryGloss, sentenceContext } from './morphology';
 import { apostropheLetter } from './orthography';
 import type { ID, LanguageDoc } from './types';
@@ -158,7 +159,7 @@ function keep<T>(lang: LanguageDoc, key: string, f: () => T): T {
   // the ones used last stay
   m.delete(key);
   m.set(key, v);
-  if (!had && m.size > 600) m.delete(m.keys().next().value!);
+  if (!had && m.size > 900) m.delete(m.keys().next().value!);
   return v;
 }
 
@@ -183,20 +184,32 @@ export function checkPassage(lang: LanguageDoc, body: string, translation: strin
   const cs = sentenceSpans(body);
   const es = sentenceSpans(translation);
   const paired = cs.length === es.length;
-  let before: { key: string; result: CheckResult; end: number; subject?: SubjectSaid; prev?: { key: string; result: CheckResult } } | undefined;
-  // somebody has been spoken to in this paragraph
-  let addressed = false;
-  return cs.map((c, i) => {
+  const reads = cs.map((c, i) => {
     const english = paired ? es[i] : undefined;
     const own = picks[c.text];
     const key = JSON.stringify([c.text, english?.text ?? null, own ?? null]);
-    const read = keep(lang, 'c' + key, () => checkSentence(lang, c.text, english ? settleWithEnglish(lang, c.text, english.text, own) : own));
+    const choices = () => (english ? settleWithEnglish(lang, c.text, english.text, own) : own);
+    const alone = keep(lang, 'c' + key, () => checkSentence(lang, c.text, choices()));
     // a new line is a new paragraph: nothing carries over
-    const prev = before && !body.slice(before.end, c.start).includes('\n') ? before : undefined;
-    if (prev) { addressed ||= addressesSomebody(lang, prev.result); } else addressed = false;
-    const result = english || !prev ? read : keep(lang, `p${key}\n${addressed}\n${prev.key}`, () => settlePronouns(lang, read, { addressed, thing: prev.result.tokens.some((t) => isThing(lang, t)) }, own));
-    const { text: rendered, subject } = keep(lang, `r${key}\n${addressed}\n${prev?.key ?? ''}\n${prev?.prev?.key ?? ''}\n${JSON.stringify(prev?.subject ?? null)}`, () => renderWith(lang, result, prev && { ...prev.result, before: prev.prev?.result, subject: prev.subject ?? null }));
-    before = { key, subject, result, end: c.end, prev: prev && { key: prev.key, result: prev.result } };
+    return { c, english, own, key, alone, starts: i === 0 || body.slice(cs[i - 1].end, c.start).includes('\n') };
+  });
+  // what each sentence tells the others: first by itself, then as the paragraph read it
+  const told = reads.map((x) => tells(lang, x.alone));
+  let before: { key: string; result: CheckResult; subject?: SubjectSaid; prev?: { key: string; result: CheckResult } } | undefined;
+  let first = 0;
+  return reads.map(({ c, english, own, key, alone, starts }, i) => {
+    if (starts) { before = undefined; first = i; }
+    const prev = before;
+    let end = i + 1;
+    while (end < reads.length && end <= i + 2 && !reads[end].starts) end++;
+    // (its own English settles a sentence already)
+    const said = english || end - first < 2 ? undefined : saidAround(alone, told.slice(first, i), told.slice(i + 1, end));
+    const around = JSON.stringify(said ?? null);
+    const result = !said ? alone : keep(lang, `p${key}\n${around}`, () => settleReading(lang, c.text, alone, own ?? {}, said));
+    if (result !== alone) told[i] = tells(lang, result);
+    const here = `${key}\n${around}`;
+    const { text: rendered, subject } = keep(lang, `r${here}\n${prev?.key ?? ''}\n${prev?.prev?.key ?? ''}\n${JSON.stringify(prev?.subject ?? null)}`, () => renderWith(lang, result, prev && { ...prev.result, before: prev.prev?.result, subject: prev.subject ?? null }));
+    before = { key: here, subject, result, prev: prev && { key: prev.key, result: prev.result } };
     return { ...c, conlang: c.text, english, result, rendered, leftOut: leftOutWords(lang, result, rendered).map((k) => result.tokens[k].text) };
   });
 }

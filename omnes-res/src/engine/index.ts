@@ -11,6 +11,7 @@ export * from './script';
 export * from './diachronic';
 export * from './defaults';
 export * from './syntax';
+export * from './context';
 export * from './english';
 export * from './corpus';
 export * from './vocab';

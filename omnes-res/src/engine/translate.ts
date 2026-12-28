@@ -13,7 +13,7 @@ import { PAST, PAST_PARTICIPLE, PLURALS, englishParticiple, participleWording } 
 import { englishIng, englishPast, englishPastParticiple, englishPlural, englishThird, IRREGULAR_VERBS, pastIsBase } from './englishforms';
 import { bundleLabel, effectiveLemma, fixedValues, inflect, participleDef, sentenceContext, posBundles, posCategories, primaryGloss } from './morphology';
 import { adverbDegree, englishAdverb } from './morphology';
-import { checkSentence, STANDS_FOR, numberPerson, existentialMode, bareWould, bareWouldHave, bundleWants, completeBundle, infinitiveNot, hortativeForm, isArticle, linkingOf, passiveAgent, unrealForms, absoluteCase, deponentIn, isCopula, pronounPos, buildClause, coordinates, onlyAlso, helperParticiples, ASKS_THAT, SAYS, TAKES_INF, isMotion, resolveSyntax, wordKind, governedCases, type CheckedToken, type CheckResult, takesQuestion, type ClauseSpec, type InfinitiveSpec, type PhraseSpec, type ResolvedSyntax, type SentenceIssue } from './syntax';
+import { checkSentence, FEARS, STANDS_FOR, numberPerson, existentialMode, bareWould, bareWouldHave, bundleWants, completeBundle, infinitiveNot, hortativeForm, isArticle, linkingOf, passiveAgent, unrealForms, absoluteCase, deponentIn, isCopula, pronounPos, buildClause, coordinates, onlyAlso, helperParticiples, ASKS_THAT, SAYS, TAKES_INF, isMotion, resolveSyntax, wordKind, governedCases, type CheckedToken, type CheckResult, takesQuestion, type ClauseSpec, type InfinitiveSpec, type PhraseSpec, type ResolvedSyntax, type SentenceIssue } from './syntax';
 import { fits } from './meanings';
 import { spell } from './orthography';
 import { caseMayMean, casePreps, genderOf, valueMeans, valueMeansAll } from './casemeaning';
@@ -340,6 +340,8 @@ function hadToAlike(lang: LanguageDoc, w: Word, b: Bundle, f: VerbFeatures): boo
 }
 const needGloss = (f: VerbFeatures) => (f.mood === 'conditional' || (f.mood === 'subjunctive' && f.tense === 'past') ? 'should' : 'must');
 
+/** a word for "so that … not", which after a verb of fearing is "that" */
+const LEST = /^(so that not|lest|that not|in order that not)$/i;
 const FREQ_ADV = new Set(['never', 'always', 'often', 'sometimes', 'usually', 'already', 'still', 'just', 'seldom', 'rarely', 'ever', 'also', 'then', 'soon', 'almost', 'even']);
 
 const OBJ_PRONOUN: Record<string, string> = { i: 'me', we: 'us', he: 'him', she: 'her', they: 'them', who: 'whom' };
@@ -429,7 +431,7 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
       }
     }
     // (past the words describing it, "et bonus puer et puella", and its owners)
-    const partOf = (k: number, n: number): boolean => r.links.some((l) => l.from === k && (l.type === 'modifier' || l.type === 'possessor') && (l.to === n || (l.type === 'possessor' && l.to !== k && partOf(l.to, n))));
+    const partOf = (k: number, n: number): boolean => r.links.some((l) => l.from === k && (l.type === 'modifier' || l.type === 'possessor' || (l.type === 'adposition' && l.from < n)) && (l.to === n || (l.type === 'possessor' && l.to !== k && partOf(l.to, n))));
     let before = lo - 1;
     while (partOf(before, lo)) before--;
     // in a list of three ("kor ato mater ato pater"), only its first pair opens it, and nothing closes a pair mid-list
@@ -615,6 +617,8 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
     return (pf.person ?? 3) === (f.person ?? 3) && !!pf.plural === !!f.plural && (f.person ?? 3) === 3;
   };
   const asPredicate = new Set<number>();
+  // "nihil boni" (nothing good): in the owner's case beside a noun that isn't, a describing word is never what's said of it
+  const otherCase = (a: number, n: number) => { const m = Object.entries(syn.roleMarking.possessor ?? {}); const owns = (k: number) => m.every(([c, x]) => toks[k].bundle?.[c] === x); return m.length > 0 && owns(a) && !owns(n); };
   for (const l of r.links.filter((x) => x.type === 'subject')) {
     const vw = wordAt(l.to);
     // ("became good", "seems tall": with nothing else said of the subject, the word for how it is)
@@ -635,7 +639,9 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
       const attributive = beFirst && (syn.adjective === 'after' ? m.from === l.from + 1 : m.from === l.from - 1);
       // "Kores omnos bonos rint" (all the boys are good): how many isn't what's said of them
       const howMany = !!mw && /^(all|every|each)$/i.test(cleanGloss(primaryGloss(mw))) && r.links.some((x) => x !== m && x.to === l.from && x.type === 'modifier' && toks[x.from].kind === 'adjective' && !isPronoun(wordAt(x.from)) && !isArticle(syn, wordAt(x.from)) && !/^(all|every|each)$/i.test(cleanGloss(primaryGloss(wordAt(x.from)!))));
-      if (mw && !mw.participleOf && !isPronoun(mw) && !isArticle(syn, mw) && !attributive && !howMany) asPredicate.add(m.from);
+      // "Omnis vis in animo est" (all the force is in the mind): nor before its noun, with something else said of it
+      const allOf = !!mw && /^(all|every|each)$/i.test(cleanGloss(primaryGloss(mw))) && m.from < l.from && l.from < l.to && toks.some((x, k) => k > l.from && x.role === 'adposition');
+      if (mw && !mw.participleOf && !isPronoun(mw) && !isArticle(syn, mw) && !attributive && !howMany && !allOf && !otherCase(m.from, l.from)) asPredicate.add(m.from);
     }
   }
   // "Rex me meliorem facit" (makes me better), "Mon korm bonom makt" (makes the boy good): with a verb of making and a
@@ -644,7 +650,7 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
   for (const l of r.links.filter((x) => x.type === 'object' && !x.shared)) {
     const vw = wordAt(l.to), ow = wordAt(l.from);
     if (!vw || !ow || !/^(to )?(make|render|consider|deem|declare)$/i.test(primaryGloss(vw).trim()) || !(isPronoun(ow) || ow.kinds?.includes('person')) || r.links.some((x) => x.to === l.to && x.type === 'complement')) continue;
-    const a = r.links.filter((x) => x.to === l.from && x.type === 'modifier' && !isPronoun(wordAt(x.from)) && !isArticle(syn, wordAt(x.from)) && !wordAt(x.from)?.participleOf && !/^(all|every|each|no|some|any|many|few|other|another|one|two|three|first|second|third|last|whole)$/i.test(primaryGloss(wordAt(x.from)!)));
+    const a = r.links.filter((x) => x.to === l.from && x.type === 'modifier' && !isPronoun(wordAt(x.from)) && !isArticle(syn, wordAt(x.from)) && !wordAt(x.from)?.participleOf && !otherCase(x.from, l.from) && !/^(all|every|each|no|some|any|many|few|other|another|one|two|three|first|second|third|last|whole)$/i.test(primaryGloss(wordAt(x.from)!)));
     if (a.length === 1) { objPredicate.set(l.from, a[0].from); asPredicate.add(a[0].from); }
   }
   // "Galyu rin omna divoru" (all Gaul is divided): with "to be" and no other predicate, a passive participle parted from its
@@ -811,6 +817,8 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
       const qb = w.special === 'question' ? (personOrThing(i) ?? base) : base;
       let s = saidPronoun(i, asObject) ?? (w.special ? (asObject && qb === 'who' ? 'whom' : asObject ? (OBJ_PRONOUN[qb.toLowerCase()] ?? qb) : qb) : pronounWord(i, asObject));
       for (const l of linksTo(i, 'modifier')) if (wordAt(l.from)?.participleOf && r.clauses.some((c) => c.phrase?.includes(l.from))) fronted.push(ptcpSaid(l.from).said);
+      // "nihil boni" (nothing good)
+      for (const l of linksTo(i, 'modifier')) if (l.from === i + 1 && otherCase(l.from, i) && toks[l.from].kind === 'adjective' && /^(nothing|something|anything|what|whatever)$/i.test(s)) { used.add(l.from); s += ' ' + adjText(l.from); }
       for (const k of relClausesOf(i)) s += ' ' + clause(k, true);
       for (const l of linksTo(i, 'and')) s += ` ${joinOf(i, l.from).word} ` + np(l.from, asObject);
       const o = linksTo(i, 'and')[0];
@@ -884,6 +892,8 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
     // "the things belonging to others": a describing word said in several English words ("-ing …", "of …") follows the noun
     const longMods = mods.filter((m) => !pronMods.includes(m) && /^\w+ing (to|of|with|from|for|in)\b/.test(m) && !after.some((a) => a === m || a.startsWith(m + ' ')));
     after.unshift(...longMods);
+    // "nothing good", where the language's "nothing" is a noun
+    if (/^(nothing|something|anything)$/i.test(base)) after.unshift(...mods.filter((m) => !longMods.includes(m) && !pronMods.includes(m)));
     // "every girl", "no boy", "some girls": in the place of "the"
     const few = mods.filter((m) => /^(every|each|no|some|any|many|several|another)$/i.test(m) && !pronMods.includes(m));
     // "omnis puella" (every girl): "all" with one person or animal
@@ -1308,7 +1318,10 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
     const negTok = nots.find((k) => cl.toks.includes(k) && !infNots.has(k));
     const negative = negTok !== undefined;
     if (negTok !== undefined) used.add(negTok);
-    const vp = englishVerb(v ? primaryGloss(v) : `[${vt.text}]`, { ...f, negative, question: mainQuestion, subordinate: !!cl.kind || (cl.joiner !== undefined && !coordinates(wordAt(cl.joiner)!)) }, v);
+    // "fears that the boy may come", not "fears, so that not the boy comes"
+    const fv = ci > 0 && !cl.kind ? r.clauses[ci - 1]?.toks.find((k) => toks[k].role === 'verb') : undefined;
+    const fears = fv !== undefined && !!wordAt(fv) && FEARS.test(cleanGloss(primaryGloss(wordAt(fv)!))) && cl.joiner !== undefined && LEST.test(cleanGloss(toks[cl.joiner].gloss ?? ''));
+    const vp = englishVerb(v ? primaryGloss(v) : `[${vt.text}]`, { ...f, negative, question: mainQuestion, subordinate: !fears && (!!cl.kind || (cl.joiner !== undefined && !coordinates(wordAt(cl.joiner)!))) }, v);
     // "would run and sing": the second verb of one subject doesn't say "would" again
     if (!subject && vp.words[0] === 'would' && !negative && cl.joiner !== undefined && cleanGloss(primaryGloss(wordAt(cl.joiner)!)).toLowerCase() === 'and' && saidWould.has(ci - 1)) vp.words = vp.words.slice(1);
     if (vp.words[0] === 'would' || (!subject && saidWould.has(ci - 1) && f.mood === 'conditional')) saidWould.add(ci);
@@ -1545,7 +1558,12 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
       const n = r.links.find((l) => l.to === i && l.type === 'adposition');
       // "to the house and to the river"
       const joinedTo = linkFrom(i, 'and');
-      if (n && !used.has(n.from)) tail.push(`${joinedTo ? `${joinOf(i, joinedTo.to).word} ` : ''}${pp(n.from, adpositionText(i, f.voice === 'passive'))}`);
+      // "ato tire ti ato kore ti": both with the girl and with the boy
+      const second = joinedTo ? undefined : r.links.find((l) => l.to === i && l.type === 'and' && toks[l.from].role === 'adposition');
+      const opened = second && joinOf(second.from, i);
+      const open = opened?.open && opened.openTok !== undefined && opened.openTok < i ? opened : undefined;
+      if (open) used.add(open.openTok!);
+      if (n && !used.has(n.from)) tail.push(`${joinedTo ? `${joinOf(i, joinedTo.to).word} ` : open ? `${open.open} ` : ''}${pp(n.from, adpositionText(i, f.voice === 'passive'))}`);
       // "under the wall and in the house", the second in a case alone
       for (const l of r.links) if (l.to === i && l.type === 'and' && toks[l.from].role !== 'adposition' && !used.has(l.from)) tail.push(`${joinOf(i, l.from).word} ${obliqueText({ from: l.from, type: r.links.find((x) => x.from === l.from && x.type !== 'and')?.type ?? 'oblique' }, f.voice === 'passive')}`);
     }
@@ -1644,7 +1662,7 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
     if (qWord) core = [qWord, ...core.filter((x) => x !== qWord)];
     // "asks that I write", not "asks, so that I write"
     const pv0 = r.clauses[ci - 1]?.toks.find((k) => toks[k].role === 'verb');
-    const that = (g: string) => (/^(so|in order) that$/i.test(g) && pv0 !== undefined && ASKS_THAT.test(cleanGloss(primaryGloss(wordAt(pv0)!))) ? 'that' : g);
+    const that = (g: string) => (/^(so|in order) that$/i.test(g) && pv0 !== undefined && ASKS_THAT.test(cleanGloss(primaryGloss(wordAt(pv0)!))) ? 'that' : fears && LEST.test(g) ? 'that' : g);
     const j = [cl.lead, cl.joiner].filter((k) => k !== undefined).map((k) => that(cleanGloss(toks[k!].gloss))).join(' ');
     // "Virtutis enim laus …" (for the praise …): a joining word that isn't one of the clause-joiners, said first
     const linkWord = !j ? cl.toks.find((k) => !used.has(k) && k !== cl.joiner && wordAt(k) && !coordinates(wordAt(k)!) && /conj/i.test(lang.grammar.partsOfSpeech.find((p) => p.id === wordAt(k)!.posId)?.name ?? '') && !r.links.some((l) => l.from === k || l.to === k)) : undefined;
@@ -2448,6 +2466,8 @@ export function readEnglish(lang: LanguageDoc, typed: string, afterVerb = false,
   // "Never had the boy sung": as "the boy had never sung"
   for (let k = 0; k < toks.length; k++) {
     if (!/^(never|seldom|rarely|hardly|scarcely)$/.test(toks[k].text) || !toks[k + 1] || !AUX.has(toks[k + 1].text) || toks[k + 1].text === 'not' || toks[k + 1].text === 'to') continue;
+    // ("I never have a house in the city": the subject is there already)
+    if (k > 0 && !toks[k - 1].punct && !['and', 'but', 'or', 'that'].includes(toks[k - 1].text) && !toks[k - 1].lex.some((l) => l.kind === 'joiner')) continue;
     const e = phraseEnd(k + 2);
     if (e < 0 || !toks[e] || toks[e].punct) continue;
     // ("never did the boy sing" is "the boy never sang")
@@ -2551,6 +2571,20 @@ export function readEnglish(lang: LanguageDoc, typed: string, afterVerb = false,
         e++;
       }
       if (!verbAt(e)) continue;
+      // "In the forest the boy began to sing", "… but with a storm it could fall": a phrase said first, not "the forest that
+      // the boy …" (but "in the house the boy loves", with nothing after a verb that needs an object)
+      let ph = k - 2;
+      while (ph >= 0 && !toks[ph].punct && !PREPS.includes(toks[ph].text) && describes(toks[ph])) ph--;
+      if (toks[ph] && PREPS.includes(toks[ph].text) && (ph === 0 || toks[ph - 1].punct || ['and', 'but', 'or'].includes(toks[ph - 1].text) || toks[ph - 1].lex.some((l) => l.kind === 'joiner'))) {
+        let v1 = e;
+        while (AUX.has(toks[v1]?.text ?? '') && isVerbLex(toks[v1 + 1])) v1++;
+        const w1 = ptcpCtx.byId.get(toks[v1].lex.find((l) => l.kind === 'verb')?.wordId ?? '');
+        // ("in the house the boy loves the girl sang": what follows has its own verb)
+        const e1 = phraseEnd(v1 + 1);
+        const another = (x: number) => !!toks[x] && toks[x].text !== 'to' && verbAt(x) && toks[x].lex.some((l) => l.kind === 'verb' && l.form !== 'base');
+        const bare = w1?.valency === 'transitive' && (!toks[v1 + 1] || toks[v1 + 1].punct || another(v1 + 1) || (e1 > 0 && another(e1)));
+        if (!bare) continue;
+      }
       let from = k - 1;
       while (from > 0 && !toks[from - 1].punct && !(['and', 'but', 'or'].includes(toks[from - 1].text) && verbAt(from - 2))) from--;
       const before = toks.slice(from, k - 1);
@@ -2731,6 +2765,11 @@ export function readEnglish(lang: LanguageDoc, typed: string, afterVerb = false,
     // "for three years", "since that day": a word that can also be a preposition is one when no verb follows it
     if (['for', 'since', 'before', 'after', 'until'].includes(toks[i].text) && PREPS.includes(toks[i].text)) {
       let k = i + 1;
+      // "For many days the boy ran": a length of time, then who does it
+      while (toks[k] && !toks[k].punct && describes(toks[k]) && !isNounLex(toks[k])) k++;
+      const nx = toks[k + 1];
+      if (toks[i].text === 'for' && isTimeNoun(toks[k]) && nx && !nx.punct && !AUX.has(nx.text) && (DET.has(nx.text) || !!PRON[nx.text] || isNounLex(nx)) && !verbAt(k + 1)) return null;
+      k = i + 1;
       while (k < toks.length && !toks[k].punct && !toks[k].lex.some((l) => l.kind === 'verb' && l.form !== 'ing') && !AUX.has(toks[k].text)) k++;
       if (k >= toks.length || toks[k].punct) return null;
     }
@@ -2740,6 +2779,7 @@ export function readEnglish(lang: LanguageDoc, typed: string, afterVerb = false,
     }
     return null;
   };
+  const isTimeNoun = (x: Tok | undefined) => !!x?.lex.some((l) => l.kind === 'noun' && (ptcpCtx.byId.get(l.wordId!)?.kinds?.includes('time') || /^(moment|hour|day|night|week|month|season|year|century|age)$/i.test(cleanGloss(primaryGloss(ptcpCtx.byId.get(l.wordId!)!)))));
   const nounish2 = (x: Tok | undefined) => !!x && !x.punct && (DET.has(x.text) || !!PRON[x.text] || x.lex.some((l) => l.kind === 'noun' || l.kind === 'adj'));
   /** Whether "the girl to the forest", "the girl the man" stands here to its end: a noun, then what answers to a phrase of the
    * clause before (the same preposition, or an object), and no verb. */
@@ -3471,7 +3511,10 @@ export function readEnglish(lang: LanguageDoc, typed: string, afterVerb = false,
       if (nouns.length && !nounBefore && nx && isNounLex(nx) && !isVerbLex(nx) && !verbs.length && !PRON[nx.text] && !DET.has(nx.text) && !REL.includes(nx.text) && [t, nx].every((x) => x.lex.some((l) => l.kind === 'noun' && !pronSet.has(ptcpCtx.byId.get(l.wordId!)?.posId ?? ''))) && !(verbSeen && vw && (vw.valency === 'ditransitive' || linkingOf(vw) === 'object'))) {
         const isName = (l: Lex[]) => l.some((x) => x.kind === 'noun' && /^[A-Z]/.test(primaryGloss(ptcpCtx.byId.get(x.wordId!)!)));
         const name = isName(t.lex) || isName(nx.lex);
-        if (name || !nouns.every((x) => x.plural)) {
+        // "When she ran through the door Anna sang": the name starts the main clause, where its own verb follows and the
+        // clause before it, with a verb already, is one of "when", "if", "because"
+        const opens = verbSeen && !isName(t.lex) && isName(nx.lex) && verbAt(i + 2) && !!cur.joiner && !['and', 'but', 'or'].includes(cur.joiner) && nouns.some((x) => !ptcpCtx.byId.get(x.wordId!)?.kinds?.includes('person'));
+        if (!opens && (name || !nouns.every((x) => x.plural))) {
           nounBefore = { n: { wordIds: [...new Set(nouns.map((x) => x.wordId!))], text: t.text, plural: false, rel: 'of' }, name };
           continue;
         }
@@ -3538,7 +3581,11 @@ export function readEnglish(lang: LanguageDoc, typed: string, afterVerb = false,
       if (advs[0].comparative || advs[0].superlative) cur.adverbDegree = { ...cur.adverbDegree, [advs[0].wordId!]: advs[0].comparative ? 'comparative' : 'superlative' };
       continue;
     }
-    if (!t.lex.length && !AUX.has(w)) cur.unknown.push(w);
+    if (!t.lex.length && !AUX.has(w)) {
+      cur.unknown.push(w);
+      // "through the gate Anna sang", with no word for "gate": its "through" isn't Anna's
+      if (prep && DET.has(toks[i - 1]?.text ?? '') && !DET.has(w) && toks[i + 1] && (DET.has(toks[i + 1].text) || !!PRON[toks[i + 1].text] || (isNounLex(toks[i + 1]) && verbAt(i + 2)))) { prep = undefined; det = ''; detAdjs = []; }
+    }
   }
   flush();
   if (saidOther.length && clauses[0]) clauses[0].said = [...(clauses[0].said ?? []), ...saidOther];
@@ -4216,7 +4263,7 @@ function englishToConlangPlain(lang: LanguageDoc, english: string, opts: BuildOp
     k += oneCan(ec, E.slice(k + 1));
     const next = E[k + 1];
     // "sees the girl run": a verb of seeing or making takes the object and an infinitive, as "say" does with "that"
-    const seeMakeV = !!vw && !vw.complement && vw.meanings.some((m) => /^(to )?(see|hear|watch|feel|notice|make|let|observe)$/i.test(m.gloss.trim())) && !!next?.verb?.text && !/\b(is|are|was|were|has|had|have|will|\w+s|\w+ed)$/.test(next.verb.text);
+    const seeMakeV = !!vw && !vw.complement && vw.meanings.some((m) => /^(to )?(see|hear|watch|feel|notice|make|let|observe)$/i.test(m.gloss.trim())) && !!next?.verb?.text && next.verb.features.tense !== 'past' && !/\b(is|are|was|were|has|had|have|will|\w+s|\w+ed)$/.test(next.verb.text);
     if (next && next.joiner === 'that' && (vw?.complement?.type === 'accInf' || seeMakeV) && next.verb?.wordIds.length) {
       const embed = (x: EnglishClauseReading) => {
         addRelatives(x);

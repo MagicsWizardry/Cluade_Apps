@@ -134,8 +134,12 @@ Quick probes: write a throwaway `src/engine/zz.test.ts` that builds a fixture, c
 - **Several meanings of one value** (`CategoryValue.english`: `prep` "to; for", `also`): `casePreps` / `valueMeansAll` list them, `englishSenses` says
   what a token can mean here, and `settleWithEnglish` / `settleSenses` pick by the English beside it. A pick is `choices[−(token + 1)] = reading + 1000 × meaning`
   (`CheckedToken.sense`). The same number also picks "needs to" for `needsAsMust`, and "the girl in the house" (`placeOf`), which come after the author's own meanings.
-- **"es" = me / you / it** (`settlePronouns`): only when the readings tie; `checkPassage` carries `addressed` through a paragraph and `thing` from the sentence before. With no English
-  beside it, the default is "you", or "me" when the verb's ending already says "you" ("Es es pu"). Gender never decides between "me" and "you".
+- **Choosing by context** (context.ts): `checkSentenceWith` keeps each clause's close readings in `CheckResult.near` (up to 8 shapes, at most one warning worse than the best).
+  `checkPassage` reads each sentence alone, collects what it `tells` (who says "I", who is spoken to, things and people named; inside and outside quotation marks apart), and `chooseReadings` settles it by
+  the whole paragraph before and two sentences after. A new line starts fresh. Points stay under one warning, so worse grammar never wins; with nothing to go by the grammar's own choice stays. A pick, then the
+  English beside the text, come first. Another shape of a clause is read again with `wanted`; another form of a word is only swapped (`withForm`).
+- **"es" = me / you / it** (`personFits`): "you" once somebody was spoken to; else "it" when a neuter thing was just named; else "me" when somebody says "I"; else "you". Never the one the verb already
+  says does it: a command alone is about "me". "Kor torat. Es lart." is "He praises you": "it" needs something it can be. Gender never decides between "me" and "you".
 - **Speech** (`joinSpeech` in checktext.ts): sentences inside marks are joined to their narration when it is attached (a comma before the last mark, or a small letter after it).
   In the checker each sentence of the quotation is a clause with `end`.
 - **No noun** (`headless`, `standsAlone`, `looseInf`): "who comes is good", "omnia bona sunt", "to sing is good". An adjective takes the role its case gives it only when nothing else has it.
@@ -169,7 +173,7 @@ helper per verb, tags (incl. "Don't use when translating"). Phonology: start-of-
 
 ## Testing
 
-- `src/engine/*.test.ts`: `round12`…`round24` are per version; fixtures: `telesbig.fixture.ts` (the next one with more words), `teleslive.fixture.ts` (a Teles-like
+- `src/engine/*.test.ts`: `round12`…`round25` are per version; fixtures: `telesbig.fixture.ts` (the next one with more words), `teleslive.fixture.ts` (a Teles-like
   conlang: kor boy, mater mother, pater father, dom house, ato and, case endings -m / -p), `latin.fixture.ts`,
   `reallangs.fixture.ts` (`latin`, `latinCases`, `russian`, `welsh`, `english`, `englishDo`, `german`).
 - On every change: run the whole suite, and probe the same sentence in the Teles-like fixture **and** a real
@@ -181,6 +185,9 @@ helper per verb, tags (incl. "Don't use when translating"). Phonology: start-of-
 
 ## Known still wrong (by pattern)
 
+- Context isn't used when building from English, nor to choose between two nouns or two dictionary words. In a quotation, a new speaker in the same paragraph is taken for the one before.
+- "Inprudens dissentiam" (a describing word for the "I" in the verb) is marked as having no noun.
+- "Puer cum puella et cum rege venit", with "cum" also "when", reads the second as "when".
 - "Milites currere" (an infinitive telling a past event) reads "the soldiers to run": as a past it would hide a forgotten verb ("the boy ... to run").
 - "Can run and sing" inside "who ..." or "says that ..." is built with "can" twice (`oneCan`); with one "can" the checker reads it with the nearest verb only.
 - "Dixit illi" is "said to him" only as the one said or given to; "illum videt" stays "sees that".
