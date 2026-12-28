@@ -150,6 +150,17 @@ Quick probes: write a throwaway `src/engine/zz.test.ts` that builds a fixture, c
 - **Alone** (`Tok.alone`, `Tok.of`): "this one", "many ran" and "him who runs" are marked before reading: the first two stand alone in the right gender, the last is "who" with the pronoun's gender and number.
 - **An infinitive that is a verb of motion takes no infinitive of its own** ("says that the girl runs through the house", with "through" written like "to be"): not "runs to be a house".
 - **"By" or "with" beside a passive participle** (`ptcpSaid`): a person or animal in the instrument's case is who did it, a thing is as the case says.
+- **A clause after a verb of its own kind** : `isSure` / `sureThat` ("is sure that", "it is true that": as after "say"), `knowsWhat` and `asksHow` (a question word inside: `EnglishClauseReading.askAdv`, `howTok`),
+  `takesToDo` / `wayTo` ("a way to open the door"), `asksTo` ("asked the girl to run", also where "ask" is set to take a question).
+- **"After helping the girl"** (`isIng`, `ABS_JOIN`): the -ing noun with the language's own word for "after"; a full clause ("after he helped") only where that word just joins clauses.
+- **What is said of him** (`saidOfBe`, `besideNoun`, `placed`): with a place in the clause, the word right before "to be" is said of the subject ("domeb bono rit"); the other order is "the good man". `besideNoun` offers the other reading as a pick.
+- **"Mon bono, tir maga."** (`twoHalves`): "the king is good, the girl great" only when the whole sentence is exactly two such halves with no verb. One half or three stay as they were; the other reading is a pick.
+- **"Both", "most", "few" and numbers alone** (`bothAt`, `mostWord`, `counts`): own word first; "both" else "two" (and listed); "most" else the superlative of "many", else listed.
+- **"Than"** (`thanJoins`, `thanClause`, `thanLater`, `thanWords`): the word for "than" also starts a clause with a full verb ("bigger than I thought"); a language that compares by case alone lists the clause. "Nothing other than the house" (`otherOf`) hangs "other" on the word that stands alone.
+- **"He who runs is good, he who sings is great"** (`againWho`): the second relative word starts a new sentence half only after a comma, when the same word starts the sentence and two verbs of its own follow.
+- **"In the night", "at night"** (`inCase`): the case for "in the house", where no word says "in"; "on that day", "every night" stay in the instrument's case.
+- **"The others and the girl"** (`asNoun`, `subjNoun`): a word like "other" or "many" in the subject's or object's case is half of a pair.
+- **"In" with a describing word alone beside "to be"** (`pp`): "Puer in tuto est" reads "is safe".
 - **Nothing vanishes** (end of `englishToConlangPlain`): "who", "not", "no", "must", "had to", "would" are little words English needs, so they have checks of their own; add one for any new word that can get lost.
 - **Speech** (`joinSpeech` in checktext.ts): sentences inside marks are joined to their narration when it is attached (a comma before the last mark, or a small letter after it).
   In the checker each sentence of the quotation is a clause with `end`.
@@ -184,7 +195,7 @@ helper per verb, tags (incl. "Don't use when translating"). Phonology: start-of-
 
 ## Testing
 
-- `src/engine/*.test.ts`: `round12`…`round26` are per version; fixtures: `telesbig.fixture.ts` (the next one with more words), `teleslive.fixture.ts` (a Teles-like
+- `src/engine/*.test.ts`: `round12`…`round27` are per version; fixtures: `telesbig.fixture.ts` (the next one with more words), `teleslive.fixture.ts` (a Teles-like
   conlang: kor boy, mater mother, pater father, dom house, ato and, case endings -m / -p), `latin.fixture.ts`,
   `reallangs.fixture.ts` (`latin`, `latinCases`, `russian`, `welsh`, `english`, `englishDo`, `german`).
 - On every change: run the whole suite, and probe the same sentence in the Teles-like fixture **and** a real
@@ -216,6 +227,10 @@ helper per verb, tags (incl. "Don't use when translating"). Phonology: start-of-
 - "The boy who would run sang" is built, but reads back "who was running" (see `bareWould` above).
 - German: "Die Kinder schläft" is only a warning (a dative reading competes); an article's or pronoun's
   adjective ending must be set by hand on each word.
+- "Saw the boy running" reads "saw the running boy", and "stood silent" / "left tired" read "the silent boy stood": the same words, so nothing tells them apart. "Knows how to run" reads "knows to run how".
+- "Might he have been" lists "have". "But" for "only" is listed when the language has no word for "only".
+- "The house where the boy ran" lists "where"; "waited for the girl to come" isn't built; "Do what the king said!" reads back only "Do!".
+- "The boy is like the good king" beside an adjective reads "as good as" (`likeNoun`): the same words.
 - Long Latin (Caesar, Cicero): about 1 in 4 sentences fully right. Main patterns: hyperbaton (adjective far
   from its noun), connecting relatives ("Cuius legationis…"), ellipsis, "quo"/"quae" forms, gerundive + "ad"
   links.

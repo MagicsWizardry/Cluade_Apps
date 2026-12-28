@@ -156,7 +156,7 @@ describe('1.18.0', () => {
     both('What the girl has is good.', 'Werusae tir habt, bon rit.');
     both('The boy knows who the king is.', 'Kor openo mon rit savt.');
     both('The girl is better than him.', 'Tir bonashi is kwam rit.');
-    both('The girl is as good as him.', 'Tir is qua bona rit.', 'The girl is good like him.');
+    both('The girl is as good as him.', 'Tir is qua bona rit.', 'The girl is as good as him.');
   });
 
   it('7. adverbs made from adjectives by an ending', () => {
