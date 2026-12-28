@@ -77,7 +77,7 @@ describe('1.21.0: English built and read back', () => {
     ['Neither you nor the boy runs.', 'Leste es leste kor gert.', 'Neither you nor the boy runs.', []],
     ['Neither I nor the girls run.', 'Leste e leste tires gernt.', 'Neither I nor the girls run.', []],
     ['The girl runs through the river, through the forest and to the house.', 'Tir rivm rire, zanm rire ato domm stu gert.', 'The girl runs through the river, through the forest and to the house.', []],
-    ['The boy had to be good.', 'Kor bono riet.', 'The boy was good.', ['had to']],
+    ['The boy had to be good.', 'Kor rire bono vostat.', 'The boy had to be good.', []],
     ['But why would they?', 'Fer isn wai?', 'They why?', ['would']],
   ] as [string, string, string, string[]][])('%s', (e, text, back, missing) => expect(built(L, e)).toEqual([text, back, missing]));
   it.each([
@@ -110,7 +110,7 @@ describe('1.21.0: English built and read back', () => {
     expect(built(T, 'The boy is aware of the king.')[2]).toContain('aware');
   });
   it('lists the little words nothing says', () => {
-    for (const [e, w] of [['The boy ought to run.', 'ought'], ['They could.', 'could'], ['No, he came.', 'no'], ['The boy had to be good.', 'had to']]) expect(built(L, e)[2]).toContain(w);
+    for (const [e, w] of [['The boy ought to run.', 'ought'], ['No, he came.', 'no']]) expect(built(L, e)[2]).toContain(w);
   });
 });
 

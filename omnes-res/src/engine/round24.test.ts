@@ -75,7 +75,7 @@ describe('1.19.0', () => {
     both('The boy should have run.', 'Kor gerre vostavit.');
     both('The girl should have been praised.', 'Tir larreur vostavit.');
     both('The boy must have run.', 'Kor gerare vostt.');
-    both('The boy might have run.', 'Kor gerit.', 'The boy may run.', T, ['have']);
+    both('The boy might have run.', 'Kor gerre taravit.', 'The boy could have run.', T);
   });
 
   it('a tense the language has no form for is listed', () => {

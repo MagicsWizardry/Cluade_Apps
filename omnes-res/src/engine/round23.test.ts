@@ -103,7 +103,7 @@ describe('1.18.0', () => {
     both('To praise the girl is good.', 'Tirm larre bon rit.');
     both('A good house.', 'Dom bona.', 'The good house.');
     expect(englishToConlang(T, 'An old house.')).toMatchObject({ text: 'Dom.', missing: ['old'] });
-    both('The boy did not.', 'Kor le.', 'The boy does not.');
+    both('The boy did not.', 'Kor fakat le.', 'The boy did not do.');
     both('To the house.', 'Domm stu.');
     // a noun with no word isn't "the good man", and "that" with a verb is the relative word
     expect(englishToConlang(T, 'The good zorp sees the boy.').readBack).not.toContain('good man');
