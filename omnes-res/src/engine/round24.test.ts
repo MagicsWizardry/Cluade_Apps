@@ -158,4 +158,87 @@ describe('1.19.0', () => {
     reads('Puer et venit et cantat et pugnat.', 'The boy comes and sings and fights.', La);
     reads('Rex librum dat ei.', 'The king gives the book to him.', La);
   });
+
+  const T2 = make((L) => {
+    L.words.push(
+      word('skel', 'skel', 'n', 'sword', { classId: 'n1', fixed: { gender: 'm' }, kinds: ['object'] }),
+      word('hab2', 'hab', 'v', 'have', { classId: 'c1', valency: 'transitive' }),
+    );
+  });
+  it('"must have the sword" isn\'t "must have run"', () => {
+    const has = (english: string, end: string, back = english) => {
+      const r = englishToConlang(T2, english);
+      expect([r.text.split(' ').slice(2).join(' '), r.readBack, r.missing]).toEqual([end, back, []]);
+    };
+    has('The boy must have the sword.', 'habre vostt.');
+    has('The boy can have the sword.', 'habre tart.');
+    has('The boy should have the sword.', 'habre vostabit.');
+    has('The boy must have had the sword.', 'habare vostt.');
+    has('The boy should have had the sword.', 'habre vostavit.');
+  });
+
+  it('"to be" like "through", with a subject of its own in the second half', () => {
+    reads('Mon tirm bonam rire ato korm domm stu torre dikat.', 'The king said that the girl was good and the boy came to the house.');
+    reads('Mon korm rivm rire ato domm stu torre dikat.', 'The king said that the boy came through the river and to the house.');
+  });
+
+  it('a "not" before two verbs is for both', () => {
+    both('The boy cannot run and sing.', 'Kor gerre ato kakre tart le.');
+    both('The boy must not run and sing.', 'Kor gerre le ato kakre vostt.');
+    both('The boy does not have to run and sing.', 'Kor gerre ato kakre vostt le.');
+    both('The boy could not have run and sung.', 'Kor gerre ato kakre taravit le.');
+    both('The boy did not run and sing.', 'Kor gerat le, ato kakat le.', 'The boy did not run and did not sing.');
+    both('The boy did not come, run and sing.', 'Kor torat le, gerat le, ato kakat le.', 'The boy did not come, did not run and did not sing.');
+    expect(englishToConlang(T2, 'The boy cannot run or sing.').text).toBe('Kor gerre tart le, kakre tart le.');
+    both('The boy who cannot run is good.', 'Kor, wero gerre tart le, bono rit.');
+    both('The boy who does not run and sing is good.', 'Kor, wero gert le ato kakt le, bono rit.', 'The boy who does not run and does not sing is good.');
+    // as before
+    both('The boy cannot run and can sing.', 'Kor gerre tart le, ato kakre tart.');
+    both('The boy did not run and sang.', 'Kor gerat le, ato kakat.');
+    both('The boy did not run and the girl sang.', 'Kor gerat le, ato tir kakat.');
+    expect(englishToConlang(T2, 'If the boy does not come, run and sing!').readBack).toBe('If the boy does not come, run and sing!');
+  });
+
+  it('"should have run" when the plain pluperfect is written the same', () => {
+    const P = make((L) => {
+      for (const c of L.grammar.classes) for (const sl of c.slots) for (const r of sl.rules) {
+        const when = (r as { when?: Record<string, string[]> }).when;
+        if (when?.mood?.includes('sbj')) when.tense = L.grammar.categories.find((x) => x.id === 'tense')!.values.map((v) => v.id).filter((v) => v !== 'plup');
+      }
+    });
+    reads('Kor gerre vostavt.', 'The boy should have run.', P);
+    reads('Kor gerre vostavt le.', 'The boy should not have run.', P);
+    expect(englishSenses(P, checkSentence(P, 'Kor gerre vostavt.'), 2).map((x) => x.text)).toEqual(['should have', 'had to', 'had needed to']);
+    expect(renderEnglish(P, checkSentence(P, 'Kor gerre vostavt.', settleWithEnglish(P, 'Kor gerre vostavt.', 'The boy had to run.')))).toBe('The boy had to run.');
+    // two forms: the plain one stays a past
+    reads('Kor gerre vostavt.', 'The boy had to run.');
+  });
+
+  it('"should", with "would have to" beside it', () => {
+    expect(englishSenses(T, checkSentence(T, 'Kor gerre vostabit.'), 2).map((x) => [x.text, x.chosen])).toEqual([['should', true], ['would have to', false], ['might be needing to', false]]);
+  });
+
+  it('"all who come", "everyone who comes"', () => {
+    both('All who run are good.', 'Omnos, wereno gernt, bonos rint.', 'Everyone who runs is good.');
+    both('Everyone who runs is good.', 'Omnos, wereno gernt, bonos rint.');
+    both('All that I see is good.', 'Omns, werenus e puo, bons rint.', 'Everything which I see is good.');
+    both('All the boys who run are good.', 'Kores omnos, wereno gernt, bonos rint.');
+  });
+
+  it('"neither I nor you": the case and the ending of the verb decide', () => {
+    reads('Leste e leste es ger.', 'Neither I nor you run.');
+    reads('Leste kor leste es ger.', 'Neither the boy nor you run.');
+    reads('Leste es leste e gero.', 'Neither you nor I run.');
+    expect(checkSentence(T, 'Leste kor leste es ger.').issues.filter((i) => i.severity === 'error')).toEqual([]);
+  });
+
+  it('\'s before a participle: "has", or "is" with a passive', () => {
+    const r = (s: string) => { const x = englishToConlang(T, s); return [x.text, x.missing]; };
+    expect(r("The boy's seen the girl.")).toEqual(['Kor tirm put.', ['has']]);
+    expect(r("The boy's run.")).toEqual(['Kor gert.', ['has']]);
+    expect(r("He's run.")).toEqual(['Is gert.', ['has']]);
+    expect(r("She's seen the boy.")).toEqual(['As korm put.', ['has']]);
+    both("The girl's praised.", 'Tir lartur.', 'The girl is praised.');
+    both("The boy's house is good.", 'Dom korp bona rit.', 'The house of the boy is good.');
+  });
 });

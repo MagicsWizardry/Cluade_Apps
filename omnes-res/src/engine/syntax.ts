@@ -1932,6 +1932,8 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
         const sg = spell(v.entry.ipa, lang.orthography), pl = spell(fixed.ipa, lang.orthography);
         if (!fixed.missing && fixed.ipa && pl !== sg) unscored.push({ severity: 'note', kind: 'grammar', token: v.tok, message: `Two subjects joined by “and” usually take a plural verb.`, suggestion: pl });
       }
+      // "neither the boy nor you run": it may go with the nearer one
+      if (want && v.bundle[cat] !== want && coordSubject && subjAll.some((n) => n !== s && Math.abs(n.tok - v.tok) < Math.abs(s!.tok - v.tok) && syn.verbAgreesWith.every((x) => !(x in v.bundle) || (n.bundle[x] ?? syn.nounAgreement[x]) === undefined || v.bundle[x] === (n.bundle[x] ?? syn.nounAgreement[x])))) continue;
       if (want && v.bundle[cat] !== want) {
         const c = lang.grammar.categories.find((x) => x.id === cat);
         const fixed = inflect(lang, v.word, { ...v.bundle, [cat]: want }, ctx);
@@ -2223,6 +2225,11 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     }
   }
   if (unpairedHelper) penalty += 0.4;
+  // "nor you nor I": the two joined have one role, not "in you" and "I"
+  for (const n of ch) {
+    const o = cc.coord?.get(n.tok);
+    if (o !== undefined && roles.get(n.tok) && roles.get(o) && (roles.get(n.tok) === 'subject') !== (roles.get(o) === 'subject')) penalty += 0.6;
+  }
   // "Puer dicit quid viderit" (says what he saw): "what" is seen; it doesn't see
   for (const n of subj) if (v && (n.word.special === 'question' || n.word.special === 'relative') && v.word.valency === 'transitive' && !obj.length && !passive && fits(lang, v.word, 'subject', n.word) !== 'ok' && Object.entries(n.bundle).some(([c, x]) => /^neut/i.test(lang.grammar.categories.find((y) => y.id === c)?.values.find((y) => y.id === x)?.name ?? ''))) penalty += 0.4;
   // "Ventum timeo" (I fear the wind): a supine is a purpose or goes with an adjective, never what a verb is done to
@@ -2740,6 +2747,11 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
     if (!(adpTok(a) || adpTok(b)) || a < 0 || b < 0 || !(adpTok(a) || phraseCase(a)) || !(adpTok(b) || phraseCase(b)) || !all[at].toks.includes(a)) return undefined;
     // "said that the girl was good and the boy was great", with "to be" written like the preposition
     if ([a, b].some((k) => adpTok(k) && isVerbTok(k)) && toks.some((_, k) => finiteTok(k) && wordsAt(k).some((w) => w.complement?.type === 'accInf')) && !toks.some((_, k) => k !== a && k !== b && !adpTok(k) && isVerbTok(k) && infOnly(k))) return undefined;
+    // ("the girl good to-be and the boy the city to come": a subject of its own in the second half, so the first says "to be")
+    if (syn.adposition === 'post' && adpTok(a) && isVerbTok(a) && adpTok(b) && toks.some((_, k) => finiteTok(k) && wordsAt(k).some((w) => w.complement?.type === 'accInf'))) {
+      const objs = toks.map((_, k) => k).filter((k) => k > i && k < b && !isVerbTok(k) && nounCases(k).size > 0 && fitsRole(k, 'object'));
+      if (objs.length > 1) return undefined;
+    }
     // ("wants to be a king and to be good": not nouns in the preposition's case)
     if ([a, b].some((k) => adpTok(k) && isVerbTok(k) && !(() => { const n = near(k, syn.adposition === 'post' ? -1 : 1); return n >= 0 && wordsAt(k).filter((w) => wordKind(syn, w) === 'adposition').some((w) => { const g = governedCases(w); return !g.length || toks[n].readings.some((e) => !!e.bundle && g.some((c) => matches(e.bundle!, c.bundle))); }); })())) return undefined;
     // each with its own verb ("runs to the house and comes to the river"), or its own subject
@@ -3527,7 +3539,9 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
     if (clause.kind === 'relative' && head && !clause.cont) {
       const pb = fullBundle(head);
       const agreeCats = Object.keys(pb).filter((c) => !caseCats.includes(c));
-      const cands = [...chosen.values()].filter((c) => c.kind === 'noun' && c.tok < head.tok && !clause.toks.includes(c.tok) && c.word.special !== 'relative').sort((a, b) => b.tok - a.tok);
+      // ("Omnes qui veniunt": everyone who comes)
+      const everyone = (c: Choice) => c.kind === 'adjective' && c.word.meanings.some((m) => /^(all|every|each)$/i.test(m.gloss.trim())) && ['subject', 'object', 'indirect'].includes((parentClause && results.get(parentClause)?.roles.get(c.tok)) ?? '');
+      const cands = [...chosen.values()].filter((c) => (c.kind === 'noun' || everyone(c)) && c.tok < head.tok && !clause.toks.includes(c.tok) && c.word.special !== 'relative').sort((a, b) => b.tok - a.tok);
       const diff = (n: Choice) => {
         const nb = fullBundle(n);
         return agreeCats.filter((c) => nb[c] !== undefined && nb[c] !== pb[c]);
