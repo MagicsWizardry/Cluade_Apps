@@ -109,6 +109,9 @@ Quick probes: write a throwaway `src/engine/zz.test.ts` that builds a fixture, c
   host (`embeddedIn`, `infSpecs`). Relative texts are put in after a clause is built, so nested ones need the inner first.
 - **"Asks who …"** (`takesQuestion`): by the verb's setting, or the meaning ask / wonder when nothing is set. Only a question
   word right after the verb; "asks the envoy who …" stays a relative clause.
+- **Helpers** (`modalWords`, `helperOf`, `oneCan`): "gerre le vostt" (`infNot`) = must not, "gerre vostt le" = does not have to. "Could / should have run" = that
+  verb in the pluperfect of the "would" form plus the infinitive (the owner's choice); "must have run" = the infinitive's perfect or "have" listed, never "had to". "Would have to" shares a form with "should": it's a pick (`wouldHaveTo`).
+- **English put in order first** (`readEnglish`, the loops before "The boy ran, seeing the girl"): "never had he", "I, if ..., would", ", which was good", "he who", "no matter how", "all night", "how great ...!". `aroundColon` builds each side of a colon apart.
 - **"I would have sung"** (`bareWouldHave`): the unreal form in the pluperfect, only when the language has one.
 - **"Das ist …"**: German "das" is article, relative and demonstrative. An article with no noun after it is
   penalised; a relative word outside a relative clause with "to be" reads "that".
@@ -165,7 +168,7 @@ helper per verb, tags (incl. "Don't use when translating"). Phonology: start-of-
 
 ## Testing
 
-- `src/engine/*.test.ts`: `round12`…`round23` are per version; fixtures: `telesbig.fixture.ts` (the next one with more words), `teleslive.fixture.ts` (a Teles-like
+- `src/engine/*.test.ts`: `round12`…`round24` are per version; fixtures: `telesbig.fixture.ts` (the next one with more words), `teleslive.fixture.ts` (a Teles-like
   conlang: kor boy, mater mother, pater father, dom house, ato and, case endings -m / -p), `latin.fixture.ts`,
   `reallangs.fixture.ts` (`latin`, `latinCases`, `russian`, `welsh`, `english`, `englishDo`, `german`).
 - On every change: run the whole suite, and probe the same sentence in the Teles-like fixture **and** a real
@@ -177,8 +180,10 @@ helper per verb, tags (incl. "Don't use when translating"). Phonology: start-of-
 
 ## Known still wrong (by pattern)
 
-- Planned for 1.19.0: "can run and to sing"; could / must / might have run; "as if", "no matter how"; "hoped she would come", "never had the boy sung", "ran all night",
-  "came home, which was good", "has been running"; "he'd", "the boy's good"; "Dixit illi", "et venit et vidit", a colon, "ex quo intellego", "quam magnus est!"; "mecum", "domi", "milites ruere".
+- "Milites currere" (an infinitive telling a past event) reads "the soldiers to run": as a past it would hide a forgotten verb ("the boy ... to run").
+- "Can run and sing" inside "who ..." or "says that ..." is built with "can" twice (`oneCan`); with one "can" the checker reads it with the nearest verb only.
+- "Dixit illi" is "said to him" only as the one said or given to; "illum videt" stays "sees that".
+- "The best boy" is built "the good boy" with nothing listed when the language has no superlative.
 - "Paratus est pugnare" pairs as a passive verb; "The boy did not" reads "does not", with no tense to go by; "openus" in the fixture is both "each other" and "whom".
 - "Arae dulae pene rin" (this/that first, noun, adjective, "to be") reads "That house is good", though the builder makes the
   same order for "That is a good house". The owner chose to leave it. "Dulae erae rin" stays "This house is".

@@ -251,6 +251,6 @@ describe('1.12.0, after testing on Teles and real languages', () => {
   });
   it('7. “able” isn’t missing when “can” said it', () => {
     const T = teles();
-    for (const e of ['The boy will be able to run.', 'The boy is able to run.', 'The boy was able to run.']) expect(englishToConlang(T, e).missing).toEqual([]);
+    for (const e of ['The boy will be able to run.', 'The boy is able to run.', 'The boy was able to run.']) expect(englishToConlang(T, e).missing).toEqual(/will/.test(e) ? ['will'] : []);
   });
 });

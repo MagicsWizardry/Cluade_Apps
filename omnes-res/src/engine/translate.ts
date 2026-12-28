@@ -280,7 +280,10 @@ export function englishSuperlative(adj: string): string {
 const TO_VERB = (w: Word) => w.meanings.some((m) => /^(to )?(order|command|tell|want|wish|force|compel|allow|permit|forbid|urge|ask|persuade|teach|send)$/i.test(m.gloss.trim()));
 /** A verb meaning must / can / should / have to / be able to, said as English's own helper verb. */
 const MODAL_GLOSS = /^(to )?(must|can|should|have to|be able to|ought to|may)$/i;
-function modalWords(gloss: string, f: VerbFeatures & { negative?: boolean; question?: boolean }): { words: string[]; to: boolean; subjAt: number } {
+function modalWords(gloss: string, f: VerbFeatures & { negative?: boolean; question?: boolean }): { words: string[]; to: boolean; subjAt: number; have?: boolean } {
+  // "could have run", "should have run": the pluperfect of the form that says "would"
+  if (/^(to )?(can|be able to|should|ought to)$/i.test(gloss) && f.aspect === 'perfect' && (f.mood === 'conditional' || (f.mood === 'subjunctive' && f.tense === 'past')))
+    return { words: [/should|ought/i.test(gloss) ? 'should' : 'could', ...(f.negative ? ['not'] : []), 'have'], to: false, have: true, subjAt: f.question ? 1 : 0 };
   const g = gloss.replace(/^to /i, '').toLowerCase();
   const p3 = (f.person ?? 3) === 3 && !f.plural;
   const neg = !!f.negative;
@@ -320,6 +323,7 @@ function needsAsMust(lang: LanguageDoc, w: Word | undefined): boolean {
   return !own;
 }
 /** the helper verb's gloss for "need" in this form */
+const wouldHaveTo = (f: VerbFeatures) => needGloss(f) === 'should' && f.aspect !== 'perfect';
 const needGloss = (f: VerbFeatures) => (f.mood === 'conditional' || (f.mood === 'subjunctive' && f.tense === 'past') ? 'should' : 'must');
 
 const FREQ_ADV = new Set(['never', 'always', 'often', 'sometimes', 'usually', 'already', 'still', 'just', 'seldom', 'rarely', 'ever', 'also', 'then', 'soon', 'almost', 'even']);
@@ -376,8 +380,10 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
       }
     return verbFeatures(lang, toks[i].bundle ?? {}, w, sense);
   };
-  /** "needs to run" was picked rather than "must run" */
-  const saysNeed = (i: number) => (toks[i].sense ?? 0) >= Math.max(1, ...Object.entries(toks[i].bundle ?? {}).map(([cid, vid]) => { const c = lang.grammar.categories.find((x) => x.id === cid); return c ? valueMeansAll(c, vid).length : 0; }));
+  /** "needs to run" was picked rather than "must run"; "would have to" rather than "should" */
+  const needSense = (i: number) => (toks[i].sense ?? 0) - Math.max(1, ...Object.entries(toks[i].bundle ?? {}).map(([cid, vid]) => { const c = lang.grammar.categories.find((x) => x.id === cid); return c ? valueMeansAll(c, vid).length : 0; }));
+  const saysWouldHaveTo = (i: number) => needSense(i) === 0 && wouldHaveTo(feat(i));
+  const saysNeed = (i: number) => needSense(i) >= (wouldHaveTo(feat(i)) ? 1 : 0);
   // the question word (or one meaning "(question)", written on its own or onto another word) only makes it a question
   const isQWord = (k: number) => !!toks[k].wordId && (toks[k].wordId === syn.question?.particleWordId || /^\(?(question|\?)\)?$/i.test(cleanGloss(primaryGloss(wordAt(k)!) ?? '').trim()));
   const qWordToks = toks.map((_, k) => k).filter((k) => toks[k].wordId && isQWord(k));
@@ -697,6 +703,8 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
     const g = cleanGloss(primaryGloss(w)).toLowerCase();
     const plural = nounNumber(lang, toks[i].bundle);
     if (g === 'this') return plural ? 'these' : 'this';
+    // "Dixit illi" (said to him): whom something is said or given to is a person
+    if (g === 'that' && asObject && !asModifier && linkFrom(i, 'indirect') && /^[mf]$/.test(genderAt(toks[i]) ?? '')) return plural ? 'them' : genderAt(toks[i]) === 'f' ? 'her' : 'him';
     if (g === 'that') return plural ? 'those' : 'that';
     if (plural && !asModifier && /^(other|another)$/.test(g)) return 'others';
     if (g === 'self' || g === 'own') {
@@ -889,10 +897,16 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
     return prep && !toGdv ? `${prep} ${s}` : s;
   };
 
+  const ownPlace = (i: number): boolean => {
+    const w = wordAt(i), loc = syn.roleMarking.location;
+    return !!w && !!loc && Object.keys(loc).length > 0 && /^(house|home)$/i.test(cleanGloss(primaryGloss(w))) && !toks[i].sense && !r.links.some((x) => x.to === i) && Object.entries(loc).every(([c, x]) => toks[i].bundle?.[c] === x) && !!inflect(lang, w, completeBundle(lang, w, toks[i].bundle ?? {}), ctx).overridden;
+  };
   /** a phrase in a case of its own beside a verb: "with the sword", "to the girl", "by the boy" */
   const obliqueText = (l: { from: number; type: string }, passive: boolean): string => {
     // with a passive verb, the bare instrumental is who does it: "praised by the boy" (otherwise "with")
     const agent = passive ? passiveAgent(lang, syn) : undefined;
+    // "domi" (at home): a form of its own that only this word has
+    if (ownPlace(l.from)) { used.add(l.from); return 'at home'; }
     // "kakovot" (by singing): a gerund in the instrument's case says how
     const gw = wordAt(l.from);
     const bare = Object.entries(toks[l.from].bundle ?? {}).some(([cid, vid]) => syn.roleMarking.instrument?.[cid] === vid || casePreps(lang.grammar.categories.find((c) => c.id === cid)!, vid).includes('by'));
@@ -1219,7 +1233,7 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
     }
     // "If the boy came, I would sing": a past (imperfect) subjunctive in an "if" sentence is an unreal condition
     let unrealIf = false;
-    const ifClause = (c: typeof cl) => c.joiner !== undefined && /^if$/i.test(cleanGloss(toks[c.joiner].gloss));
+    const ifClause = (c: typeof cl) => c.joiner !== undefined && /^(as )?if$/i.test(cleanGloss(toks[c.joiner].gloss));
     const unrealF = unrealForms(lang, syn);
     // with a word for "would" (бы), only a clause that has it
     const wouldTok = unrealF?.wordId ? cl.toks.find((k) => toks[k].wordId === unrealF.wordId) : undefined;
@@ -1262,7 +1276,7 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
     // a question: the sentence's "?", or a quotation's own
     const isQ = cl.kind === 'quote' ? (cl.end ?? cl.marks?.punct ?? '').startsWith('?') || (r.clauses.filter((c) => c.kind === 'quote' && c.span === cl.span).length === 1 && qWordToks.some((k) => spokenIn(k) === (cl.span ?? 0))) : question;
     // a question word in it ("who runs?", "whom does the boy see?"): as subject, no inversion; otherwise first
-    const qTok0 = cl.kind === 'question' && cl.head !== undefined ? cl.head : !embedded && (!cl.kind || cl.kind === 'quote') ? cl.toks.find((i) => wordAt(i)?.special === 'question') : undefined;
+    const qTok0 = cl.kind === 'question' && cl.head !== undefined ? cl.head : !embedded && (!cl.kind || cl.kind === 'quote') ? cl.toks.find((i) => wordAt(i)?.special === 'question') ?? cl.toks.find((i) => wordAt(i)?.special === 'relative' && i === Math.min(...cl.toks) + 1 && linkFrom(i, 'adposition')?.to === i - 1) : undefined;
     // "Whose house is good?": the question word owns a noun; that noun is what's asked about
     const qOwned = qTok0 !== undefined ? r.links.find((l) => l.from === qTok0 && l.type === 'possessor')?.to : undefined;
     const qTok = qOwned ?? qTok0;
@@ -1281,7 +1295,10 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
     const pairTok = cl.toks.find((k) => k < verbTok && k !== cl.joiner && !used.has(k) && wordAt(k) && coordinates(wordAt(k)!) && !r.links.some((l) => l.type === 'and' && (l.from > k ? l.to < k : false)) && !r.links.some((l) => l.type === 'and' && (l.from === k + 1 || l.to === k + 1)));
     if (pairTok !== undefined) {
       const g = cleanGloss(primaryGloss(wordAt(pairTok)!)).toLowerCase();
-      const open = g === 'nor' || g === 'neither' ? 'neither' : g === 'or' || g === 'either' ? 'either' : g === 'and' || g === 'both' ? 'both' : undefined;
+      // "Et venit et vidit et discessit": three or more need no "both"
+      const third = (g === 'and' || g === 'both') && r.clauses.slice(ci + 1).filter((c) => c.joiner !== undefined && toks[c.joiner].wordId === toks[pairTok].wordId).length > 1;
+      if (third) used.add(pairTok);
+      const open = third ? undefined : g === 'nor' || g === 'neither' ? 'neither' : g === 'or' || g === 'either' ? 'either' : g === 'and' || g === 'both' ? 'both' : undefined;
       if (open) {
         used.add(pairTok);
         // before the subject: "Neither the boy runs nor the mother sings"
@@ -1295,12 +1312,22 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
     const need = needsAsMust(lang, v) && !saysNeed(verbTok) && !r.clauses.some(ifClause);
     const modalInf = v && (need || MODAL_GLOSS.test(cleanGloss(primaryGloss(v)))) && (v.complement?.type === 'infinitive' || v.complement?.type === 'accInf') ? r.links.find((l) => l.to === verbTok && l.type === 'complement' && toks[l.from].kind === 'verb') : undefined;
     let modalTo = false;
+    let modalHave = false;
     const takesInf = r.links.filter((l) => l.to === verbTok && l.type === 'complement' && toks[l.from].kind === 'verb').map((l) => l.from);
     const again = saidVerbs.has(rootOf(verbTok)) && !!subjLink && !subjLink.shared && !mainQuestion && !takesInf.some((k) => r.links.some((l) => l.to === k && l.type === 'subject'));
     if (!negative) for (const k of cl.toks) if (toks[k].kind === 'verb' && !again) saidVerbs.add(rootOf(k));
     if (modalInf && v) {
-      const m = modalWords(need ? needGloss(f) : cleanGloss(primaryGloss(v)), { ...f, ...(need && needGloss(f) === 'should' ? { mood: 'indicative' as const, tense: 'present' as const } : {}), negative, question: mainQuestion });
+      const g = need ? needGloss(f) : cleanGloss(primaryGloss(v));
+      // "gerre le vostt" (must not run) and "gerre vostt le" (does not have to run)
+      const forbids = infNot.has(modalInf.from);
+      if (forbids) used.add(infNot.get(modalInf.from)!);
+      const m = need && saysWouldHaveTo(verbTok) ? modalWords('have to', { ...f, mood: 'conditional', negative, question: mainQuestion })
+        : modalWords(need && negative && !forbids && g === 'must' ? 'have to' : g, { ...f, ...(need && wouldHaveTo(f) ? { mood: 'indicative' as const, tense: 'present' as const } : {}), negative: negative || (forbids && /^(to )?(must|should|ought to)$/i.test(g)), question: mainQuestion });
+      if (forbids && !m.words.includes('not')) m.words.push('not');
       vp.words = m.words;
+      modalHave = !!m.have;
+      // "must have run": the infinitive's own perfect
+      if (!modalHave && !m.to && (feat(modalInf.from, wordAt(modalInf.from)).aspect === 'perfect' || feat(modalInf.from, wordAt(modalInf.from)).tense === 'past')) { vp.words.push('have'); modalHave = true; }
       vp.subjAt = m.subjAt;
       modalTo = m.to;
     }
@@ -1326,7 +1353,10 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
       const ql = r.links.find((l) => l.from === qTok && l.to === verbTok);
       const prep = ql && ['indirect', 'location', 'instrument', 'oblique'].includes(ql.type) ? (prepOfBundle(lang, syn, toks[qTok].bundle, toks[qTok].sense).prep ?? (ql.type === 'indirect' ? 'to' : '')) : '';
       // "Who are you?": said of the subject, not an object
-      qText = [prep, np(qTok, ql?.type !== 'complement')].filter(Boolean).join(' ');
+      const qa = r.links.find((l) => l.from === qTok && l.type === 'adposition');
+      if (qa) used.add(qa.to);
+      // ("Ex quo intellego." (from which I understand): it goes on from the sentence before)
+      qText = [qa ? adpositionText(qa.to, false) : prep, qa && !isQ && !embedded ? 'which' : np(qTok, ql?.type !== 'complement')].filter(Boolean).join(' ');
       used.add(qTok);
     }
     // a noun joined to another by "and" is said with it ("the boy and the father")
@@ -1350,6 +1380,9 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
       const objCase = syn.roleMarking.object ?? {};
       const howLong = Object.keys(objCase).length > 0 && Object.entries(objCase).every(([c, x]) => tb[c] === x);
       const g = cleanGloss(primaryGloss(wordAt(l.from)!)).toLowerCase();
+      // "all night", "every night"
+      const each = !nounNumber(lang, tb) && /^(for |on |in )?(?:every|all the) (.*)$/.exec(pp(l.from, undefined));
+      if (each && !/ /.test(each[2])) { tail.push(`${howLong ? 'all' : 'every'} ${each[2]}`); continue; }
       tail.push(pp(l.from, howLong ? 'for' : /^(day|night|morning|evening|monday|tuesday|wednesday|thursday|friday|saturday|sunday)$/.test(g) ? 'on' : 'in'));
     }
     for (const l of r.links.filter((x) => x.to === verbTok && ['indirect', 'location', 'instrument', 'oblique'].includes(x.type))) {
@@ -1462,7 +1495,9 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
         const heShe = (g?: 'm' | 'f' | 'n') => (g === 'f' ? 'she' : g === 'n' ? 'it' : 'he');
         const who = isubj.shared ? '' : whoself ? (whoself.person === 1 ? (whoself.plural ? 'we' : 'I') : whoself.person === 2 ? 'you' : whoself.plural ? 'they' : whoself.personKind ? heShe(whoself.gender) : leftOutSubject(ci, verbTok).said) : np(isubj.from, seeMake || toVerb);
         const inner = innerInf(inf);
-        const modal = inner !== undefined && MODAL_GLOSS.test(cleanGloss(g)) ? modalWords(cleanGloss(g), { ...sf, negative: ownNot }) : undefined;
+        const modal = inner !== undefined && MODAL_GLOSS.test(cleanGloss(g)) ? modalWords(cleanGloss(g), { ...sf, negative: ownNot })
+          // "says that he must not run": the "not" is the inner infinitive's
+          : inner !== undefined && infNot.has(inner) && needsAsMust(lang, iw) ? { words: ['must'], to: false } : undefined;
         if (seeMake) tail.push([...and, who, ...not, head(g).head, head(g).rest, ...infRest(inf)].filter(Boolean).join(' '));
         else if (toVerb && (iv.voice !== 'passive' || iv.aspect === 'simple')) tail.push([...and, who, ...infText(inf, true)].filter(Boolean).join(' '));
         // "says that he can run"
@@ -1470,11 +1505,13 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
         else tail.push([...(later ? and : ['that']), who, ...englishVerb(g, { ...sf, negative: ownNot }, iw).words, ...ipred.map((x) => adjText(x.from)), ...infRest(inf)].filter(Boolean).join(' '));
       } else if (modalInf && inf === modalInf.from) {
         // the modal's verb: "must run", "has to run"
-        if (!again || !saidVerbs.has(rootOf(inf))) vp.words = [...vp.words, ...(modalTo ? ['to'] : []), ...(feat(inf, wordAt(inf)).voice === 'passive' ? ['be', ppOf(head(g).head, wordAt(inf))] : [head(g).head]), head(g).rest].filter(Boolean);
+        const pass = feat(inf, wordAt(inf)).voice === 'passive';
+        if (!again || !saidVerbs.has(rootOf(inf))) vp.words = [...vp.words, ...(modalTo ? ['to'] : []), ...(pass ? [modalHave ? 'been' : 'be', ppOf(head(g).head, wordAt(inf))] : [modalHave ? ppOf(head(g).head, wordAt(inf)) : head(g).head]), head(g).rest].filter(Boolean);
         tail.unshift(...infRest(inf));
       } else if (iw0?.participleOf) tail.push([...not, 'to', head(g).head, head(g).rest, ...infRest(inf)].filter(Boolean).join(' '));
       else if (again && saidVerbs.has(rootOf(inf))) tail.push(...infRest(inf));
-      else tail.push([...and, ...infText(inf, true)].filter(Boolean).join(' '));
+      // ("can run and sing")
+      else tail.push([...and, ...infText(inf, !(modalInf && and.length))].filter(Boolean).join(' '));
     }
     // prepositions / postpositions in this clause
     for (const i of cl.toks) {
@@ -1565,6 +1602,20 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
       const vw = vp.words;
       core = [qText, ...vw.slice(0, vp.subjAt), subject, ...vw.slice(vp.subjAt), ...tail].filter(Boolean);
     }
+    // "How great the king is!", "How well the girl sings!"
+    const howAt = relHead === undefined && !letUs ? tail.findIndex((x) => /^how\b/i.test(x)) : -1;
+    if (howAt >= 0 && r.exclaim) {
+      const how = tail[howAt];
+      const rest = [...tail];
+      const said = vp.words[vp.words.length - 1];
+      rest.splice(howAt, 1);
+      // ("how" and what's said of the subject)
+      const next = how.toLowerCase() === 'how' && cl.toks.find((k) => toks[k].kind === 'adverb' && /^how$/i.test(cleanGloss(toks[k - 1]?.gloss ?? '')));
+      const adj = next && rest.includes(advText(next)) ? advText(next) : how.toLowerCase() === 'how' ? r.links.filter((l) => l.type === 'modifier' && l.to === subjLink?.from && asPredicate.has(l.from)).map((l) => adjText(l.from)).find((x) => rest.includes(x) || vp.words.includes(x)) : undefined;
+      if (adj && rest.includes(adj)) rest.splice(rest.indexOf(adj), 1);
+      const verbs = adj && said === adj ? vp.words.slice(0, -1) : vp.words;
+      core = [how, adj ?? '', subject, ...verbs, ...rest].filter(Boolean);
+    }
     if (qWord) core = [qWord, ...core.filter((x) => x !== qWord)];
     // "asks that I write", not "asks, so that I write"
     const pv0 = r.clauses[ci - 1]?.toks.find((k) => toks[k].role === 'verb');
@@ -1601,7 +1652,8 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
     const askedIf = c.joiner !== undefined && /^(if|whether)$/i.test(cleanGloss(toks[c.joiner].gloss)) && !c.kind && (() => { const pv = r.clauses[k - 1]?.toks.find((i) => toks[i].role === 'verb'); return pv !== undefined && !r.clauses[k - 1].kind && takesQuestion(wordAt(pv)!); })();
     if (askedIf) { parts.push({ text: `\u0003${clause(k)}` }); return; }
     if (c.kind) return; // relative and question clauses go inside the clause they belong to
-    parts.push({ text: clause(k) });
+    // "said: the house is good", "two things: the house and the river"
+    parts.push({ text: `${r.clauses[k - 1]?.colon ? '\u0004' : ''}${clause(k)}` });
   });
   // who it was about: the subject of its last main clause
   {
@@ -1640,7 +1692,7 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
   }
   // "and" between clauses written as a coordinating word already sits at the start of the clause
   let s = parts.map((p) => p.text).filter(Boolean).join(', ').replace(/, (and|or|but|nor) /g, ' $1 ');
-  s = s.replace(/, \u0003/g, ' ').replace(/\u0003/g, '').replace(/\s+/g, ' ').trim();
+  s = s.replace(/, \u0004(, )?/g, ': ').replace(/\u0004/g, '').replace(/, \u0003/g, ' ').replace(/\u0003/g, '').replace(/\s+/g, ' ').trim();
   if (!s) return '';
   // a phrase set off by commas at the end of the sentence needs no closing comma
   s = s.replace(/,\s*,/g, ',').replace(/,\s*$/, '');
@@ -1872,6 +1924,8 @@ export interface EnglishClauseReading {
   advJoin?: string;
   /** "neither runs nor sings": the pair word before the first of two verbs */
   verbPair?: 'neither' | 'either' | 'both';
+  /** "as if he were a king" */
+  asIf?: boolean;
   /** adverbs ("never", "quickly") */
   adverbs?: ID[];
   /** the ones said as "more quickly", "most quickly" */
@@ -1988,12 +2042,13 @@ export function englishSenses(lang: LanguageDoc, r: CheckResult, i: number): { t
   if (!list && !need) return [];
   const g = head(primaryGloss(w)).head;
   const b = t.bundle ?? {};
-  const must = (f: VerbFeatures) => { const m = modalWords(needGloss(f), { ...f, ...(needGloss(f) === 'should' ? { mood: 'indicative' as const, tense: 'present' as const } : {}), person: f.person ?? 3 }); return [...m.words, ...(m.to ? ['to'] : [])].join(' '); };
+  const must = (f: VerbFeatures) => { const m = modalWords(needGloss(f), { ...f, ...(wouldHaveTo(f) ? { mood: 'indicative' as const, tense: 'present' as const } : {}), person: f.person ?? 3 }); return [...m.words, ...(m.to ? ['to'] : [])].join(' '); };
   const all = list ?? [''];
   if (need) {
+    const wh = wouldHaveTo(verbFeatures(lang, b, w, 0));
     const said = (k: number) => { const f = verbFeatures(lang, b, w, k); return { ...f, person: f.person ?? 3, plural: f.plural ?? false } as VerbFeatures; };
     const last = all.length;
-    return [...all.map((_, k) => ({ text: must(said(k)), pick: (t.reading ?? 0) + 1000 * k, chosen: (t.sense ?? 0) === k })), { text: englishVerb(g, said(0), w).words.join(' ') + ' to', pick: (t.reading ?? 0) + 1000 * last, chosen: (t.sense ?? 0) >= last }];
+    return [...all.map((_, k) => ({ text: must(said(k)), pick: (t.reading ?? 0) + 1000 * k, chosen: (t.sense ?? 0) === k })), ...(wh ? [{ text: 'would have to', pick: (t.reading ?? 0) + 1000 * last, chosen: (t.sense ?? 0) === last }] : []), { text: englishVerb(g, said(0), w).words.join(' ') + ' to', pick: (t.reading ?? 0) + 1000 * (last + (wh ? 1 : 0)), chosen: (t.sense ?? 0) >= last + (wh ? 1 : 0) }];
   }
   return list!.map((m, k) => {
     const f = verb ? verbFeatures(lang, b, w, k) : undefined;
@@ -2024,6 +2079,7 @@ function settleSenses(lang: LanguageDoc, r: CheckResult, english: string, choice
       if (ss.length === 2) return;
     }
     if (t.role === 'verb' && needsAsMust(lang, sentenceContext(lang).byId.get(t.wordId!)) && /\bneed(s|ed)?\b/i.test(english)) { out[-(i + 1)] = ss[ss.length - 1].pick; return; }
+    if (t.role === 'verb' && /\bwould (not )?have to\b/i.test(plainEnglish(english))) { const w = ss.find((s) => s.text === 'would have to'); if (w) { out[-(i + 1)] = w.pick; return; } }
     if (t.role === 'verb') {
       const v = all.find((c) => c.verb?.wordIds.includes(t.wordId!))?.verb?.features;
       if (!v) return;
@@ -2068,6 +2124,8 @@ export function plainEnglish(english: string): string {
   return s
     .replace(/\bwon't\b/gi, (m) => (m[0] === 'W' ? 'Will not' : 'will not'))
     .replace(/\bcan't\b/gi, (m) => (m[0] === 'C' ? 'Can not' : 'can not'))
+    // "He'd sing" (would), "he'd sung", "he'd already come" (had)
+    .replace(/\b(\p{L}+)'d(?=\s+((?:not|never|already|just|also|always)\s+)?(\p{L}+))/giu, (_m, w: string, _n: string, v: string) => `${w} ${/(?:[^e]ed|en|wn|ught|ung|unk|gone|done|made|said|found|held|told|kept|left|lost|met|sent|built|felt|stood|understood|won|slept|been|had)$/i.test(v) && !/^(need|feed|speed|weed|bleed|breed|heed|open|listen|happen|hasten|own|frighten|strengthen|threaten|soften)$/i.test(v) ? 'had' : 'would'}`)
     .replace(/\b(I|you|he|she|it|we|they|who|there|that|what|where)'(s|re|m|ll|ve)\b/gi, (_m, w: string, x: string, at: number) => `${w} ${{ s: HAS_AFTER.test(s.slice(at + _m.length)) ? 'has' : 'is', re: 'are', m: 'am', ll: 'will', ve: 'have' }[x.toLowerCase()]}`);
 }
 
@@ -2231,6 +2289,8 @@ export function readEnglish(lang: LanguageDoc, typed: string, afterVerb = false)
     while (toks[to] && !noun(toks[to]) && word(toks[to])) to++;
     const plain = (text: string): Tok => ({ text, lex: lex.filter((l) => l.words.length === 1 && l.words[0] === text) });
     if (noun(toks[k - 1]) && noun(toks[to])) toks.splice(from, to - from + 1, plain('the'), ...toks.slice(k + 1, to + 1), plain('of'), ...toks.slice(from, k));
+    // "The boy's good", "the girl's in the house", "the boy's running"
+    else if (noun(toks[k - 1]) && toks[k + 1] && !toks[k + 1].punct && (toks[k + 1].lex.length || DET.has(toks[k + 1].text) || PREPS.includes(toks[k + 1].text) || toks[k + 1].text === 'not') && !(toks[k + 1].lex.some((l) => l.kind === 'verb' && l.form !== 'ing') && !toks[k + 1].lex.some((l) => l.kind === 'adj'))) toks[k] = plain('is');
     else toks.splice(k--, 1);
   }
   const isVerbLex = (x: Tok | undefined) => !!x?.lex.some((l) => l.kind === 'verb');
@@ -2298,6 +2358,15 @@ export function readEnglish(lang: LanguageDoc, typed: string, afterVerb = false)
     }
     return false;
   };
+  const asIf = new Set<Tok>();
+  // words said in another way
+  const saidOther: string[] = [];
+  const lexFor = (x: Tok, aux0: string): Tok | undefined => {
+    const v = x.lex.find((l) => l.kind === 'verb');
+    const form = aux0 === 'did' ? 'past' : aux0 === 'does' ? 'third' : 'base';
+    const hit = v && lex.find((l) => l.kind === 'verb' && l.wordId === v.wordId && l.form === form && l.words.length === 1);
+    return hit ? tokOf(hit.words[0]) : undefined;
+  };
   const HAVE = ['have', 'has', 'had'];
   // a past participle: "seen", and one spelled like the plain verb ("had run")
   const ppAt = (x: Tok | undefined) => !!x?.lex.some((l) => l.kind === 'verb' && (l.form === 'pp' || l.form === 'past'));
@@ -2324,6 +2393,85 @@ export function readEnglish(lang: LanguageDoc, typed: string, afterVerb = false)
     }
     return true;
   };
+  const tokOf = (text: string): Tok => ({ text, lex: lex.filter((l) => l.words.length === 1 && l.words[0] === text) });
+  /** the end of the noun phrase (or pronoun) that starts at k, or -1 */
+  const phraseEnd = (k: number): number => {
+    if (PRON[toks[k]?.text ?? '']) return k + 1;
+    let e = k;
+    while (toks[e] && !toks[e].punct && describes(toks[e]) && !isNounLex(toks[e])) e++;
+    return isNounLex(toks[e]) ? e + 1 : -1;
+  };
+  // "Never had the boy sung": as "the boy had never sung"
+  for (let k = 0; k < toks.length; k++) {
+    if (!/^(never|seldom|rarely|hardly|scarcely)$/.test(toks[k].text) || !toks[k + 1] || !AUX.has(toks[k + 1].text) || toks[k + 1].text === 'not' || toks[k + 1].text === 'to') continue;
+    const e = phraseEnd(k + 2);
+    if (e < 0 || !toks[e] || toks[e].punct) continue;
+    // ("never did the boy sing" is "the boy never sang")
+    const done = /^(do|does|did)$/.test(toks[k + 1].text) && isVerbLex(toks[e]) ? lexFor(toks[e], toks[k + 1].text) : undefined;
+    toks.splice(k, e + 1 - k, ...toks.slice(k + 2, e), ...(done ? [toks[k], done] : [toks[k + 1], toks[k], toks[e]]));
+  }
+  // "I, if you had not come, would have run": as "if you had not come, I would have run"
+  for (let k = 1; k < toks.length; k++) {
+    if (toks[k - 1].text !== ',' || !/^(if|when|because|although|while|unless)$/.test(toks[k].text)) continue;
+    let from = k - 1;
+    while (from > 0 && !toks[from - 1].punct) from--;
+    const end = toks.findIndex((x, j) => j > k && x.punct);
+    if (from === k - 1 || toks[end]?.text !== ',' || toks.slice(from, k - 1).some((_, j) => verbAt(from + j)) || !verbAt(end + 1) || !toks.slice(k, end).some((_, j) => verbAt(k + j))) continue;
+    let np = from;
+    while (toks[np] && !PRON[toks[np].text] && !describes(toks[np]) && !isNounLex(toks[np]) && np < k - 1) np++;
+    if (phraseEnd(np) !== k - 1) continue;
+    toks.splice(from, end + 1 - from, ...toks.slice(k, end + 1), ...toks.slice(from, k - 1));
+    break;
+  }
+  // "The boy came, which was good": as "the boy came, and that was good"
+  if (!question)
+    for (let k = 2; k < toks.length - 1; k++) {
+      if (toks[k].text !== 'which' || toks[k - 1].text !== ',' || (isNounLex(toks[k - 2]) && !verbAt(k - 2)) || PRON[toks[k - 2].text] || !verbAt(k + 1) || !toks.slice(0, k - 1).some((_, j) => verbAt(j))) continue;
+      toks.splice(k, 1, tokOf('and'), tokOf('that'));
+    }
+  // "He who runs is good": nobody but the one who runs
+  if (relWord)
+    for (let k = 0; k < toks.length - 1; k++)
+      if (toks[k].text === 'he' && toks[k + 1].text === 'who' && (k === 0 || toks[k - 1].punct || JOIN.includes(toks[k - 1].text)) && lang.words.some((x) => x.special === 'relative') && toks.slice(k + 2).filter((_, j) => verbAt(k + 2 + j) && !AUX.has(toks[k + 1 + j]?.text ?? '')).length > 1) toks.splice(k, 1);
+  const isTime = (x: Tok | undefined) => !!x?.lex.some((l) => l.kind === 'noun' && l.wordId && ptcpCtx.byId.get(l.wordId)?.kinds?.includes('time'));
+  for (let k = 0; k < toks.length; k++) {
+    const [x, y, z] = [toks[k], toks[k + 1], toks[k + 2]];
+    // "sings the best": as "sings best"
+    if (x.text === 'the' && y && isVerbLex(toks[k - 1]) && !AUX.has(toks[k - 1].text) && /^(best|worst|most|least)$|est$/.test(y.text) && !(z && !z.punct && (isNounLex(z) || z.lex.some((l) => l.kind === 'adj') || z.text === 'of')) && !isNounLex(y)) toks.splice(k, 1);
+    // "ran all night", "ran the whole night": how long
+    else if ((x.text === 'the' && y?.text === 'whole' && !y.lex.length && isTime(z)) || (x.text === 'all' && isTime(y) && !y.lex.some((l) => l.plural)) || (x.text === 'all' && y?.text === 'the' && isTime(z) && !z.lex.some((l) => l.plural))) {
+      if (x.text === 'the' && y?.text === 'whole') saidOther.push('whole');
+      const prep0 = toks[k - 1] && PREPS.includes(toks[k - 1].text);
+      toks.splice(k, isTime(y) ? 1 : 2, ...(prep0 || (k > 0 && !toks.slice(0, k).some((_, j) => verbAt(j))) ? [] : [tokOf('for')]), tokOf('all'));
+      k++;
+    }
+    // "at home", with no word for "home" but a form of "house" for it ("domi")
+    else if (x.text === 'at' && y?.text === 'home' && !y.lex.length) {
+      const h = tokOf('house');
+      const hw = h.lex.map((l) => l.wordId && ptcpCtx.byId.get(l.wordId)).find((w) => !!w && !!syn.roleMarking.location && inflect(lang, w, completeBundle(lang, w, syn.roleMarking.location), ptcpCtx).overridden);
+      if (hw) { toks.splice(k, 2, tokOf('in'), h); saidOther.push('at', 'home'); }
+    }
+    // "every night": when, not how long
+    else if (/^(every|each)$/.test(x.text) && isTime(y) && Object.keys(syn.roleMarking.instrument ?? {}).length && !(toks[k - 1] && (PREPS.includes(toks[k - 1].text) || ['and', 'or'].includes(toks[k - 1].text))) && (toks.slice(0, k).some((_, j) => verbAt(j)) || (!!z && !z.punct && !verbAt(k + 2)) || z?.text === ',')) { toks.splice(k, 0, tokOf('on')); k++; }
+  }
+  // "How great the king is!": as "the king is how great"
+  if (/!\s*$/.test(english) && toks[0]?.text === 'how' && toks[1] && !verbAt(1)) {
+    let a = 1;
+    while (toks[a] && !toks[a].punct && !DET.has(toks[a].text) && !PRON[toks[a].text] && (toks[a].lex.some((l) => l.kind === 'adj' || l.kind === 'other')) && !isNounLex(toks[a])) a++;
+    const e = phraseEnd(a), v = e > 0 ? toks.findIndex((_, j) => j >= e && verbAt(j)) : -1;
+    if (v === e && e > 0) { let w = v; while (toks[w + 1] && AUX.has(toks[w].text) && verbAt(w + 1)) w++; toks.splice(0, w + 1, ...toks.slice(a, w + 1), ...toks.slice(0, a)); }
+  }
+  // "no matter how": a word of the language's own for it, or for "however"
+  for (let k = 0; k + 2 < toks.length; k++) {
+    const w = toks[k].text === 'no' && toks[k + 1].text === 'matter' && /^(how|what|who|where|when)$/.exec(toks[k + 2].text)?.[0];
+    if (!w) continue;
+    const own = tokOf(`${w}ever`);
+    const joins = own.lex.some((l) => l.kind === 'joiner');
+    if (joins) saidOther.push('no', 'matter', w);
+    toks.splice(k, 3, joins ? own : { text: `no matter ${w}`, lex: [] });
+  }
+  // "as if", with no word of the language's own for it: "if" is built, and "as if" listed
+  for (let k = 0; k + 1 < toks.length; k++) if (toks[k].text === 'as' && toks[k + 1].text === 'if') { asIf.add(toks[k + 1]); toks.splice(k, 1); }
   // "The boy ran, seeing the girl": as "Seeing the girl, the boy ran"
   for (let k = 1; k < toks.length - 1; k++) {
     if (toks[k].text !== ',' || !toks[k + 1].lex.some((l) => l.kind === 'verb' && l.form === 'ing') || isNounLex(toks[k + 1])) continue;
@@ -3005,6 +3153,7 @@ export function readEnglish(lang: LanguageDoc, typed: string, afterVerb = false)
       flush();
       if (toks[i - 1]?.text === ',') cur.afterComma = true;
       cur.joiner = j[0];
+      if (asIf.has(t)) { cur.asIf = true; cur.unknown.push('as if'); }
       i += j[1] - 1;
       continue;
     }
@@ -3324,6 +3473,7 @@ export function readEnglish(lang: LanguageDoc, typed: string, afterVerb = false)
     if (!t.lex.length && !AUX.has(w)) cur.unknown.push(w);
   }
   flush();
+  if (saidOther.length && clauses[0]) clauses[0].said = [...(clauses[0].said ?? []), ...saidOther];
   return clauses;
 }
 
@@ -3335,12 +3485,16 @@ function featuresFromEnglish(aux: string[], form: Lex['form']): Partial<VerbFeat
   a = a.filter((x) => x !== 'must' && x !== 'ought');
   const f: Partial<VerbFeatures> = { voice: 'active', aspect: 'simple', mood: 'indicative' };
   const has = (...xs: string[]) => a.some((x) => xs.includes(x));
+  // "might have run": of the past, as "has run" is
+  if (has('might', 'may') && has('have')) f.tense = 'present';
   if (a.includes('to') && form === 'base' && a.length === 1) f.mood = 'infinitive';
   if (has('will', 'shall')) f.tense = 'future';
   else if (has('would')) f.mood = 'conditional';
   else if (has('may', 'might')) f.mood = 'subjunctive';
   if (has('have', 'has', 'had') && (form === 'pp' || form === 'past')) f.aspect = 'perfect';
-  if (form === 'ing' && has('am', 'is', 'are', 'was', 'were', 'be', 'been')) f.aspect = 'progressive';
+  // ("has been running": the "has" matters more)
+  if (form === 'ing' && has('been') && has('have', 'has', 'had')) f.aspect = 'perfect';
+  else if (form === 'ing' && has('am', 'is', 'are', 'was', 'were', 'be', 'been')) f.aspect = 'progressive';
   if ((form === 'pp' || form === 'past') && has('am', 'is', 'are', 'was', 'were', 'be', 'been', 'being') && !(has('have', 'has', 'had') && !has('been'))) f.voice = 'passive';
   if (has('used')) Object.assign(f, { tense: 'past', aspect: 'progressive', used: true });
   if (!f.tense) {
@@ -3681,6 +3835,40 @@ interface BuildOptions {
   leftOut?: boolean;
 }
 
+/** "The boy sees two things: the house and the river", "The boy said: the house is good": each side of the colon, built apart. */
+function aroundColon(lang: LanguageDoc, english: string, opts: BuildOptions): ReturnType<typeof englishToConlangPlain> | undefined {
+  const m = /^([^:]*\p{L}[^:]*):\s+([^:]*\p{L}[^:]*)$/u.exec(english.trim());
+  if (!m) return undefined;
+  const [, left, right] = m;
+  const L = readEnglish(lang, left);
+  if (!L.some((c) => c.verb)) return undefined;
+  const a = englishToConlangPlain(lang, `${left}.`, opts);
+  const R = readEnglish(lang, right);
+  let b: ReturnType<typeof englishToConlangPlain> | undefined;
+  const lc = L[L.length - 1];
+  const last = lc.nouns[lc.nouns.length - 1];
+  const lv = lc.verb && sentenceContext(lang).byId.get(lc.verb.wordIds[0]);
+  // (with the subject before it: "Two boys run: the king and the father")
+  if (!R.some((c) => c.verb || c.onlyHelper) && !(last?.rel === 'subject' && lv?.valency !== 'transitive' && lv?.valency !== 'ditransitive')) {
+    // a list: in the case of the noun it goes with ("two things")
+    const at = last && last.rel !== 'subject' ? left.toLowerCase().lastIndexOf(last.text.replace(/^(\w+) (?=.* )/, (x) => (x.trim() === last.rel ? '' : x)).toLowerCase()) : -1;
+    const said = englishToConlangPlain(lang, at > 0 ? `${left.slice(0, at)}${right}` : `${left} ${right}`, opts);
+    const words = (x: string) => x.replace(/[.!?]$/, '').split(/\s+/);
+    const p = words(a.text), q = words(said.text);
+    let i = 0, j = 0;
+    while (i < p.length && i < q.length && p[i] === q[i]) i++;
+    while (j < p.length - i && j < q.length - i && p[p.length - 1 - j] === q[q.length - 1 - j]) j++;
+    const list = q.slice(i, q.length - j);
+    if (said.text && list.length && p.length - i - j <= (at > 0 ? words(last!.text).length : 0)) b = { ...said, text: list.join(' ') };
+  }
+  b ??= englishToConlangPlain(lang, right, opts);
+  if (!a.text || !b.text) return undefined;
+  const end = english.trim().match(/[.!?]+$/)?.[0] ?? '.';
+  const second = b.text.replace(/[.!?]$/, '');
+  const notes = [...(a.notes ?? []), ...(b.notes ?? [])];
+  return { text: `${a.text.replace(/[.!?]$/, '')}: ${/^\p{Lu}/u.test(right) ? second[0].toUpperCase() + second.slice(1) : second[0].toLowerCase() + second.slice(1)}${end}`, gloss: `${a.gloss} ${b.gloss}`, missing: [...new Set([...a.missing, ...b.missing])], ...(notes.length ? { notes } : {}) };
+}
+
 function englishToConlangQuoted(lang: LanguageDoc, english: string, opts: BuildOptions): { text: string; gloss: string; missing: string[]; notes?: string[] } {
   // direct speech: each quotation and the words around it are translated apart, then put back with the marks as typed
   const spans = [...english.matchAll(/([“"«„])([^”"»“«„]+)([”"»])/g)];
@@ -3732,7 +3920,7 @@ function englishToConlangQuoted(lang: LanguageDoc, english: string, opts: BuildO
     const notes = built.flatMap((r) => r.notes ?? []);
     return { text, gloss: built.map((r) => r.gloss).filter(Boolean).join(' '), missing: [...new Set(built.flatMap((r) => r.missing))], ...(notes.length ? { notes } : {}) };
   }
-  return englishToConlangPlain(lang, english, opts);
+  return aroundColon(lang, english, opts) ?? englishToConlangPlain(lang, english, opts);
 }
 
 /** For each English word left as a gap because its only word is tagged "Don't use when translating": say which. */
@@ -3906,6 +4094,39 @@ function englishToConlangPlain(lang: LanguageDoc, english: string, opts: BuildOp
     if (host.infSubject === x) subjectInf.add(inf);
     work.push(inf);
   };
+  /** "can", "must have", "has to": the helper before the verb, for one the language has a verb for */
+  const helperOf = (c: EnglishClauseReading): string | undefined => {
+    const t = ` ${(c.verb?.text ?? '').toLowerCase()} `;
+    const h = /^ ((?:can|could|must|should)(?: have)?|(?:has|have|had) to|(?:is|are|was|were|am) able to) \w+ $/.exec(t)?.[1];
+    const g = !h ? '' : /can|could|able/.test(h) ? 'can|be able to' : /should/.test(h) ? 'should|ought to|need' : 'must|have to|need';
+    return h && lang.words.some((w) => wordKind(syn, w) === 'verb' && w.meanings.some((m) => new RegExp(`^(to )?(${g})$`, 'i').test(cleanGloss(m.gloss)))) ? h : undefined;
+  };
+  const modalJoined = new Map<EnglishClauseReading, ID>();
+  /** "can run and sing", "wants to run and to sing": one "can" for both. The clauses after it that it takes are hung on it; says how many.
+   * (Not inside "who …" or "says that …": the checker reads one "can" there with the nearest verb only.) */
+  const oneCan = (ec: EnglishClauseReading, after: EnglishClauseReading[]): number => {
+    const h = helperOf(ec);
+    if (!ec.verb || !(ec.infinitive || h)) return 0;
+    // "wants to run and sing": a plain verb that doesn't go with "he wants"
+    const s0 = ec.nouns.find((n) => n.rel === 'subject');
+    const toVerb = !!ec.infinitive || / to \w+$/.test(ec.verb.text);
+    const plainAfter = (x: EnglishClauseReading) => toVerb && !/\s/.test(x.verb!.text) && x.verb!.features.mood === 'indicative' && x.verb!.features.tense === 'present' && x.verb!.features.person === undefined
+      && (ec.verb!.features.tense === 'past' || (!!s0 && !s0.plural && !ec.nouns.some((n) => n.joined && n.rel === 'subject') && (!s0.pronoun || (s0.pronoun.person === 3 && !s0.pronoun.plural))));
+    let n = 0;
+    for (const x of after) {
+      const joins = joining(x.joiner ?? '');
+      if (!x.verb?.wordIds.length || !['and', 'or', 'but'].includes(x.joiner ?? '') || !joins || x.lead || x.afterComma || x.nouns.some((y) => y.rel === 'subject') || x.infinitive || x.predicate || x.clausePair || x.verb.negative) break;
+      if (!(x.verb.features.mood === 'infinitive' || plainAfter(x) || (h && helperOf(x) === h && !ec.verb.negative))) break;
+      addRelatives(x);
+      x.verb.features = { tense: 'present', ...(x.verb.features.voice === 'passive' ? { voice: 'passive' as const } : {}) };
+      x.verb.text = x.verb.text.split(' ').pop()!;
+      embeddedIn.set(x, ec);
+      if (!ec.infinitive) modalJoined.set(ec, modalJoined.get(ec) ?? joins.id);
+      work.push(x);
+      n++;
+    }
+    return n;
+  };
   /** "asks who opened the door": the question → the clause it hangs on */
   const askedIn = new Map<EnglishClauseReading, EnglishClauseReading>();
   for (let k = 0; k < E.length; k++) {
@@ -3923,6 +4144,7 @@ function englishToConlangPlain(lang: LanguageDoc, english: string, opts: BuildOp
       embeddedIn.set(half, ec);
       work.push(half);
     }
+    k += oneCan(ec, E.slice(k + 1));
     const next = E[k + 1];
     // "sees the girl run": a verb of seeing or making takes the object and an infinitive, as "say" does with "that"
     const seeMakeV = !!vw && !vw.complement && vw.meanings.some((m) => /^(to )?(see|hear|watch|feel|notice|make|let|observe)$/i.test(m.gloss.trim())) && !!next?.verb?.text && !/\b(is|are|was|were|has|had|have|will|\w+s|\w+ed)$/.test(next.verb.text);
@@ -3930,9 +4152,9 @@ function englishToConlangPlain(lang: LanguageDoc, english: string, opts: BuildOp
       const embed = (x: EnglishClauseReading) => {
         addRelatives(x);
         if (x.infinitive) addInfinitive(x.infinitive, x);
+        k++;
         embeddedIn.set(x, ec);
         work.push(x);
-        k++;
       };
       embed(next);
       // "said that the enemies came and the king fled": both halves are said, with no comma between and nothing in its
@@ -3997,6 +4219,7 @@ function englishToConlangPlain(lang: LanguageDoc, english: string, opts: BuildOp
   const capWords = new Set<string>();
   const lowerFirst = (x: string) => (capWords.has(x.split(/[\s,]/)[0]) ? x : x[0].toLowerCase() + x.slice(1));
   let prevWasSubordinate = false;
+  let prevPast = false;
   for (const ec of work) {
     let joinWord = ec.joiner ? joining(ec.joiner) : undefined;
     if (!joinWord && ec.joiner === 'whether' && (joinWord = joining('if'))) said.add('whether');
@@ -4053,7 +4276,9 @@ function englishToConlangPlain(lang: LanguageDoc, english: string, opts: BuildOp
     if (!embeddedIn.has(ec) && !relOf.has(ec) && !askedIn.has(ec)) prevCommand = isCommand;
     // "let's run": the present subjunctive, 1st person plural
     // "If the boy came, I would sing": both halves in the past (imperfect) subjunctive
-    const unreal = E.some((c) => c.joiner === 'if') && E.some((c) => c.verb?.features.mood === 'conditional') && (ec.joiner === 'if' ? ec.verb.features.tense === 'past' : ec.verb.features.mood === 'conditional');
+    // ("as if he were a king": it needs no "would")
+    const asIf = (ec.asIf || ec.joiner === 'as if') && ec.verb.features.tense === 'past' && ec.verb.features.mood === 'indicative';
+    const unreal = E.some((c) => c.joiner === 'if') && E.some((c) => c.verb?.features.mood === 'conditional') && (ec.joiner === 'if' ? ec.verb.features.tense === 'past' : ec.verb.features.mood === 'conditional') || asIf;
     // "I would sing", with no "if" and no conditional of its own: the form unreal "if" sentences use, or a word for "would"
     const wouldAlone = !unreal && ec.verb.features.mood === 'conditional' && !embeddedIn.has(ec) && !hasConditional;
     // (not after "that", "because": there it isn't read as "would"; nor when the verb's form is the plain statement's too)
@@ -4073,9 +4298,12 @@ function englishToConlangPlain(lang: LanguageDoc, english: string, opts: BuildOp
       return !!rest && inflect(lang, w, rest, ctx).ipa === inflect(lang, w, { ...rest, ...plain }, ctx).ipa;
     };
     const wouldForm = sameAsPlain(vId, ec.verb.features.voice ?? 'active') ? undefined : wouldF;
-    if ((wouldAlone && !wouldForm) || (unreal && ec.joiner !== 'if' && !hasConditional && !unrealForms(lang, syn))) missing.push('would');
+    if ((wouldAlone && !wouldForm) || (unreal && ec.joiner !== 'if' && !asIf && !hasConditional && !unrealForms(lang, syn))) missing.push('would');
     const impfAspect: VerbFeatures['aspect'] = lang.grammar.categories.some((c) => c.values.some((v) => valueMeans(c, v.id) === 'imperfect')) ? 'progressive' : 'simple';
-    const want: VerbFeatures = unreal || wouldForm?.bundle
+    const futureSays = !unreal && !wouldForm && ec.verb.features.mood === 'conditional' && !hasConditional && prevPast && posBundles(lang, verbPos).some((b) => verbFeatures(lang, b, ctx.byId.get(vId)).tense === 'future');
+    prevPast = ec.verb.features.tense === 'past';
+    if (futureSays) missing.splice(missing.lastIndexOf('would'), 1);
+    const want: VerbFeatures = futureSays ? { tense: 'future', aspect: 'simple', mood: 'indicative', voice: ec.verb.features.voice ?? 'active', person, plural } : unreal || wouldForm?.bundle
       ? { tense: 'past', aspect: wouldHave ? 'perfect' : impfAspect, mood: 'subjunctive', voice: ec.verb.features.voice ?? 'active', person, plural }
       : ec.letUs
       ? { tense: 'present', aspect: 'simple', mood: 'subjunctive', voice: 'active', person, plural }
@@ -4108,6 +4336,15 @@ function englishToConlangPlain(lang: LanguageDoc, english: string, opts: BuildOp
         best = b;
       }
     }
+    // "will run", "has run", "may have run", in a form that says no more than "runs", "may run"
+    const lost = infSpecs.has(ec) || embeddedIn.has(ec) || wouldForm || wouldAlone || unreal || / (can|could|must|should|ought) /.test(` ${ec.verb.text.toLowerCase()} `) || helperOf(ec) ? undefined
+      : want.tense === 'future' ? 'will' : want.aspect === 'perfect' && want.tense === 'present' ? / (has|have|had) /.exec(` ${ec.verb.text.toLowerCase()} `)?.[1] : undefined;
+    if (lost) {
+      const vw = ctx.byId.get(vId)!;
+      const f = verbFeatures(lang, best, vw);
+      const now = { ...best, ...Object.fromEntries(lang.grammar.categories.filter((c) => best[c.id]).flatMap((c) => c.values.filter((v) => valueMeans(c, v.id) === 'present').slice(0, 1).map((v) => [c.id, v.id]))) };
+      if ((lost === 'will' ? f.tense !== 'future' : f.aspect !== 'perfect' && f.tense !== 'past') || (JSON.stringify(now) !== JSON.stringify(best) && inflect(lang, vw, best, ctx).ipa === inflect(lang, vw, now, ctx).ipa)) missing.push(lost);
+    }
     // the degree value meaning "superlative" (the best)
     const supBundle = ((): Bundle => {
       for (const c of lang.grammar.categories) {
@@ -4122,7 +4359,7 @@ function englishToConlangPlain(lang: LanguageDoc, english: string, opts: BuildOp
     if (ec.letUs && !hortB) missing.push("let's");
     if (hortB) best = { ...best, ...hortB };
     const unrealB = unreal ? unrealForms(lang, syn) : undefined;
-    if (unrealB) best = { ...best, ...(ec.joiner === 'if' ? unrealB.ifBundle : unrealB.mainBundle) };
+    if (unrealB) best = { ...best, ...(ec.joiner === 'if' || asIf ? unrealB.ifBundle : unrealB.mainBundle) };
     // "If the boy had come, I would have sung": the same forms in the pluperfect, for a language that has one
     const hadB = unrealB && ec.verb.features.aspect === 'perfect' ? bareWouldHave(lang, syn) : undefined;
     if (hadB) best = { ...best, ...hadB };
@@ -4478,9 +4715,11 @@ function englishToConlangPlain(lang: LanguageDoc, english: string, opts: BuildOp
         // "for three years", "on that day": a time takes the object's or the instrument's case, with no word for it
         const timeN = n.wordIds.some((id) => ctx.byId.get(id)?.kinds?.includes('time'));
         const timeCase = timeN ? (n.rel === 'for' ? syn.roleMarking.object : ['on', 'in', 'at', 'during'].includes(n.rel) ? syn.roleMarking.instrument : undefined) : undefined;
-        const adpF = timeCase && Object.keys(timeCase).length ? undefined : adpositionFor(n.rel);
+        // "at home": a form of "house" for it ("domi")
+        const homeCase = n.text === 'in house' && /\bat home\b/i.test(english) ? syn.roleMarking.location : undefined;
+        const adpF = homeCase || (timeCase && Object.keys(timeCase).length) ? undefined : adpositionFor(n.rel);
         const adp = adpF && ctx.byId.get(adpF.wordId);
-        const cs = timeCase && Object.keys(timeCase).length ? timeCase : n.gerund && n.rel === 'by' && Object.keys(syn.roleMarking.instrument ?? {}).length ? syn.roleMarking.instrument : caseFor(n.rel);
+        const cs = homeCase ?? (timeCase && Object.keys(timeCase).length ? timeCase : n.gerund && n.rel === 'by' && Object.keys(syn.roleMarking.instrument ?? {}).length ? syn.roleMarking.instrument : caseFor(n.rel));
         // (a gerund has only some of the cases)
         const has = (m: Bundle) => !n.gerund || !inflect(lang, ctx.byId.get(n.wordIds[0])!, completeBundle(lang, ctx.byId.get(n.wordIds[0])!, m), ctx).missing;
         if (n.gerund && n.rel === 'by' && cs && has(cs)) spec.obliques!.push({ case: cs, noun: p });
@@ -4572,13 +4811,13 @@ function englishToConlangPlain(lang: LanguageDoc, english: string, opts: BuildOp
         const needs = !!modalWord && modalWord.meanings.some((m) => /^(to )?need$/i.test(cleanGloss(m.gloss)));
         const passInf = passiveE ? infBundle(vId, { tense: 'present', aspect: 'simple', voice: 'passive' }, { tense: 'present' }) : undefined;
         const passOk = !passiveE || (!!passInf && verbFeatures(lang, passInf).voice === 'passive');
-        const gdv = (key === 'have to' || key === 'must') && (!modalWord || (needs && (key === 'have to' || !passOk))) ? ctx.participles.find((w) => w.participleOf?.verbId === vId && participleDef(lang, w)?.kind === 'gerundive') : undefined;
+        const gdv = (key === 'have to' || key === 'must') && (!modalWord || (needs && ((key === 'have to' && !spec.negative) || !passOk))) ? ctx.participles.find((w) => w.participleOf?.verbId === vId && participleDef(lang, w)?.kind === 'gerundive') : undefined;
         const be = gdv ? lang.words.find((w) => wordKind(syn, w) === 'verb' && isCopula(w)) : undefined;
         const agentCase = syn.obligationAgentCase && Object.keys(syn.obligationAgentCase).length ? syn.obligationAgentCase : syn.roleMarking.indirect;
         const byGdv = !!gdv && !!be && (passiveE || (!!spec.object && !!agentCase));
         const modal = byGdv ? undefined : modalWord;
         if (byGdv && gdv && be) {
-          const tense: VerbFeatures['tense'] = / (had|was|were) /.test(ew) ? 'past' : / will /.test(ew) ? 'future' : 'present';
+          const tense: VerbFeatures['tense'] = / (had|was|were|did) /.test(ew) ? 'past' : / will /.test(ew) ? 'future' : 'present';
           let newSubj = spec.subject;
           if (!passiveE) {
             if (spec.subject) spec.obliques!.push({ case: agentCase!, noun: spec.subject });
@@ -4606,19 +4845,26 @@ function englishToConlangPlain(lang: LanguageDoc, english: string, opts: BuildOp
           if (sw) usedIds.push(sw.id);
         } else if (!modal) missing.push(key);
         else {
-          const tense: VerbFeatures['tense'] = / (could|had|was|were) /.test(ew) ? 'past' : / will /.test(ew) ? 'future' : 'present';
+          const tense: VerbFeatures['tense'] = / (could|had|was|were|did) /.test(ew) ? 'past' : / will /.test(ew) ? 'future' : 'present';
           const would = ec.verb.features.mood === 'conditional';
           // "should" with a word for "need": its imperfect subjunctive ("needed")
+          // "could have run", "should have run": the pluperfect of the form that says "would"; "must have run": the infinitive's
+          const haveRun = / (can|could|must|should) have (?!to )/.test(ew);
+          const didOf = haveRun && key !== 'must';
           const needed = key === 'should' && modal.meanings.some((m) => /^(to )?need$/i.test(cleanGloss(m.gloss)));
           let mb: Bundle = {};
           let ms = -1;
           for (const b of posBundles(lang, verbPos)) {
             const f = verbFeatures(lang, b, modal);
-            const sc = (f.tense === (needed ? 'past' : tense) ? 4 : 0) + (f.aspect === (needed ? impfAspect : 'simple') ? 2 : 0) + (f.mood === (needed ? 'subjunctive' : would && hasConditional ? 'conditional' : 'indicative') ? 3 : 0) + (f.voice === 'active' ? 2 : 0) + (f.person === undefined || f.person === person ? 1 : 0) + (f.plural === undefined || f.plural === plural ? 1 : 0);
+            const sc = (f.tense === (needed || didOf ? 'past' : tense) ? 4 : 0) + (f.aspect === (didOf ? 'perfect' : needed ? impfAspect : 'simple') ? (didOf ? 5 : 2) : 0) + (f.mood === (needed || didOf ? 'subjunctive' : would && hasConditional ? 'conditional' : 'indicative') ? 3 : 0) + (f.voice === 'active' ? 2 : 0) + (f.person === undefined || f.person === person ? 1 : 0) + (f.plural === undefined || f.plural === plural ? 1 : 0);
             if (sc > ms) {
               ms = sc;
               mb = b;
             }
+          }
+          if (didOf) {
+            const f = verbFeatures(lang, mb, modal);
+            if (f.aspect !== 'perfect' || f.tense !== 'past' || (f.mood !== 'subjunctive' && f.mood !== 'conditional')) missing.push('have');
           }
           // "I would be able to run": "would" goes on the verb for "can"
           if (would && !embeddedIn.has(ec)) {
@@ -4626,12 +4872,20 @@ function englishToConlangPlain(lang: LanguageDoc, english: string, opts: BuildOp
             if (wb) mb = { ...mb, ...wb };
             else if (!hasConditional) missing.push('would');
           }
-          const ib = passiveE ? (passOk ? passInf : undefined) : infBundle(vId, { tense: 'present', aspect: 'simple' }, { tense: 'present' });
+          const hadB = haveRun && key === 'must' ? infBundle(vId, { tense: 'past', aspect: 'perfect', ...(passiveE ? { voice: 'passive' as const } : {}) }, { tense: 'present' }) : undefined;
+          const hadOk = !!hadB && !bundleWants(lang, hadB, ['present']) && (!passiveE || verbFeatures(lang, hadB).voice === 'passive');
+          if (haveRun && key === 'must' && !hadOk) missing.push('have');
+          const ib = hadOk ? hadB : passiveE ? (passOk ? passInf : undefined) : infBundle(vId, { tense: 'present', aspect: 'simple' }, { tense: 'present' });
+          // "must not run" is "gerre le vostt"; "does not have to run" is "gerre vostt le"
+          const forbids = needs && key === 'must' && !!spec.negative && !!syn.negation?.particleWordId;
+          if (forbids) spec.negative = false;
+          const joinedInf = spec.infinitive && modalJoined.has(ec) ? spec.infinitive : undefined;
           // "should not run": "not" as a statement says it, though the form is a wish's
           if (spec.negative) spec.plainNot = true;
           if (!ib) missing.push(ec.verb.text);
           else {
-            spec.infinitive = { verb: { wordId: vId, bundle: ib }, ...(spec.object ? { object: spec.object } : {}), ...(spec.infinitive ? { infinitive: spec.infinitive } : {}) };
+            const { and: more, ...own } = joinedInf ?? { and: undefined };
+            spec.infinitive = { verb: { wordId: vId, bundle: ib }, ...(forbids ? { negative: true } : {}), ...(spec.object ? { object: spec.object } : {}), ...(joinedInf ? { and: [{ wordId: modalJoined.get(ec)!, infinitive: own as InfinitiveSpec }, ...(more ?? [])] } : spec.infinitive ? { infinitive: spec.infinitive } : {}) };
             spec.object = undefined;
             spec.verb = { wordId: modal.id, bundle: mb };
             usedIds.push(vId);
