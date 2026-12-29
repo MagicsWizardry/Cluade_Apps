@@ -57,6 +57,16 @@ const pronounIds = (lang: LanguageDoc) => new Set(pronounPos(lang).map((p) => p.
 
 /** What one sentence tells the ones around it: inside its quotations, and outside them. */
 export interface Tells { plain: { speaker: boolean; addressed: boolean }; quote: { speaker: boolean; addressed: boolean }; thing: boolean; named: Mention[]; about?: Mention; /** who says its quotation, when a noun names them */ by?: ID }
+/** the people and things these words name */
+function mentionsIn(lang: LanguageDoc, toks: CheckedToken[], pron: Set<ID>): Mention[] {
+  const ctx = sentenceContext(lang);
+  return toks.flatMap((t) => {
+    const w = t.wordId ? ctx.byId.get(t.wordId) : undefined;
+    if (!w || t.kind !== 'noun' || w.special) return [];
+    const f = features(lang, { ...w.fixed, ...t.bundle });
+    return !pron.has(w.posId) || f.person === 3 ? [{ gender: f.gender, plural: f.plural }] : [];
+  });
+}
 const toldBy = new WeakMap<CheckResult, Tells>();
 export function tells(lang: LanguageDoc, r: CheckResult): Tells {
   let t = toldBy.get(r);
@@ -69,13 +79,7 @@ function tellsOf(lang: LanguageDoc, r: CheckResult): Tells {
     const at = r.tokens.map((t, i) => (inQuote(r, i) === q ? t : { text: '', readings: 0 }));
     return { speaker: at.some((t) => t.text && settledPerson(lang, t, pron) === 1), addressed: addressesSomebody(lang, { ...r, tokens: at }) };
   };
-  const named: Mention[] = [];
-  for (const t of r.tokens) {
-    const w = t.wordId ? ctx.byId.get(t.wordId) : undefined;
-    if (!w || t.kind !== 'noun' || w.special) continue;
-    const f = features(lang, { ...w.fixed, ...t.bundle });
-    if (!pron.has(w.posId) || f.person === 3) named.push({ gender: f.gender, plural: f.plural });
-  }
+  const named = mentionsIn(lang, r.tokens, pron);
   const main = [...r.clauses].reverse().find((c) => !c.kind && c.toks.some((k) => r.tokens[k].role === 'subject'));
   const s = main?.toks.filter((k) => r.tokens[k].role === 'subject') ?? [];
   const f = s.length === 1 && !r.links.some((l) => l.type === 'and' && (l.from === s[0] || l.to === s[0])) ? features(lang, { ...ctx.byId.get(r.tokens[s[0]].wordId ?? '')?.fixed, ...r.tokens[s[0]].bundle }) : undefined;
@@ -132,16 +136,19 @@ export function chooseReadings(lang: LanguageDoc, r0: CheckResult, said: Said, p
   const wanted = new Map<number, string>();
   // (again after each change: "He loves you and praises you", where the second half shares what the first one got)
   for (let more = !!said.about && said.about.gender !== 'n' && !!said.named?.length, turn = 0; more && r.near && turn < 4; turn++) {
-    const fits = (words: { wordId: ID; bundle: Bundle; role?: string }[]) => words.reduce((t, w) => {
+    // (what the sentence itself names before this clause counts too: "The house is good and it runs")
+    const earlier = (at: number) => { const first = Math.min(...(r.clauses[at]?.toks ?? [0])); return mentionsIn(lang, r.tokens.slice(0, first), pron); };
+    const fits = (words: { wordId: ID; bundle: Bundle; role?: string }[], named: Mention[]) => words.reduce((t, w) => {
       if (w.role !== 'subject' || !isPron(w.wordId) || ctx.byId.get(w.wordId)?.special) return t;
       const f = features(lang, w.bundle);
-      return f.person === 3 && f.gender && !said.named!.some((m) => (m.gender ?? f.gender) === f.gender && (m.plural ?? f.plural) === f.plural) ? t - (turn ? 0.5 : 0.3) : t;
+      return f.person === 3 && f.gender && !named.some((m) => (m.gender ?? f.gender) === f.gender && (m.plural ?? f.plural) === f.plural) ? t - (turn ? 0.5 : 0.3) : t;
     }, 0);
     more = false;
     for (const n of r.near) {
       const now = n.list[n.chosen];
       if (!now) continue;
-      const worth = (x: (typeof n.list)[number]) => fits(x.words) - x.score;
+      const named = [...said.named!, ...earlier(n.clause)];
+      const worth = (x: (typeof n.list)[number]) => fits(x.words, named) - x.score;
       const top = n.list.reduce((a, b) => (worth(b) > worth(a) + 1e-9 ? b : a), now);
       if (worth(top) <= worth(now) + LEAVE || wanted.has(n.clause)) continue;
       wanted.set(n.clause, top.shape);

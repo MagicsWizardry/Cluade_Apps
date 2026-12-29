@@ -1322,11 +1322,13 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     return i.length === 1 && !nouns.some((n) => matches(n.bundle, syn.roleMarking.subject)) && (i[0].word.valency === 'intransitive' || isCopula(i[0].word) ? os > 0 : i[0].word.valency === 'transitive' && os > 1);
   })();
   const passiveValue = (b: Bundle) => Object.entries(b).some(([c, x]) => /^passive/i.test(lang.grammar.categories.find((k) => k.id === c)?.values.find((k) => k.id === x)?.name ?? ''));
+  // ("korm domm stu kapre": the house goes with "to")
+  const byAdp = (n: Choice) => { const d = syn.adposition === 'post' ? 1 : -1; let k = n.tok + d; while (ch.some((x) => x.kind === 'adjective' && x.tok === k)) k += d; const p = ch.find((x) => x.kind === 'adposition' && x.tok === k); return !!p && governedCases(p.word).some((g) => matches(n.bundle, g.bundle)); };
   const sureThat = !!v && isCopula(v.word) && !isInf(v) && !v.word.complement && allVerbs.length > 1 && (() => {
     const sure = ch.filter((c) => isSure(c) || (thatClause && c.kind === 'adjective' && !c.word.participleOf && !isArticle(syn, c.word)));
     const i = allVerbs.filter((c) => c !== v && isInf(c));
     if (!sure.length || !i.length || !once(ctx, 'accInf', () => lang.words.some((w) => w.complement?.type === 'accInf'))) return false;
-    const o = nouns.filter((n) => matches(n.bundle, syn.roleMarking.object) && !matches(n.bundle, syn.roleMarking.subject));
+    const o = nouns.filter((n) => matches(n.bundle, syn.roleMarking.object) && !matches(n.bundle, syn.roleMarking.subject) && !byAdp(n));
     // "Kor monm pure hapo rit" (happy to see the king): one person only, whom the infinitive can take as its object
     if (!thatClause && i.length === 1 && o.length === 1 && ['transitive', 'ditransitive'].includes(i[0].word.valency ?? '') && !isCopula(i[0].word) && !passiveValue(i[0].bundle)
       && !cc.coord?.size && !cc.halves && nouns.some((n) => n !== o[0] && matches(n.bundle, syn.roleMarking.subject)) && !['mismatch', 'wrong'].includes(fits(lang, i[0].word, 'object', o[0].word))) return false;
@@ -2234,7 +2236,7 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
     // "Kor tirm plusom mort" (loves the girl more): the same beside one girl, who can't be more
     const muchOf = v && !isInf(v) && v.word.valency !== 'ditransitive' && a.kind === 'adjective' && a.word.meanings.some((m) => /^more$/i.test(m.gloss.trim())) && matches(a.bundle, syn.roleMarking.object) && !matches(a.bundle, syn.roleMarking.subject)
       ? (byRole.get('object') ?? []).filter((n) => n.kind === 'noun') : [];
-    if (muchOf.length === 1 && !numberIsPlural(muchOf[0].bundle) && !numberIsPlural(a.bundle) && !muchOf[0].word.kinds?.some((k) => k === 'substance' || k === 'idea')) {
+    if (muchOf.length === 1 && !(numberIsPlural(muchOf[0].bundle) && numberIsPlural(a.bundle)) && !muchOf[0].word.kinds?.some((k) => k === 'substance' || k === 'idea')) {
       roles.set(a.tok, 'object');
       links.push({ from: a.tok, to: v!.tok, type: 'object' });
       continue;
