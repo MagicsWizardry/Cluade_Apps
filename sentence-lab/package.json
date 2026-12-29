@@ -1,0 +1,20 @@
+{
+  "name": "sentence-lab",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit -p . && vite build && node tools/build-score.mjs",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p .",
+    "score": "node tools/build-score.mjs && node dist/score.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  }
+}
