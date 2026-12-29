@@ -29,6 +29,12 @@ const ASKS = [
   ['    if (fit.length === 1) out[-(i + 1)] = fit[0].reading;', '    if (fit.length > 1) fit = englishWording.fits?.(lang, r, i, fit, english) ?? fit;\n$'],
   // "could never see", where "never" makes "has seen" of other verbs
   ['    if (!sense && r.clauses.some((c) => c.toks.includes(i)', '    if (!sense && !englishWording.keepsTime?.(lang, i) && r.clauses.some((c) => c.toks.includes(i)'],
+  // one word for "like" and "as": which one is said, offered, meant by the typed English, and no mistake in the check
+  ["  const adpositionText = (i: number, passive: boolean): string => {\n    const pg = cleanGloss(toks[i].gloss);", "  const adpositionText = (i: number, passive: boolean): string => {\n    const pg = englishWording.likeOrAs?.(lang, r, i)?.find((x) => x.chosen)?.said ?? cleanGloss(toks[i].gloss);"],
+  ["  if (!w || !t.text) return [];\n  const l = r.links.find((x) => x.from === i && !x.shared);", "  if (!w || !t.text) return [];\n  const either = englishWording.likeOrAs?.(lang, r, i, placeOf(lang, r, i)?.noun);\n  if (either) return either;\n  const l = r.links.find((x) => x.from === i && !x.shared);"],
+  ["      if (ss.length === 2) return;\n    }\n", "$    if (englishWording.likeOrAs?.(lang, r, i)) { if (englishWording.saysAs?.(english)) out[-(i + 1)] = ss[1].pick; return; }\n"],
+  ["(t.sense ?? 0) >= placeOf(lang, r, k)!.sense ?", "(t.sense ?? 0) >= placeOf(lang, r, k)!.sense && !(t.role === 'adposition' && t.sense === 2) ?"],
+  ["        if (en.rel !== rn.rel && !(rn.rel === 'other' || en.rel === 'of' || rn.rel === 'of')) {", "        if (en.rel !== rn.rel && !(rn.rel === 'other' || en.rel === 'of' || rn.rel === 'of') && !englishWording.alike?.(lang, r, rn.tok, en.rel, rn.rel, english)) {"],
 ];
 const WITH = 'export function renderWith(';
 const INSIDE = ['function lexicon(', 'function featuresFromEnglish(', 'const LEFT_TIRED = ', 'function fillLeftOut(', 'function gapNotesFor(', 'function nounNumber(', 'const AUX = ', 'const PREPS = ', 'const PRON: ', 'const TO_VERB = '];
@@ -46,6 +52,9 @@ export const englishWording: {
   counts?: (gloss: string) => boolean;
   beside?: (lang: LanguageDoc, participle: number, said: string) => string;
   asksWould?: (lang: LanguageDoc, c: CheckedClause) => boolean;
+  likeOrAs?: (lang: LanguageDoc, r: CheckResult, token: number, beside?: number) => { said: string; text: string; pick: number; chosen: boolean }[] | undefined;
+  saysAs?: (english: string) => boolean;
+  alike?: (lang: LanguageDoc, r: CheckResult, noun: number, typed: string, read: string, english: string) => boolean;
   keepsTime?: (lang: LanguageDoc, verb: number) => boolean;
   fits?: (lang: LanguageDoc, r: CheckResult, token: number, fit: { text: string; reading: number }[], english: string) => { text: string; reading: number }[];
   finish?: (lang: LanguageDoc, text: string) => string;

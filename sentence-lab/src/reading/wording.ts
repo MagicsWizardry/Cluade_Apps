@@ -3,7 +3,7 @@
  * to guess from the ties between words, it now asks here first, and the answer comes from the tree
  * (the places are listed in tools/hook.mjs).
  */
-import { formEnglish, isCopula, linkingOf, plainEnglish, primaryGloss, pronounPos, sentenceContext, type CheckedClause, type CheckResult, type LanguageDoc, type Wording } from '../engine';
+import { formEnglish, isCopula, linkingOf, plainEnglish, primaryGloss, pronounPos, resolveSyntax, sentenceContext, wordKind, type CheckedClause, type CheckResult, type LanguageDoc, type Word, type Wording } from '../engine';
 import type { Rel } from '../grammar/tree';
 import { isNumber } from '../numbers';
 import { LOOKS } from './chart';
@@ -91,6 +91,34 @@ function fits(lang: LanguageDoc, r: CheckResult, token: number, fit: { text: str
   return left.length ? left : fit;
 }
 
+const LIKE = /^(like|as)$/i;
+const means = (w: Word, x: string) => w.meanings.some((m) => m.gloss.trim().toLowerCase() === x);
+/**
+ * "Sings like the good man", where one word is "like" and "as": "like" unless it's picked, or the typed English says "as".
+ * The numbers of a pick: 0 "like", 2 "as"; 1 is taken, it has always put the phrase with the noun before it.
+ * Not beside "is good": there "as good as" says it.
+ */
+function likeOrAs(lang: LanguageDoc, r: CheckResult, token: number, beside?: number): { said: string; text: string; pick: number; chosen: boolean }[] | undefined {
+  const { byId } = sentenceContext(lang), t = r.tokens[token], w = byId.get(t.wordId ?? '');
+  if (!w || t.role !== 'adposition' || !means(w, 'like') || !means(w, 'as')) return undefined;
+  const c = r.clauses.find((x) => x.toks.includes(token));
+  if (c?.toks.some((k) => { const v = byId.get(r.tokens[k].wordId ?? ''); return r.tokens[k].role === 'verb' && !!v && isCopula(v); }) && c.toks.some((k) => r.tokens[k].kind === 'adjective' && r.links.some((l) => l.from === k && (l.type === 'modifier' || l.type === 'complement')))) return undefined;
+  const noun = r.links.find((l) => l.to === token && l.type === 'adposition');
+  const n = noun && r.tokens[noun.from];
+  const the = (k: CheckResult['tokens'][number] | undefined) => { const x = k?.wordId ? formEnglish(lang, k.wordId, k.bundle ?? {}, true) : '…'; return `${k?.kind === 'noun' && !/^[A-Z]/.test(x) ? 'the ' : ''}${x}`; };
+  const say = (said: string, sense: number, before = '') => ({ said, text: `${before}${said} ${the(n)}`, pick: (t.reading ?? 0) + 1000 * sense, chosen: (t.sense ?? 0) === sense });
+  return [say('like', 0), say('as', 2), ...(beside !== undefined || t.sense === 1 ? [say('like', 1, beside !== undefined ? `${the(r.tokens[beside])} ` : '')] : [])];
+}
+const saysAs = (english: string) => /\bas\b/i.test(english) && !/\blike\b/i.test(english);
+/** "Like a good man", read as "as a good man": the same, when the word means both, the language has one word for the two, or it's "as good as". */
+function alike(lang: LanguageDoc, r: CheckResult, noun: number, typed: string, read: string, english: string): boolean {
+  if (!LIKE.test(typed) || !LIKE.test(read)) return false;
+  const { byId } = sentenceContext(lang), small = r.links.find((l) => l.from === noun && l.type === 'adposition');
+  const w = small && byId.get(r.tokens[small.to].wordId ?? ''), syn = resolveSyntax(lang);
+  return (!!w && means(w, typed.toLowerCase())) || /\bas \S+( \S+)? as\b/i.test(english)
+    || !lang.words.some((x) => x !== w && x.id !== w?.id && means(x, typed.toLowerCase()) && !['verb', 'noun', 'adjective'].includes(wordKind(syn, x)));
+}
+
 const SMALL = 'for|to|with|in|on|at|from|by|of|about|through|under|over|after|before|without|against|into';
 /** What is better said in another order, once the sentence is there. */
 function finish(_lang: LanguageDoc, text: string): string {
@@ -106,4 +134,4 @@ function finish(_lang: LanguageDoc, text: string): string {
   return s;
 }
 
-export const WORDING: Wording = { start, describes, said, counts: isNumber, beside, asksWould, keepsTime, fits, finish };
+export const WORDING: Wording = { start, describes, said, counts: isNumber, beside, asksWould, keepsTime, fits, likeOrAs, saysAs, alike, finish };

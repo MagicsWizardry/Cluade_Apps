@@ -40,3 +40,30 @@ describe('a sentence that fits badly gets a warning', () => {
   it('has none where it fits', () => { expect(alarms('Tir monm put.')).toEqual([]); });
   it('has one where a word is in the wrong form', () => { for (const s of ['E mon put.', 'Mon put tir gerat.']) expect(alarms(s).length, s).toBeGreaterThan(0); });
 });
+
+describe('one word for "like" and "as"', () => {
+  const having = (...sets: string[][]) => lab(madeUp((l) => {
+    const small = l.words.find((w) => w.lemma === 'tes')!;
+    sets.forEach((glosses, k) => l.words.push({ ...structuredClone(small), id: `quas${k}`, lemma: ['quas', 'zil'][k], meanings: glosses.map((gloss) => ({ gloss })) } as never));
+  }), 'both', english);
+  const issues = (T: ReturnType<typeof having>, text: string, typed: string) => T.checkEnglish(T.checkSentence(text), typed).filter((i) => i.code.startsWith('rel:'));
+  it('is said as it was typed, and "like" when nothing was typed', () => {
+    const T = having(['as', 'like']);
+    expect(T.englishToConlang('The boy sings like a good man.').readBack).toBe('The boy sings like the good man.');
+    expect(T.englishToConlang('The boy came as a king.').readBack).toBe('The boy came as the king.');
+    expect(T.englishToConlang('The boy is as good as the girl.').readBack).toBe('The boy is as good as the girl.');
+    expect(T.renderEnglish(T.checkSentence('Kor man bono quas kakt.'))).toBe('The boy sings like the good man.');
+  });
+  it('can be picked by hand; the pick that puts it with the noun keeps its number', () => {
+    const T = having(['as', 'like']);
+    const as = (n: number) => T.renderEnglish(T.checkSentence('Kor mon quas torat.', { [-3]: n }));
+    expect([0, 1000, 2000].map(as)).toEqual(['The boy came like the king.', 'The boy like the king came.', 'The boy came as the king.']);
+  });
+  it('is no mistake in the check, unless the language has another word for it', () => {
+    for (const T of [having(['as', 'like']), having(['as'])]) {
+      expect(issues(T, 'Kor man bono quas kakt.', 'The boy sings like a good man.')).toEqual([]);
+      expect(issues(T, 'Kor tir quas bono rit.', 'The boy is as good as the girl.')).toEqual([]);
+    }
+    expect(issues(having(['as'], ['like']), 'Kor man bono quas kakt.', 'The boy sings like a good man.')).toHaveLength(1);
+  });
+});

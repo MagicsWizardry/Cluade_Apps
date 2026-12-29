@@ -10,7 +10,7 @@ import type { Said } from '../../omnes-res/src/engine/context';
 
 export type { LanguageDoc, Word, ID, Category } from '../../omnes-res/src/engine/types';
 export type { EnglishClauseReading, EnglishNoun, EnglishInfinitive, EnglishParticipial, EnglishDifferences, VerbFeatures } from '../../omnes-res/src/engine/translate';
-export { englishToConlang, compareEnglish, englishPastValue, verbFeatures, renderEnglish, leftOutWords, settleWithEnglish, plainEnglish, formEnglish } from '../../omnes-res/src/engine/translate';
+export { englishToConlang, compareEnglish, englishPastValue, verbFeatures, renderEnglish, leftOutWords, settleWithEnglish, plainEnglish, formEnglish, checkEnglish } from '../../omnes-res/src/engine/translate';
 export { checkSentence, type CheckResult, type ResolvedSyntax, type BuiltWord, type BuiltClause, type ClauseSpec, type PhraseSpec, type InfinitiveSpec, type ParticipialSpec, type CheckedToken, type CheckedClause, type ParseLink, type SentenceIssue, type TokenRole, type NearReadings } from '../../omnes-res/src/engine/syntax';
 export {
   bareWould, bareWouldHave, bundleWants, completeBundle, existentialMode, governedCases, hortativeForm, infinitiveBundle, isArticle, numberPerson, passiveAgent, spellWord, unrealForms,
@@ -67,6 +67,12 @@ export interface Wording {
   asksWould?: (lang: LanguageDoc, c: syntax.CheckedClause) => boolean;
   /** of the forms a word can be, those the typed English still has room for */
   fits?: (lang: LanguageDoc, r: syntax.CheckResult, token: number, fit: { text: string; reading: number }[], english: string) => { text: string; reading: number }[];
+  /** a small word that means "like" and "as": both, with which one it is here; and with the noun `beside`, when it could go with that */
+  likeOrAs?: (lang: LanguageDoc, r: syntax.CheckResult, token: number, beside?: number) => { said: string; text: string; pick: number; chosen: boolean }[] | undefined;
+  /** the typed English says "as", not "like" */
+  saysAs?: (english: string) => boolean;
+  /** "like" typed and "as" read, or the other way round, are no difference */
+  alike?: (lang: LanguageDoc, r: syntax.CheckResult, noun: number, typed: string, read: string, english: string) => boolean;
   /** a verb that keeps its time beside "never" */
   keepsTime?: (lang: LanguageDoc, verb: number) => boolean;
   /** the whole sentence */

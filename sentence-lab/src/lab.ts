@@ -7,7 +7,7 @@
  *   new      the new readers and the new builder, whether or not they did better
  *   both     the old answer, unless the one of `new` is better (what this is meant to be used as)
  */
-import { buildClauseOld, buildPassage, checkPassage, englishToConlang, renderEnglish, checkSentence, withBuilder, withSentences, withWording, type CheckResult, type ClauseSpec, type LanguageDoc } from './engine';
+import { buildClauseOld, buildPassage, checkEnglish, checkPassage, englishToConlang, renderEnglish, checkSentence, withBuilder, withSentences, withWording, type CheckResult, type ClauseSpec, type LanguageDoc } from './engine';
 import { buildBoth, buildOld, buildWith, type Both, type Built } from './english/choose';
 import type { English } from './english/model';
 import { buildClause } from './grammar/from-spec';
@@ -56,6 +56,7 @@ export function lab(lang: LanguageDoc, mode: Mode, english: English, always = fa
     buildClause: (spec: ClauseSpec) => (mode === 'old' || mode === 'reader' ? buildClauseOld : buildClause)(l, spec),
     checkSentence: (s: string, choices?: Record<number, number>) => run(() => checkSentence(l, s, choices)),
     checkPassage: (body: string, translation = '', picks?: Parameters<typeof checkPassage>[3]) => run(() => checkPassage(l, body, translation, picks)),
+    checkEnglish: (r: CheckResult, typed: string) => run(() => checkEnglish(l, r, typed)),
     renderEnglish: (...a: Parameters<typeof renderEnglish> extends [unknown, ...infer R] ? R : never) => run(() => renderEnglish(l, ...a)),
   };
 }

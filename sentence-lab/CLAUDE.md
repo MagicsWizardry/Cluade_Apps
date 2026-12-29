@@ -67,6 +67,8 @@ A wrong reading: `readingsOf` gives the trees with their costs. If the right one
 
 To add one: find the line that guesses, add it to `ASKS`, answer it in `wording.ts`. Don't change words in the finished text except in `finish`: the old engine finds its words again by their text. With no tree for an answer, everything is as before.
 
+**One word for "like" and "as".** With both among its meanings it says "like", or "as" when the typed English does (`likeOrAs`). Picks on it: 0 "like", 2 "as"; 1 always meant "goes with the noun before it" and still does. The English check doesn't take the two for different when the word means both, the language has one word for them, or it's "as good as" (`alike`).
+
 **Number words** are known by their English (`src/numbers.ts`), any of them. Standing alone they are plural ("twenty-two ran"), and beside another description they go with the noun ("the twenty-two houses are good"): `wording.ts` tells the old engine so.
 
 **The switch.** `translate.ts` and `syntax.ts` have no way in for another reader or builder, so `tools/hook.mjs` renames a few functions while the files are *loaded*. If a file changes so that this no longer fits, loading stops with an error that names what's missing.
