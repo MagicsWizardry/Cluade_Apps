@@ -57,8 +57,8 @@ export const whole = (j?: Judged): boolean => !!j && j.words === 0;
 /** … and everybody does what they did */
 export const right = (j?: Judged): boolean => whole(j) && j!.roles === 0;
 
-/** Better by its words or by who does what, and worse by neither. */
-export const better = (a: Judged, b: Judged): boolean => a.words <= b.words && a.roles <= b.roles && (a.words < b.words || a.roles < b.roles);
+/** Better by its words or by who does what, and worse by neither; or every word said where the other one loses some. */
+export const better = (a: Judged, b: Judged): boolean => (whole(a) && !whole(b)) || a.words <= b.words && a.roles <= b.roles && (a.words < b.words || a.roles < b.roles);
 
 /** The words are all there, and yet it says something else: that is told, not passed over. */
 const tellRoles = (j: Judged): Judged => (whole(j) && j.roleDifferences

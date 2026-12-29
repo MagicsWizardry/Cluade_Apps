@@ -8,7 +8,7 @@ import { coordinates, existentialMode, governedCases, infTypeOf, isCopula, order
 import type { Grammar } from '../grammar/rules';
 import { sayClause, words as wordsOfClause, write } from '../grammar/say';
 import { node, type Bundle, type Node, type Rel } from '../grammar/tree';
-import { Chart, type Kid, type Part, type PartRel } from './chart';
+import { Chart, hasDone, hasIt, type Kid, type Part, type PartRel } from './chart';
 import { isCommand, isPassive, type Cand, type Words } from './words';
 
 /** A part of the tree with the tokens it was read from. */
@@ -113,10 +113,10 @@ class Maker {
     if (who && being && him) { n.kids[n.kids.indexOf(who)] = { ...him, rel: 'subject' }; being.kids[being.kids.indexOf(him)] = { ...who, rel: 'predicate', how: 'far' }; }
     // "regem vult videre": the infinitive's object, put to the verb over it
     const inf = n.kids.find((k) => k.rel === 'infinitive'), obj = n.kids.findIndex((k) => k.rel === 'object');
-    if (inf && obj >= 0 && n.c?.word && inf.c?.word && !inf.kids.some((k) => k.rel === 'object')) {
+    if (inf && obj >= 0 && n.c?.word && inf.c?.word && !hasIt(n.c.word) && !inf.kids.some((k) => k.rel === 'object')) {
       const moved = n.kids[obj], { valency } = inf.c.word, wants = infTypeOf(n.c.word)?.type;
       if (isPassive(this.g.lang, inf.c.word, inf.c.b)) { if (!inf.kids.some((k) => k.rel === 'subject')) { n.kids.splice(obj, 1); inf.kids.unshift({ ...moved, rel: 'subject' }); } } else if (valency === 'transitive' || valency === 'ditransitive' || (wants === 'infinitive' && valency !== 'intransitive')) { n.kids.splice(obj, 1); inf.kids.push({ ...moved, how: moved.how ?? 'far' }); this.extra -= 0.2; }
-      else if (!inf.kids.some((k) => k.rel === 'subject') && wants !== 'infinitive') { n.kids.splice(obj, 1); inf.kids.unshift({ ...moved, rel: 'subject' }); }
+      else if (!inf.kids.some((k) => k.rel === 'subject') && wants !== 'infinitive' && (wants || hasDone(n.c.word))) { n.kids.splice(obj, 1); inf.kids.unshift({ ...moved, rel: 'subject' }); }
     }
   }
 
@@ -295,7 +295,10 @@ function offBy(g: Grammar, w: Words, c: Read, all: Read[]): number {
   for (const k of at) { const t = w.toks[k]; if (t.clitic === 'before' && typed.length && at.includes(k - 1)) typed[typed.length - 1] += t.text.toLowerCase(); else typed.push(t.text.toLowerCase()); }
   let said: string[];
   try {
-    const s = sayClause(g, forSaying(c, all));
+    const tree = forSaying(c, all);
+    // (a question without its question word is no mistake in the reading)
+    if (tree.clause?.mood === 'question' && w.asks === undefined) tree.clause = { ...tree.clause, mood: undefined };
+    const s = sayClause(g, tree);
     said = write(g, wordsOfClause(s), 'spelling').toLowerCase().split(/[\s,]+/).filter(Boolean);
   } catch { return 0.5; }
   // the most words in the order typed; and how many aren't there at all

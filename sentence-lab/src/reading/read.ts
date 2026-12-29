@@ -4,11 +4,12 @@
  *   new    always the new reading
  *   both   the old answer, unless the new reading is clearly better; the other one is in the menu
  */
-import { checkSentenceOld, chooseReadings, describeParse, glossText, leftOutWords, renderEnglish, type CheckResult, type LanguageDoc, type NearReadings, type SaidAround } from '../engine';
+import { checkSentenceOld, chooseReadings, describeParse, glossText, leftOutWords, numberPerson, renderEnglish, type CheckedToken, type CheckResult, type LanguageDoc, type NearReadings, type SaidAround } from '../engine';
 import { grammarOf, type Grammar } from '../grammar/rules';
 import { answerOf, partsOf, shapeOf, tiesOf, type Quote } from './answer';
 import { readingsOf, type Reading } from './settle';
-import { wordsOf, type Words } from './words';
+import type { Bundle } from '../grammar/tree';
+import { isPassive, wordsOf, type Words } from './words';
 
 export interface Seen { lang: LanguageDoc; g: Grammar; w: Words; quotes: Quote[]; all: Reading[]; old: CheckResult; choices: Record<number, number> }
 
@@ -151,18 +152,35 @@ export function readBoth(lang: LanguageDoc, text: string, choices: Record<number
   return full;
 }
 
+/** Read as done by somebody where the old one has it done to them, or a pronoun for somebody else. */
+function betterForm(s: Seen, a: CheckedToken, b: CheckedToken): boolean {
+  if (a.wordId !== b.wordId) return false;
+  const word = s.g.word(a.wordId!)!, passive = (x: CheckedToken) => isPassive(s.lang, word, (x.bundle ?? {}) as Bundle);
+  const who = (x: CheckedToken) => s.lang.grammar.categories.map((c) => numberPerson(c, x.bundle?.[c.id] ?? '').person).join();
+  return s.g.isPronoun(word) ? who(a) !== who(b) : passive(a) && !passive(b);
+}
+
 /** Whether the new reading is clearly better than the old answer: it costs little, and the old one has something against it. */
 function better(s: Seen, best: Reading): boolean {
   const { old } = s;
   const against = old.issues.reduce((t, x) => t + (x.kind === 'unknown-word' ? 0 : WEIGHT[x.severity]), 0);
-  if (!(best.cost < 0.5 || (against >= 0.75 && best.cost < Math.min(2.5, against < 3 ? against + 0.25 : against * 0.5 + 0.25)))) return false;
   const ties = (r: CheckResult) => JSON.stringify([...tiesOf(r)].sort((a, b) => a[0] - b[0]));
+  const errors = (r: CheckResult) => r.issues.filter((x) => x.severity === 'error').length;
+  // (a pronoun that hangs on nothing isn't said either)
+  const loose = (r: CheckResult) => r.tokens.filter((t, i) => t.text && t.wordId && !t.role && s.g.isPronoun(s.g.word(t.wordId)!) && !r.links.some((l) => l.from === i || l.to === i)).length;
+  const leaves = (r: CheckResult) => leftOutWords(s.lang, r, renderEnglish(s.lang, r)).length + loose(r);
   const was = ties(old), mine = answerOf(s.g, s.w, best, [best], old, s.choices, s.quotes);
-  if (was === ties(mine)) return false;
+  if (was === ties(mine)) {
+    // the same, but for a form that fits worse: "the fox was looked at him"
+    return errors(mine) <= errors(old) && old.tokens.some((t, i) => t.text && !old.links.some((l) => l.type === 'and' && (l.from === i || l.to === i)) && t.reading !== mine.tokens[i].reading && t.wordId && betterForm(s, t, mine.tokens[i]));
+  }
+  // (a long sentence gathers more of the small costs)
+  const long = 0.05 * Math.max(0, s.w.order.length - 6);
+  if (!(best.cost < 0.5 + long || (against >= 0.75 && best.cost < Math.min(2.5, against < 3 ? against + 0.25 + long : against * 0.5 + 0.25)) || (best.cost < 1.2 && best.said < 0.3 && !errors(old) && leaves(old) > leaves(mine)))) return false;
   if (against >= 0.3) return true;
   // the old one has nothing against it: where the new list has it too, and hardly behind, it stays
   const at = s.all.find((r) => r !== best && ties(answerOf(s.g, s.w, r, [r], old, s.choices, s.quotes)) === was);
-  if (!at) return true;
+  if (!at || leaves(old) > leaves(mine)) return true;
   // ("that hut is good", "that is a good hut": both are right)
   const points = [...best.cands].some(([t]) => s.w.at[s.w.order.indexOf(t)]?.some((c) => c.pointing) && old.tokens[t].role === 'modifier' && mine.tokens[t].role === 'subject');
   return at.cost - best.cost > (points ? 0.7 : 0.2);

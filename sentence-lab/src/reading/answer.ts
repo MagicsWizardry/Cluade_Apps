@@ -282,8 +282,8 @@ export function answerOf(g: Grammar, w: Words, r: Reading, all: Reading[], old: 
     const c = r.cands.get(i);
     if (!c?.entry || choices[-(i + 1)] !== undefined) return;
     const others = [...(c.also ?? []), ...twins.flatMap((x) => { const y = x.cands.get(i); return y?.entry && y.entry !== c.entry ? [y, ...(y.also ?? [])] : []; })].map((x) => x.entry);
-    // (who it is matters only to a verb it's the subject of)
-    if (g.isPronoun(c.word) && tokens[i].role !== 'subject') for (const y of w.at[w.order.indexOf(i)]) if (y.word === c.word && y.as === c.as && Object.entries(y.b).some(([x, v]) => pers.has(x) && c.b[x] !== v) && Object.entries(y.b).every(([x, v]) => pers.has(x) || /gender/i.test(x) || lang.grammar.categories.find((z) => z.id === x)?.values.some((z) => genderOf(lang.grammar.categories.find((q) => q.id === x)!, z.id)) || c.b[x] === v)) others.push(y.entry, ...(y.also ?? []).map((x) => x.entry));
+    // (a verb it's the subject of tells who it is; an infinitive doesn't)
+    if (g.isPronoun(c.word) && (tokens[i].role !== 'subject' || links.some((l) => l.from === i && l.type === 'subject' && r.cands.get(l.to)?.as === 'infinitive'))) for (const y of w.at[w.order.indexOf(i)]) if (y.word === c.word && y.as === c.as && Object.entries(y.b).some(([x, v]) => pers.has(x) && c.b[x] !== v) && Object.entries(y.b).every(([x, v]) => pers.has(x) || /gender/i.test(x) || lang.grammar.categories.find((z) => z.id === x)?.values.some((z) => genderOf(lang.grammar.categories.find((q) => q.id === x)!, z.id)) || c.b[x] === v)) others.push(y.entry, ...(y.also ?? []).map((x) => x.entry));
     const list = [...new Set(others)].filter((e) => e !== c.entry);
     if (list.length) tokens[i].alternatives = list.map((e) => ({ wordId: e.wordId, bundle: e.bundle ?? {}, label: `${primaryGloss(ctx.byId.get(e.wordId)!)} ${bundleLabel(lang, e.bundle ?? {})}`.trim(), reading: t.readings.indexOf(e) }));
   });

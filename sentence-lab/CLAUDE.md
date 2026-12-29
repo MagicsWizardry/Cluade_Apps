@@ -24,7 +24,7 @@ and `context.ts` there. Nothing uses it yet but its own page and the score comma
 2. `mend.ts` puts right the slips the parser makes again and again, in the tree.
 3. `read.ts` goes over the tree with the dictionary, and makes the `EnglishClauseReading[]` the old builder takes. It also collects signs that the tree is wrong: `left` (known words nothing was made of) and `odd` (a verb with an object it can't take, a word that isn't the kind it was taken for, two subjects).
 4. `best.ts`: with such signs, it parses again with that ruled out, up to three times, then tries a comma where the first clause may end. The reading with the least trouble stays.
-5. `choose.ts` builds the old way and the new way, reads both back, and keeps the old answer unless the new one is better. Where the new reader or builder stops with an error, the old one does that sentence, and a note says so.
+5. `choose.ts` builds the old way and the new way, reads both back, and keeps the old answer unless the new one is better. An answer that says every word counts as better than one that doesn't. Where the new reader or builder stops with an error, the old one does that sentence, and a note says so.
 
 Whether a verb says something of its subject ("became old") is the word's own `linking` setting in Omnes Res, with defaults by meaning there. Only with a describing word, `linkOf` in `read.ts` adds the owner's choice: look, go, sound, feel and taste describe their subject ("looked good"), think, want, paint, push and hold their object ("pushed the door open"). For any other verb the describing word is listed. Don't add to these without asking.
 
@@ -53,7 +53,7 @@ engine's tests give the same text as before.
 2. `chart.ts` puts neighbouring words together, small pieces into larger ones, by the rules of `rules.ts`. Every slip costs something (about 3 for a wrong form, 1 for an odd one, .25 for an unusual order) but stops nothing, so a wrong sentence is read and can be warned about. All costs hold for any language: they look at settings, forms and kinds of word, never at a word of one language.
 3. `settle.ts` takes the best ways to cover the whole sentence, makes trees of them, gives a verb left out to the clause beside it, and says each tree again with `say.ts`. What comes out in another order or form costs more. The rest are the runners-up.
 4. `answer.ts` writes the best tree as a `CheckResult`, with the names for roles and ties the old checker uses: `renderEnglish` goes by them.
-5. `read.ts`: `readNew` is the new reading alone. `readBoth` keeps the old one unless the new one is better (`better()`), and also when the English would lose a word by the new one. `settle` chooses again by the sentences around it.
+5. `read.ts`: `readNew` is the new reading alone. `readBoth` keeps the old one unless the new one is better (`better()`), and also when the English would lose a word by the new one. A long sentence gathers small costs, so the limit grows with its length. A pronoun that can be several people ("me", "you", "it" in one form) is kept apart in the chart as `doer`, the one an infinitive is about. `settle` chooses again by the sentences around it.
 
 **Still the old engine's**, until the next part: the text of the warnings (`evaluate`, given the forms chosen here; what it says of a word counts where both tie it to the same one) and all the English.
 

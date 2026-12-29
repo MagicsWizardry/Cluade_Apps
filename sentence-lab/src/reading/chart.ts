@@ -12,7 +12,7 @@ import {
 } from '../engine';
 import type { Grammar, Rule } from '../grammar/rules';
 import type { Bundle, Rel } from '../grammar/tree';
-import { isCommand, isMany, isPassive, type Cand, type Stands, type Words } from './words';
+import { isBody, isCommand, isMany, isPassive, type Cand, type Stands, type Words } from './words';
 
 export type As = Stands | 'place' | 'standard' | 'clause';
 /** what a part is to the one it was joined to; the ones the building tree has no name for are turned into it in settle.ts */
@@ -46,6 +46,10 @@ export interface Part {
   comma?: boolean;
   /** its things are joined: a plural verb, or one agreeing with the nearer */
   many?: 1 | 2;
+  /** an infinitive's own pronoun: "that you ran", where the form may be "me" and "it" too */
+  doer?: Cand;
+  /** the same of the infinitive a verb has */
+  theirs?: Cand;
   /** "from what he saw": a small word with a clause that stands for a thing */
   bare?: boolean;
   key: string;
@@ -65,6 +69,12 @@ const COMPARES = /^(like|as|than|more|other|same|different|better|worse|less)$/i
 const SHARES = -0.2;
 const TAKES_OF = /^(aware|unaware|full|empty|fond|afraid|proud|worthy|unworthy|capable|guilty|innocent|tired|sure|certain|ignorant|mindful|jealous|ashamed)$/i;
 const DEGREE = /^(very|so|too|more|most|less|least|quite|rather|as|how|much|far|almost|nearly|even|only|just|not|also|still)$/i;
+
+/** a verb with somebody and what that one does, whatever its settings say: "sees her run" */
+export const hasDone = (w: Word) => w.meanings.some((m) => /^(to )?(see|hear|watch|feel|notice|make|let|observe|say|think|know|believe|hope|tell|suppose|want|wish|order|command|ask|allow|force|teach)$/i.test(m.gloss.trim()));
+
+/** "has a house to give": the house is what's had, though it's given too */
+export const hasIt = (w: Word) => !infTypeOf(w) && w.meanings.some((m) => /^(to )?have$/i.test(m.gloss.trim()));
 
 export class Chart {
   private cells = new Map<number, Part[]>();
@@ -138,8 +148,7 @@ export class Chart {
   private infType(w: Word) { return w.id in this.comes ? this.comes[w.id] : (this.comes[w.id] = infTypeOf(w)); }
   private inf(w: Word): 'infinitive' | 'accInf' | undefined {
     const t = this.infType(w)?.type;
-    if (t === 'infinitive' || t === 'accInf') return t;
-    return w.meanings.some((m) => /^(to )?(see|hear|watch|feel|notice|make|let|observe|say|think|know|believe|hope|tell|suppose|want|wish|order|command|ask|allow|force|teach)$/i.test(m.gloss.trim())) ? 'accInf' : undefined;
+    return t === 'infinitive' || t === 'accInf' ? t : hasDone(w) ? 'accInf' : undefined;
   }
   private compared(p: Part): boolean {
     if (this.degree && Object.keys(this.degree).length && this.fits(p.c.b, this.degree) === 0) return true;
@@ -153,7 +162,7 @@ export class Chart {
   private key(p: Part): string {
     // (`comma` matters only next to what comes after)
     const j = p.join ? p.join.map((x) => x.word.id).join('+') : '';
-    return `${p.as}|${p.c.id}|${p.by?.id ?? ''}|${j}|${p.opens ? 1 : 0}${p.closed ? 1 : 0}${p.asideL ? 1 : 0}${p.asideR ? 1 : 0}${p.comma ? 1 : 0}${p.asks ? 1 : 0}${p.many ?? 0}|${p.who?.id ?? ''}|${p.has}`;
+    return `${p.as}|${p.c.id}|${p.by?.id ?? ''}|${j}|${p.opens ? 1 : 0}${p.closed ? 1 : 0}${p.asideL ? 1 : 0}${p.asideR ? 1 : 0}${p.comma ? 1 : 0}${p.asks ? 1 : 0}${p.many ?? 0}|${p.who?.id ?? ''}|${p.doer?.id ?? p.theirs?.id ?? ''}|${p.has}`;
   }
   private leaf(c: Cand, k: number): Part {
     const p: Part = { as: c.as, c, cost: c.cost, from: k, to: k, has: 0, key: '' };
@@ -178,7 +187,7 @@ export class Chart {
         // ("regnum tenet": what may be its object is hardly its subject)
         if (this.cased) for (let k = p.kids; k; k = k.before) if (k.rel === 'subject' && k.part.as === 'thing' && !this.g.isPronoun(k.part.c.word) && this.w.at[this.w.order.indexOf(k.part.c.at)].some((x) => x.word === k.part.c.word && x.as === 'thing' && this.fits(x.b, this.g.syn.roleMarking.object) === 0)) cost += 0.25;
       }
-      if (p.has & OBJECT && p.has & INFINITIVE && this.infType(word)?.type === 'infinitive' && !word.meanings.some((m) => /^(to )?(want|wish|let|make|order|ask|allow|teach|tell|see|hear)$/i.test(m.gloss.trim()))) for (let k = p.kids; k; k = k.before) if (k.rel === 'infinitive' && k.part.c.word.valency === 'intransitive') cost += 0.5;
+      if (p.has & OBJECT && p.has & INFINITIVE && this.infType(word)?.type === 'infinitive' && !word.meanings.some((m) => /^(to )?(want|wish|let|make|order|ask|allow|teach|tell|see|hear)$/i.test(m.gloss.trim()))) for (let k = p.kids; k; k = k.before) if (k.rel === 'infinitive' && (k.part.c.word.valency === 'intransitive' || k.part.has & OBJECT)) cost += 0.5;
       if (word.valency === 'ditransitive' && !(p.has & INDIRECT)) cost += 0.1;
       if (p.has & OBJ_SAID && !(p.has & OBJECT)) cost += 0.6;
       if (p.has & OBJECT && !(p.has & OBJ_SAID) && linkingOf(word) === 'object') cost += 0.05;
@@ -193,6 +202,17 @@ export class Chart {
     // ("says that he is a king" before "says him")
     if (p.has & OBJECT && !(p.has & (SAYS_WHAT | INFINITIVE)) && this.saysSomebody(p)) cost += 0.15;
     if (p.has & STANDARD && !this.hasCompared(p)) cost += 1;
+    if (p.doer) {
+      // ("es" is "me", "you" and "it": "that it is good", but "that you ran")
+      const n = this.person(p.doer), others = this.w.at[this.w.order.indexOf(p.doer.at)].filter((x) => x.as === 'thing' && x.word === p.doer!.word).map((x) => this.person(x));
+      if (others.some((x) => x !== n)) cost += isCopula(word) ? (n === 3 ? 0 : n === 2 ? 0.05 : 0.1) : n === 1 ? 0.06 : 0;
+    }
+    // ("I know that I ran" says "I" another way)
+    if (p.has & SUBJECT && p.has & INFINITIVE) {
+      let mine: number | undefined, doer: Cand | undefined;
+      for (let k = p.kids; k; k = k.before) { if (k.rel === 'subject' && this.g.isPronoun(k.part.c.word)) mine = this.person(k.part.c); else if (k.rel === 'infinitive') doer = k.part.doer; }
+      if (doer && mine && mine !== 3 && this.person(doer) === mine) cost += 0.3;
+    }
     return cost;
   }
   private saysSomebody(p: Part): boolean {
@@ -278,7 +298,7 @@ export class Chart {
         const sBundle = k.c.b;
         for (const [rel, off] of this.roles(k.c.b, v)) {
           // (nobody is "in you")
-          let c = off + twice + lone + (rel === 'location' && g.isPronoun(k.c.word) && !k.c.pointing && !k.asks && !k.who ? 0.35 : 0);
+          let c = off + twice + lone + (rel === 'location' && g.isPronoun(k.c.word) && !k.c.pointing && !k.asks && !k.who ? (isCopula(h.c.word) ? 0.6 : 0.35) : 0);
           if (inf && rel === 'subject') {
             // "wants to be a king"
             if (be && !(h.has & SAID)) this.put(out, h, k, 'predicate', right, c + 0.05 + (g.isPronoun(k.c.word) ? 0.5 : 0), more, SAID);
@@ -289,7 +309,7 @@ export class Chart {
             const place = this.place(h, 'S', right, fronted);
             if (!(h.has & SUBJECT)) this.put(out, h, k, 'subject', right, c + agree + place, more, SUBJECT);
             // "the father is a king": nearer the verb where that comes last
-            if ((be || link === 'subject') && !(h.has & SAID)) this.put(out, h, k, 'predicate', right, c + (be ? 0.05 : 0.3) + (fronted || k.asks ? 0 : this.behind(h, right)) + (k.c.word.special === 'question' ? 0 : g.isPronoun(k.c.word) ? 0.4 : 0) + (k.c.alone ? 0.5 : 0), more, SAID);
+            if ((be || link === 'subject') && !(h.has & SAID)) this.put(out, h, k, 'predicate', right, c + (be ? 0.05 : 0.3) + (fronted || k.asks ? 0 : this.behind(h, right)) + (k.c.word.special === 'question' ? 0 : g.isPronoun(k.c.word) && !isBody(k.c.word) ? 0.4 : 0) + (k.c.alone ? 0.5 : 0), more, SAID);
             if (h.has & SUBJECT && !(be || link === 'subject')) this.put(out, h, k, 'subject', right, c + 1.2, more, SUBJECT);
             // somebody called: "Rufus, run!"
             if (this.w.gap[right ? h.to : k.to] === 1) this.put(out, h, k, 'called', right, c + (g.isPronoun(k.c.word) || k.c.alone ? 1.2 : 0.45), more);
@@ -299,7 +319,7 @@ export class Chart {
             const place = this.place(h, 'O', right, fronted);
             if (inf) {
               // the one who does it, in the object's case; what's done to somebody
-              if (!(h.has & SUBJECT)) this.put(out, h, k, 'subject', right, c + (right ? 0.4 : 0) + (takesToDo(k.c.word) ? 0.4 : 0) + (w.valency === 'intransitive' || be ? 0 : h.has & OBJECT ? 0.02 : 0.3), more, SUBJECT);
+              if (!(h.has & SUBJECT)) this.put(out, h, k, 'subject', right, c + (right ? 0.4 : 0) + (takesToDo(k.c.word) ? 0.4 : 0) + (w.valency === 'intransitive' || be || (isMotion(w) && w.valency !== 'transitive') ? 0 : h.has & OBJECT ? 0.02 : 0.3), g.isPronoun(k.c.word) && !k.join && !k.many ? { ...more, doer: k.c } : more, SUBJECT);
               if (be && !(h.has & SAID)) this.put(out, h, k, 'predicate', right, c + (h.has & SUBJECT ? 0.6 : 0.05), more, SAID);
             }
             const when = isTimeWord(k.c.word) ? 0.4 : 0;
@@ -368,8 +388,8 @@ export class Chart {
         // ("asked her to help": somebody has to do it)
         else if (t === 'accInf') c += who ? 0 : h.has & OBJECT ? 0.1 : w.meanings.some((m) => ASKS_THAT.test(m.gloss.trim()) || SAYS.test(m.gloss.trim())) && !/^(to )?(want|wish)$/i.test(w.meanings[0].gloss.trim()) ? 0.65 : 0.35;
         else if (be) { c += 0.3; }
-        else c += who ? 1.5 : t === 'infinitive' ? 1 : isMotion(w) && !isCopula(k.c.word) ? 0.05 : 0.7;
-        this.put(out, h, k, 'infinitive', right, c + this.place(h, 'O', right, fronted) * 0.5, more, INFINITIVE);
+        else c += hasIt(w) ? (k.has & OBJECT ? 1 : 0.4) : who ? 1.5 : t === 'infinitive' ? 1 : isMotion(w) && !isCopula(k.c.word) ? 0.05 : 0.7;
+        this.put(out, h, k, 'infinitive', right, c + this.place(h, 'O', right, fronted) * 0.5, k.doer && !(h.has & SUBJECT) ? { ...more, theirs: k.doer } : more, INFINITIVE);
         // "to sing is good"
         if (!inf && !(h.has & SUBJECT) && (be || w.impersonal)) this.put(out, h, k, 'subjectInfinitive', right, this.finish(k) + 0.1 + (who ? 0.05 : 0) + (this.hasWay(h) ? 0.7 : 0), more, SUBJECT);
         return;
@@ -459,7 +479,7 @@ export class Chart {
       }
       case 'clause':
         if (!k.who || !right || k.join) return;
-        this.put(out, h, k, 'relative', true, this.differ(k.who.b, h.c.b, this.cats) * (g.isPronoun(h.c.word) || isMany(h.c.word) ? 0.8 : 2.5) + (g.isPronoun(h.c.word) ? 0.3 : 0));
+        this.put(out, h, k, 'relative', true, this.differ(k.who.b, h.c.b, this.cats) * (g.isPronoun(h.c.word) || isMany(h.c.word) ? 0.8 : 2.5) + (g.isPronoun(h.c.word) && !isBody(h.c.word) ? 0.3 : 0));
         return;
       case 'infinitive':
         if (h.c.word.participleOf) return;
@@ -552,15 +572,23 @@ export class Chart {
     // ("runs and sees you", where "you" may be "it" too)
     let other = 0;
     if (k.join && !sub(k) && h.has & SUBJECT) for (let x = k.kids; x; x = x.before) if (x.rel === 'subject' && this.twoPersons(x.part.c) && !this.standsFor(x.part.c, h)) other = 0.5;
+    if (k.join && !sub(k) && h.has & SUBJECT && this.missesObject(k)) other = Math.max(other, 0.3);
     this.put(out, h, k, 'next', true, other + (sub(k) ? 0.05 : k.join ? 0.02 : sub(h) ? 0 : 0.5) + shares);
   }
 
+  private person(x: Cand): number | undefined { for (const cat of this.g.lang.grammar.categories) if (x.b[cat.id]) { const n = numberPerson(cat, x.b[cat.id]).person; if (n) return n; } return undefined; }
   /** a pronoun in the subject's form that is somebody else's in another: "it" and "you" */
   private twoPersons(c: Cand): boolean {
     if (!this.g.isPronoun(c.word)) return false;
-    const say = (x: Cand) => { for (const cat of this.g.lang.grammar.categories) if (x.b[cat.id]) { const n = numberPerson(cat, x.b[cat.id]).person; if (n) return n; } return undefined; };
-    const mine = say(c);
-    return mine === 3 && this.w.at[this.w.order.indexOf(c.at)].some((x) => x.as === 'thing' && x.word === c.word && say(x) !== mine && this.fits(x.b, this.g.syn.roleMarking.subject) === undefined);
+    const mine = this.person(c);
+    return mine === 3 && this.w.at[this.w.order.indexOf(c.at)].some((x) => x.as === 'thing' && x.word === c.word && this.person(x) !== mine && this.fits(x.b, this.g.syn.roleMarking.subject) === undefined);
+  }
+  /** "he ran and saw her", where "her" looks like "she": with nothing seen, it's what was seen */
+  private missesObject(k: Part): boolean {
+    const { word } = k.c;
+    if (!this.cased || k.has & (OBJECT | SAYS_WHAT | INFINITIVE | SOMETHING) || (word.valency !== 'transitive' && word.valency !== 'ditransitive') || isPassive(this.g.lang, word, k.c.b)) return false;
+    for (let x = k.kids; x; x = x.before) if (x.rel === 'subject') return this.g.isPronoun(x.part.c.word) && !x.part.who && !x.part.asks && this.w.at[this.w.order.indexOf(x.part.c.at)].some((y) => y.word === x.part.c.word && y.as === 'thing' && this.fits(y.b, this.g.syn.roleMarking.object) === 0);
+    return false;
   }
   /** "it" for a thing of its own gender */
   private standsFor(c: Cand, h: Part): boolean {
@@ -608,7 +636,7 @@ export class Chart {
       if (k.join && (k.as !== 'clause' || k.join.length > 1 || !and || k.join.every((j) => coordinates(j.word)))) return;
       if (!and && k.as !== 'clause') return;
       if (right !== start && !(and && !right && k.as === 'thing' && false)) return;
-      make({ ...k, ...base, join: [h.c, ...(k.join ?? [])], cost: h.cost + k.cost + gap * 0.2 + (and ? (h.from === 0 && k.as === 'clause' ? 0.06 : 0) : this.needs(h.c, k)), closed: k.as === 'thing' || k.as === 'describing' ? k.closed : true });
+      make({ ...k, ...base, join: [h.c, ...(k.join ?? [])], cost: h.cost + k.cost + gap * 0.2 + (and ? (h.from !== 0 ? 0 : this.w.at[0].some((x) => x.as === 'thing') ? 0.6 : k.as === 'clause' ? 0.06 : 0) : this.needs(h.c, k)), closed: k.as === 'thing' || k.as === 'describing' ? k.closed : true });
     }
   }
   /** a joining word that asks for a mood the verb hasn't */

@@ -51,6 +51,8 @@ export interface Words {
 
 const MANY = /^(one|two|three|four|five|six|seven|eight|nine|ten|some|any|many|few|several|each|every|all|none|no|most|more|both|half|part|other|another|which|who|first|second|third|last)$/i;
 export const isMany = (w: Word) => w.meanings.some((m) => MANY.test(m.gloss.trim()));
+/** "someone", "nothing": it stands by itself, and never describes a noun */
+export const isBody = (w: Word) => w.meanings.length > 0 && w.meanings.every((m) => /^(some|any|every|no)( ?one|body|thing)$/i.test(m.gloss.trim()));
 /** a pronoun's or a verb's person is its own; without one it can describe a noun */
 const personOf = (lang: LanguageDoc) => new Set(lang.grammar.categories.filter((c) => c.values.some((v) => /^[123]/.test(v.abbr) || /^(first|second|third)/i.test(v.name))).map((c) => c.id));
 
@@ -99,7 +101,7 @@ export function wordsOf(g: Grammar, toks: GlossToken[], picks: Record<number, nu
       if (kind === 'verb') add(isInf(e.bundle ?? {}) ? 'infinitive' : 'verb', w, e, cost);
       else if (kind === 'noun') {
         add('thing', w, e, cost);
-        if (g.isPronoun(w) && w.special !== 'relative' && !Object.keys(e.bundle ?? {}).some((c) => persons.has(c)) && (Object.keys(e.bundle ?? {}).length > (w.special ? 1 : 0) || w.meanings.some((m) => /^(this|that|these|those|my|your|his|her|its|our|their|every|each)$/i.test(m.gloss.trim())))) add('describing', w, e, cost, { pointing: true });
+        if (g.isPronoun(w) && w.special !== 'relative' && !Object.keys(e.bundle ?? {}).some((c) => persons.has(c)) && !isBody(w) && (Object.keys(e.bundle ?? {}).length > (w.special ? 1 : 0) || w.meanings.some((m) => /^(this|that|these|those|my|your|his|her|its|our|their|every|each)$/i.test(m.gloss.trim())))) add('describing', w, e, cost, { pointing: true });
       } else if (kind === 'adjective') {
         add('describing', w, e, cost);
         if (!g.isArticle(w)) add('thing', w, e, cost + (isMany(w) ? 0.15 : w.participleOf ? 0.8 : 0.5), { alone: true });
