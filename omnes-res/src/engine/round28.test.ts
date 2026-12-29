@@ -141,3 +141,15 @@ describe('1.23.0: forms that are two things at once', () => {
     expect(renderEnglish(C, checkSentence(C, s, { [-3]: other }))).toBe('When the boy comes, the king was praising the girl.');
   });
 });
+
+describe('1.23.1: words with a hyphen', () => {
+  const N = lang((T) => T.words.push(word('vento', 'vento', 'a', 'twenty-two', { classId: 'adj1' } as never)));
+  it.each([
+    ['The boy saw twenty-two houses.', []],
+    ['Twenty-two girls run.', []],
+    ['The boy saw twenty-three houses.', ['twenty-three']],
+    ['The boy saw the well-known girl.', ['well-known']],
+    ['Twenty-two girls saw three houses.', ['three']],
+    ['The boy saw twenty-three girls and three houses.', ['twenty-three', 'three', 'houses']],
+  ])('%s', (en, missing) => expect(built(N, en)[2]).toEqual(missing));
+});

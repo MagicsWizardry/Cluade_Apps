@@ -236,6 +236,7 @@ helper per verb, tags (incl. "Don't use when translating"). Phonology: start-of-
   adjective ending must be set by hand on each word.
 - "Saw the boy running" reads "saw the running boy", and "stood silent" / "left tired" read "the silent boy stood": the same words, so nothing tells them apart. "Knows how to run" reads "knows to run how".
 - "Might he have been" lists "have". "But" for "only" is listed when the language has no word for "only".
+- "Twenty-two ran" (a number above ten standing alone) loses the number; "twenty-two houses are good" reads back "the houses are twenty-two and good"; "loves the girl and the king more" reads "the girl and more king". The owner left these for later.
 - "Which boy is good in the house?" reads "who is the good boy in the house?" (`whichIs` wants nothing else said). "You two" / "we two" is built "you" / "we", with "two" listed. "The house where A sings and B runs is good" loses "is good" (listed). "Waited for the girl to come" isn't built; "Do what the king said!" reads back only "Do!".
 - "The boy is like the good king" beside an adjective reads "as good as" (`likeNoun`): the same words.
 - Long Latin (Caesar, Cicero): about 1 in 4 sentences fully right. Main patterns: hyperbaton (adjective far

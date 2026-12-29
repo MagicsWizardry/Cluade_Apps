@@ -6093,6 +6093,10 @@ function englishToConlangPlain(lang: LanguageDoc, english: string, opts: BuildOp
         const ws = cleanGloss(m.gloss).toLowerCase().split(/\s+/);
         if (ws.length > 1) englishWords.forEach((_, k) => { if (ws.every((x, d) => englishWords[k + d] === x)) ws.forEach((_, d) => inPhrase.add(k + d)); });
       }
+    // "twenty-two", "well-known": said by one word, or listed as missing in one piece
+    const pieces = (x: string) => cleanGloss(x).toLowerCase().split('-');
+    const whole = [...[...used].flatMap((id) => (ctx.byId.get(id)?.meanings ?? []).map((m) => m.gloss)), ...missing].filter((x) => /^[a-z']+(-[a-z']+)+$/i.test(cleanGloss(x))).map(pieces);
+    for (const ws of whole) englishWords.forEach((_, k) => { if (ws.every((x, d) => { const e = englishWords[k + d]; return e === x || (!!e && englishBases(e).includes(x)); })) ws.forEach((_, d) => inPhrase.add(k + d)); });
     // the little words that say something of their own: "who", "not", "must" are listed when nothing built says them
     {
       const list = (word: string) => { if (!(word === 'could' && missing.includes('can')) && !missing.some((m) => m.split(/\s+/).includes(word))) missing.push(word); };
