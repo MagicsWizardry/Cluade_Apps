@@ -18,7 +18,8 @@ export type As = Stands | 'place' | 'standard' | 'clause';
 /** what a part is to the one it was joined to; the ones the building tree has no name for are turned into it in settle.ts */
 export type PartRel = Rel | 'helper' | 'not' | 'sub' | 'next' | 'headless' | 'loose' | 'time' | 'skip' | 'there';
 
-export interface Kid { rel: PartRel; part: Part; right: boolean; before?: Kid }
+/** `off`: how badly it fits there */
+export interface Kid { rel: PartRel; part: Part; right: boolean; before?: Kid; off?: number }
 export interface Part {
   as: As;
   /** its main word */
@@ -64,7 +65,7 @@ const NEVER = 1e9;
 const KEEP = 40, KEEP_EACH = 6, KEEP_WORD = 14, KEEP_FORMS = 10, WORSE = 6;
 
 const ASIDE = new Set<PartRel>(['relative', 'sub', 'asked', 'participial', 'absolute', 'called', 'beside', 'next', 'headless']);
-const LOOKS = /^(to )?(look|go|sound|feel|taste)$/i;
+export const LOOKS = /^(to )?(look|go|sound|feel|taste)$/i;
 const COMPARES = /^(like|as|than|more|other|same|different|better|worse|less)$/i;
 const SHARES = -0.2;
 const TAKES_OF = /^(aware|unaware|full|empty|fond|afraid|proud|worthy|unworthy|capable|guilty|innocent|tired|sure|certain|ignorant|mindful|jealous|ashamed)$/i;
@@ -187,7 +188,7 @@ export class Chart {
         // ("regnum tenet": what may be its object is hardly its subject)
         if (this.cased) for (let k = p.kids; k; k = k.before) if (k.rel === 'subject' && k.part.as === 'thing' && !this.g.isPronoun(k.part.c.word) && this.w.at[this.w.order.indexOf(k.part.c.at)].some((x) => x.word === k.part.c.word && x.as === 'thing' && this.fits(x.b, this.g.syn.roleMarking.object) === 0)) cost += 0.25;
       }
-      if (p.has & OBJECT && p.has & INFINITIVE && this.infType(word)?.type === 'infinitive' && !word.meanings.some((m) => /^(to )?(want|wish|let|make|order|ask|allow|teach|tell|see|hear)$/i.test(m.gloss.trim()))) for (let k = p.kids; k; k = k.before) if (k.rel === 'infinitive' && (k.part.c.word.valency === 'intransitive' || k.part.has & OBJECT)) cost += 0.5;
+      if (p.has & OBJECT && p.has & INFINITIVE && this.infType(word)?.type === 'infinitive' && !word.meanings.some((m) => /^(to )?(want|wish|let|make|order|command|ask|beg|allow|permit|teach|tell|see|hear|force|compel|cause|help|advise|persuade|urge|invite|encourage|warn|expect)$/i.test(m.gloss.trim()))) for (let k = p.kids; k; k = k.before) if (k.rel === 'infinitive' && (k.part.c.word.valency === 'intransitive' || k.part.has & OBJECT)) cost += 0.5;
       if (word.valency === 'ditransitive' && !(p.has & INDIRECT)) cost += 0.1;
       if (p.has & OBJ_SAID && !(p.has & OBJECT)) cost += 0.6;
       if (p.has & OBJECT && !(p.has & OBJ_SAID) && linkingOf(word) === 'object') cost += 0.05;
@@ -253,7 +254,7 @@ export class Chart {
     else at = !aside ? 0 : rel === 'asked' ? 0 : rel === 'relative' || rel === 'headless' ? 0.12 : rel === 'sub' ? 0.15 : rel === 'next' ? (kid.join ? 0 : 2.5) : rel === 'participial' ? 0.4 : rel === 'absolute' ? 0.05 : rel === 'called' ? 0.8 : 0.5;
     if (gap === 0 && !right && kid.comma) at += 0.25;
     const p: Part = {
-      ...head, ...more, kids: { rel, part: kid, right, before: head.kids }, cost: head.cost + kid.cost + cost + at, has: head.has | has,
+      ...head, ...more, kids: { rel, part: kid, right, before: head.kids, off: cost }, cost: head.cost + kid.cost + cost + at, has: head.has | has,
       from: right ? head.from : kid.from, to: right ? kid.to : head.to,
       asideL: right ? head.asideL : aside || kid.asideL, asideR: right ? aside || kid.asideR : head.asideR, closed: !right || head.closed, comma: rel === 'beside' && right && gap === 1 ? true : right ? kid.comma : head.comma,
     };

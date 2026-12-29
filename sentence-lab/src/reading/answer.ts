@@ -7,12 +7,16 @@
 import {
   bundleLabel, coordinates, evaluate, genderOf, glossLines, initialChangeNotes, isCopula, isTimeWord, numberPerson, primaryGloss, spell, takesToDo, wordKind,
   type CheckedClause, type CheckedToken, type CheckResult, type Choice, type OldParse, type ParseLink, type SentenceIssue, type TokenRole,
+ TO_VERB,
 } from '../engine';
 import type { Grammar } from '../grammar/rules';
 import { firstOf, tokensOf, type Read, type Reading } from './settle';
 import type { Cand, Words } from './words';
 
 const kid = (n: Read, rel: Read['rel']) => n.kids.find((k) => k.rel === rel);
+/** what an infinitive hangs on */
+const hostOf = (n: Read, k: Read): Read | undefined => (n.kids.includes(k) ? n : n.kids.map((x) => hostOf(x, k)).find(Boolean));
+const SEES = /^(to )?(see|hear|watch|feel|notice|make|let|observe)$/i;
 const alike = (g: Grammar, k: Read) => g.kind(k.c!.word) === 'adjective' || !!k.c!.pointing;
 
 const compares = (g: Grammar, c: Cand) => {
@@ -101,6 +105,9 @@ export function partsOf(g: Grammar, r: Reading, n: number): Part[] {
     const said = (h: Read, k: Read, at: number | undefined) => {
       const of = k.rel === 'objectComplement' ? kid(h, 'object') : kid(h, 'subject') ?? kid(h, 'subjectInfinitive') ?? (h.c?.as === 'infinitive' ? kid(c, 'object') ?? kid(c, 'subject') : undefined);
       const asks = k.c?.word?.special === 'question';
+      // ("wants the boy to be good", "let him be good": it stays with "to be")
+      const host = h.c?.as === 'infinitive' && h.kids.includes(of!) ? hostOf(c, h)?.c?.word : undefined;
+      if (host && alike(g, k) && !asks && (TO_VERB(host) || SEES.test(primaryGloss(host).trim()))) return put(k, 'complement', at, 'complement');
       // ("wants to be good" is said of the infinitive; "says that she is good" of her)
       if (alike(g, k) && !asks && of?.at !== undefined && !(h.c?.as === 'infinitive' && !h.kids.includes(of))) put(k, 'modifier', of.at, 'modifier');
       else if (alike(g, k) && !asks && h === c) { role(k.at, 'modifier'); under(k, k); joined(k, k, 'modifier', undefined, undefined); }

@@ -10,7 +10,7 @@ import type { Said } from '../../omnes-res/src/engine/context';
 
 export type { LanguageDoc, Word, ID, Category } from '../../omnes-res/src/engine/types';
 export type { EnglishClauseReading, EnglishNoun, EnglishInfinitive, EnglishParticipial, EnglishDifferences, VerbFeatures } from '../../omnes-res/src/engine/translate';
-export { englishToConlang, compareEnglish, englishPastValue, verbFeatures, renderEnglish, leftOutWords, settleWithEnglish, plainEnglish } from '../../omnes-res/src/engine/translate';
+export { englishToConlang, compareEnglish, englishPastValue, verbFeatures, renderEnglish, leftOutWords, settleWithEnglish, plainEnglish, formEnglish } from '../../omnes-res/src/engine/translate';
 export { checkSentence, type CheckResult, type ResolvedSyntax, type BuiltWord, type BuiltClause, type ClauseSpec, type PhraseSpec, type InfinitiveSpec, type ParticipialSpec, type CheckedToken, type CheckedClause, type ParseLink, type SentenceIssue, type TokenRole, type NearReadings } from '../../omnes-res/src/engine/syntax';
 export {
   bareWould, bareWouldHave, bundleWants, completeBundle, existentialMode, governedCases, hortativeForm, infinitiveBundle, isArticle, numberPerson, passiveAgent, spellWord, unrealForms,
@@ -51,6 +51,28 @@ export interface BuildOptions {
 }
 export interface Plain { text: string; gloss: string; missing: string[]; notes?: string[] }
 
+/** What `renderEnglish` asks before it guesses. Nothing given: as the old engine does it. */
+export interface Wording {
+  /** the answer that's being worded; gives back what to call when it's done */
+  start?: (lang: LanguageDoc, r: syntax.CheckResult) => () => void;
+  /** whether an adjective goes with its noun, where the old engine would say it of the noun */
+  describes?: (lang: LanguageDoc, adjective: number, noun: number) => boolean;
+  /** adjectives said of the subject by another verb than "to be": "looked good" */
+  said?: (lang: LanguageDoc, r: syntax.CheckResult) => number[];
+  /** whether it says how many: "two ran", not "the two ran" */
+  counts?: (gloss: string) => boolean;
+  /** a participle after its noun, with what goes with it */
+  beside?: (lang: LanguageDoc, participle: number, said: string) => string;
+  /** whether the form for "would" means that in this question inside another clause: "knew who would come" */
+  asksWould?: (lang: LanguageDoc, c: syntax.CheckedClause) => boolean;
+  /** of the forms a word can be, those the typed English still has room for */
+  fits?: (lang: LanguageDoc, r: syntax.CheckResult, token: number, fit: { text: string; reading: number }[], english: string) => { text: string; reading: number }[];
+  /** a verb that keeps its time beside "never" */
+  keepsTime?: (lang: LanguageDoc, verb: number) => boolean;
+  /** the whole sentence */
+  finish?: (lang: LanguageDoc, text: string) => string;
+}
+
 /** What tools/hook.mjs adds to translate.ts while it is loaded. */
 interface Hooked {
   englishLexicon(lang: LanguageDoc, syn: ResolvedSyntax): Lex[];
@@ -64,8 +86,9 @@ interface Hooked {
   AUX: Set<string>;
   PREPS: string[];
   PRON: Record<string, unknown>;
-  /** `describes`: whether an adjective goes with its noun, where the old engine would say it of the noun */
-  englishWording: { describes?: (lang: LanguageDoc, r: syntax.CheckResult, adjective: number, noun: number) => boolean; counts?: (gloss: string) => boolean };
+  /** "orders the boy to read", not "that the boy reads" */
+  TO_VERB(w: Word): boolean;
+  englishWording: Wording;
   readEnglish(lang: LanguageDoc, typed: string): EnglishClauseReading[];
   englishReader: {
     /** reads English in place of the old reader; nothing given back: the old one reads it */
@@ -79,13 +102,14 @@ interface Hooked {
 }
 const hooked = translate as unknown as Hooked;
 if (!hooked.englishReader) throw new Error('sentence-lab: the old engine was loaded without tools/hook.mjs.');
-export const { englishLexicon, featuresFromEnglish, englishReader, LEFT_TIRED, fillLeftOut, gapNotesFor, nounNumber, AUX, PREPS, PRON, englishWording } = hooked;
+export const { englishLexicon, featuresFromEnglish, englishReader, LEFT_TIRED, fillLeftOut, gapNotesFor, nounNumber, AUX, PREPS, PRON, TO_VERB, englishWording } = hooked;
 
 /** Runs something with these choices of wording in `renderEnglish` (none: the old engine's own). */
-export function withWording<R>(by: Hooked['englishWording'], run: () => R): R {
-  const { describes, counts } = englishWording;
-  Object.assign(englishWording, { describes: undefined, counts: undefined }, by);
-  try { return run(); } finally { Object.assign(englishWording, { describes, counts }); }
+export function withWording<R>(by: Wording, run: () => R): R {
+  const was = { ...englishWording };
+  const set = (x: Wording) => { for (const k of Object.keys(englishWording)) delete englishWording[k as keyof Wording]; Object.assign(englishWording, x); };
+  set(by);
+  try { return run(); } finally { set(was); }
 }
 /** How the reader in use reads it. */
 export const readEnglish = (lang: LanguageDoc, english: string): EnglishClauseReading[] => hooked.readEnglish(lang, english);

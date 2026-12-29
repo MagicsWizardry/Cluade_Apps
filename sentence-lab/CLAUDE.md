@@ -5,7 +5,7 @@ and `context.ts` there. Nothing uses it yet but its own page and the score comma
 
 **Stages.** The owner approves each before it starts, and wants a report after it.
 1. An English reader on a parsed tree, its result passed to the old builder. *Built and counted.*
-2. One set of grammar rules, used for reading and for building. In three parts, each with its own report: building (*built and counted; followed by more rounds on reading English*), reading (*built*), saying it in English (*not begun*).
+2. One set of grammar rules, used for reading and for building. In three parts, each with its own report: building (*built and counted; followed by more rounds on reading English*), reading (*built and counted*), saying it in English and the warnings (*built; the old `renderEnglish` still puts the sentence together, steered by the tree*).
 3. The switch in Omnes Res, with a setting to go back.
 
 ## Rules
@@ -55,11 +55,17 @@ engine's tests give the same text as before.
 4. `answer.ts` writes the best tree as a `CheckResult`, with the names for roles and ties the old checker uses: `renderEnglish` goes by them.
 5. `read.ts`: `readNew` is the new reading alone. `readBoth` keeps the old one unless the new one is better (`better()`), and also when the English would lose a word by the new one. A long sentence gathers small costs, so the limit grows with its length. A pronoun that can be several people ("me", "you", "it" in one form) is kept apart in the chart as `doer`, the one an infinitive is about. `settle` chooses again by the sentences around it.
 
-**Still the old engine's**, until the next part: the text of the warnings (`evaluate`, given the forms chosen here; what it says of a word counts where both tie it to the same one) and all the English.
+**Warnings** are worded by the old checker (`evaluate`, given the forms chosen here; what it says of a word counts where both tie it to the same one). `warned()` in `read.ts` sees to it that a tree that fits badly never goes without one: it takes over what the old checker had against the sentence, or names the word that fits worst (`off`, from the chart). It never takes a warning away: tried and dropped, because the tree doesn't know the rules about tenses and moods.
 
 **Picks.** A saved pick is a number, so its meaning must not move. In `both` the menu has the old options first, in their old order, and the new reading after them. A pick of an old option gives the old answer. Picks of a word (`choices[-(token + 1)]`) mean the same in both.
 
 A wrong reading: `readingsOf` gives the trees with their costs. If the right one is among them, a cost in `chart.ts` is off; if not, a way to put two pieces together is missing there. Then run `test:old` and the prose again: most changes of a cost help one sentence and hurt two.
+
+## How it's said in English
+
+`renderEnglish` in the old engine still writes the sentence. It works from the ties between words, and guesses where those say too little. `src/reading/wording.ts` answers in its place there, from the tree (`treeOf`): what is said of somebody and what goes with the noun, "looked good", "built by the king", "knew who would come", "could never", "not for the king but for the girl", "That is what …". `fits` helps `settleWithEnglish`: a person the typed English has said already isn't meant again ("I know that you …"). The places are the list `ASKS` in `tools/hook.mjs`, each a line that must occur exactly once.
+
+To add one: find the line that guesses, add it to `ASKS`, answer it in `wording.ts`. Don't change words in the finished text except in `finish`: the old engine finds its words again by their text. With no tree for an answer, everything is as before.
 
 **Number words** are known by their English (`src/numbers.ts`), any of them. Standing alone they are plural ("twenty-two ran"), and beside another description they go with the noun ("the twenty-two houses are good"): `wording.ts` tells the old engine so.
 
@@ -83,5 +89,7 @@ The modes, everywhere: `old` is 1.22.0; `reader` has only the new reader, `build
 them; `both` is the old answer unless the one of `new` is better, and is what this is meant to be used as. `LAB_MODE=both`,
 `reader` and `builder` must pass every test. `new` passes about nine in ten: the others are sentences only the new reading gets wrong,
 warnings the old reader words, and a few that check how the old one ties words. Look there for what to do next in reading.
+
+`test/short.test.ts` and `test/wording.test.ts` hold the everyday sentences the owner's text showed to be wrong. A language there has one form for "me", "you" and "it": most slips are about that.
 
 Decided against for now: Link Grammar as a second parser. Most sentences still wrong are read without a sign of trouble, and get lost in building or in reading back.

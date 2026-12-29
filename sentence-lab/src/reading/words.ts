@@ -58,6 +58,7 @@ const personOf = (lang: LanguageDoc) => new Set(lang.grammar.categories.filter((
 
 export const isPassive = (lang: LanguageDoc, w: Word, b: Bundle) => !w.deponent && Object.entries(b).some(([c, x]) => { const cat = lang.grammar.categories.find((y) => y.id === c); return !!cat && valueMeans(cat, x) === 'passive'; });
 
+const ORDERS = /^(to )?(let|order|command|tell|force|compel|allow|permit|forbid|urge|say|think|believe|know|hope|suppose)$/i;
 /**
  * `picks`: the readings chosen by hand, −(token + 1) → its number. `only`: just these tokens (one side of quotation marks).
  */
@@ -73,6 +74,9 @@ export function wordsOf(g: Grammar, toks: GlossToken[], picks: Record<number, nu
   let asks: number | undefined;
   const real = toks.flatMap((t, i) => (t.text && (!only || only.has(i)) ? [i] : [])), firstAt = real[0], lastAt = real[real.length - 1];
   const asked = /\?/.test(toks[lastAt]?.trail ?? '');
+  // ("let", "order", with nothing else to be done)
+  const orders = real.some((i) => toks[i].readings.some((e) => g.word(e.wordId)?.meanings.some((m) => ORDERS.test(m.gloss.trim()))))
+    && !real.some((i) => toks[i].readings.some((e) => { const x = g.word(e.wordId); return !!x && g.kind(x) === 'verb' && !isCopula(x) && isInf(e.bundle ?? {}); }));
   toks.forEach((t, at) => {
     if (!t.text || (only && !only.has(at))) return;
     const list: Cand[] = [];
@@ -114,6 +118,8 @@ export function wordsOf(g: Grammar, toks: GlossToken[], picks: Record<number, nu
     // ("sid" is "if" before it's "power")
     const joins = list.find((c) => c.as === 'joiner');
     if (joins) for (const c of list) if (c.as === 'thing' || c.as === 'describing') c.cost += coordinates(joins.word) ? 0.06 : 0.35;
+    // ("to be" that looks like a word for a place, beside somebody, or with "let" and "order": who that is, more often than where)
+    if (list.some((c) => c.as === 'infinitive' && isCopula(c.word)) && (orders || [at - 1, at + 1].some((n) => toks[n]?.readings.some((e) => g.word(e.wordId)?.kinds?.includes('person'))))) for (const c of list) if (c.as === 'small') c.cost += 0.35;
     of.set(at, alike(list));
     if (!list.length && asks !== at) of.get(at)!.push({ at, id: 0, as: 'unknown', word: undefined as unknown as Word, entry: undefined as unknown as FormEntry, b: {}, cost: 0 });
   });

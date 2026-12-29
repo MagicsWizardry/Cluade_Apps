@@ -10,19 +10,53 @@
 const READ = 'export function readEnglish(';
 const BUILD = 'export function englishToConlang(';
 const PLAIN = 'function englishToConlangPlain(lang: LanguageDoc, english: string, opts: BuildOptions): {';
-/** where the old engine decides that an adjective is what's said of its noun, and not beside it */
-const SAID_OF = '      if (mw && !mw.participleOf && !isPronoun(mw) && !isArticle(syn, mw) && !attributive ';
-/** … and what counts for how many: "two ran", not "the two ran" */
-const COUNTS = '    if (/^(one|two|three|four|five|six|seven|eight|nine|ten|both)$/i.test(g)) return g;';
-const INSIDE = ['function lexicon(', 'function featuresFromEnglish(', 'const LEFT_TIRED = ', 'function fillLeftOut(', 'function gapNotesFor(', 'function nounNumber(', 'const AUX = ', 'const PREPS = ', 'const PRON: '];
+/**
+ * Places in `renderEnglish` where the old engine guesses what the tree knows: each asks `englishWording` first
+ * (src/reading/wording.ts). `$` is the line as it stands.
+ */
+const ASKS = [
+  // an adjective that is said of its noun, or goes with it
+  ['      if (mw && !mw.participleOf && !isPronoun(mw) && !isArticle(syn, mw) && !attributive ', '      if (englishWording.describes?.(lang, m.from, l.from)) continue;\n$'],
+  ['  const asPredicate = new Set<number>();\n', '$  for (const i of englishWording.said?.(lang, r) ?? []) asPredicate.add(i);\n'],
+  // "two ran", not "the two ran"
+  ['    if (/^(one|two|three|four|five|six|seven|eight|nine|ten|both)$/i.test(g)) return g;', '    if (englishWording.counts?.(g)) return g;\n$'],
+  // "the house built by the king"
+  ['      else if (/\\s/.test(text) || more) after.push(said);', '      else if (/\\s/.test(text) || more) after.push(englishWording.beside?.(lang, l.from, said) ?? said);'],
+  // "knew who would come"
+  ["    const wouldF = (embedded && cl.kind !== 'relative' && cl.kind !== 'quote')", "    const wouldF = (embedded && cl.kind !== 'relative' && cl.kind !== 'quote' && !englishWording.asksWould?.(lang, cl))"],
+  ["      if (!c.kind || c.kind === 'quote') return true;", '      if (englishWording.asksWould?.(lang, c)) return true;\n$'],
+  // the typed English settles a form: "I know that you are good", where "es" is "I" and "you"
+  ['    if (fit.length === 1) out[-(i + 1)] = fit[0].reading;', '    if (fit.length > 1) fit = englishWording.fits?.(lang, r, i, fit, english) ?? fit;\n$'],
+  // "could never see", where "never" makes "has seen" of other verbs
+  ['    if (!sense && r.clauses.some((c) => c.toks.includes(i)', '    if (!sense && !englishWording.keepsTime?.(lang, i) && r.clauses.some((c) => c.toks.includes(i)'],
+];
+const WITH = 'export function renderWith(';
+const INSIDE = ['function lexicon(', 'function featuresFromEnglish(', 'const LEFT_TIRED = ', 'function fillLeftOut(', 'function gapNotesFor(', 'function nounNumber(', 'const AUX = ', 'const PREPS = ', 'const PRON: ', 'const TO_VERB = '];
 
 export function hookReader(code) {
-  const lost = [...[READ, BUILD, PLAIN, SAID_OF, COUNTS].filter((x) => code.split(x).length !== 2), ...INSIDE.filter((x) => !code.includes(`\n${x}`))];
+  const lost = [...[READ, BUILD, PLAIN, WITH, ...ASKS.map(([x]) => x)].filter((x) => code.split(x).length !== 2), ...INSIDE.filter((x) => !code.includes(`\n${x}`))];
   if (lost.length) throw new Error(`sentence-lab: omnes-res/src/engine/translate.ts no longer has “${lost.join('”, “')}”. See sentence-lab/tools/hook.mjs.`);
-  return `${code.replace(READ, 'function readEnglishOld(').replace(BUILD, 'function englishToConlangOld(').replace(PLAIN, PLAIN.replace('Plain', 'PlainOld')).replace(SAID_OF, `      if (englishWording.describes?.(lang, r, m.from, l.from)) continue;\n${SAID_OF}`).replace(COUNTS, `    if (englishWording.counts?.(g)) return g;\n${COUNTS}`)}
-export { lexicon as englishLexicon, featuresFromEnglish, LEFT_TIRED, fillLeftOut, gapNotesFor, nounNumber, AUX, PREPS, PRON, englishToConlangPlainOld };
-/** whether an adjective goes with its noun, where the old engine would say it of the noun */
-export const englishWording: { describes?: (lang: LanguageDoc, r: CheckResult, adjective: number, noun: number) => boolean; counts?: (gloss: string) => boolean } = {};
+  const asked = ASKS.reduce((c, [x, y]) => c.replace(x, () => y.replace('$', () => x)), code).replace(WITH, 'function renderWithOld(');
+  return `${asked.replace(READ, 'function readEnglishOld(').replace(BUILD, 'function englishToConlangOld(').replace(PLAIN, PLAIN.replace('Plain', 'PlainOld'))}
+export { lexicon as englishLexicon, featuresFromEnglish, LEFT_TIRED, fillLeftOut, gapNotesFor, nounNumber, AUX, PREPS, PRON, TO_VERB, englishToConlangPlainOld };
+export const englishWording: {
+  start?: (lang: LanguageDoc, r: CheckResult) => () => void;
+  describes?: (lang: LanguageDoc, adjective: number, noun: number) => boolean;
+  said?: (lang: LanguageDoc, r: CheckResult) => number[];
+  counts?: (gloss: string) => boolean;
+  beside?: (lang: LanguageDoc, participle: number, said: string) => string;
+  asksWould?: (lang: LanguageDoc, c: CheckedClause) => boolean;
+  keepsTime?: (lang: LanguageDoc, verb: number) => boolean;
+  fits?: (lang: LanguageDoc, r: CheckResult, token: number, fit: { text: string; reading: number }[], english: string) => { text: string; reading: number }[];
+  finish?: (lang: LanguageDoc, text: string) => string;
+} = {};
+export function renderWith(lang: LanguageDoc, r: CheckResult, before?: ReadBefore): { text: string; subject?: SubjectSaid } {
+  const end = englishWording.start?.(lang, r);
+  try {
+    const said = renderWithOld(lang, r, before);
+    return englishWording.finish ? { ...said, text: englishWording.finish(lang, said.text) } : said;
+  } finally { end?.(); }
+}
 type Built = ReturnType<typeof englishToConlangOld>;
 type Plain = ReturnType<typeof englishToConlangPlainOld>;
 export const englishReader: {

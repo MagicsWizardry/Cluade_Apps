@@ -4,7 +4,7 @@
  * same rules, and compared with what was typed. "Tir prima torat" read as "the first girl came" would have been said
  * "Tir prima …" too, but one that doesn't come out as typed costs, the more the stricter the language's order is.
  */
-import { coordinates, existentialMode, governedCases, infTypeOf, isCopula, orderRule } from '../engine';
+import { coordinates, existentialMode, governedCases, infTypeOf, isCopula, isMotion, orderRule } from '../engine';
 import type { Grammar } from '../grammar/rules';
 import { sayClause, words as wordsOfClause, write } from '../grammar/say';
 import { node, type Bundle, type Node, type Rel } from '../grammar/tree';
@@ -38,6 +38,8 @@ export interface Reading {
   clauses: Read[];
   /** what each token was read as */
   cands: Map<number, Cand>;
+  /** how badly a word fits where it stands, by token */
+  off: Map<number, number>;
   cost: number;
   /** what the chart alone made of it, and what saying it again added */
   base: number;
@@ -49,6 +51,7 @@ const kidsOf = (p: Part): Kid[] => { const out: Kid[] = []; for (let k = p.kids;
 class Maker {
   clauses: Read[] = [];
   cands = new Map<number, Cand>();
+  off = new Map<number, number>();
   extra = 0;
   constructor(private g: Grammar) {}
 
@@ -89,7 +92,7 @@ class Maker {
   private fill(n: Read, p: Part, clause: Read): void {
     const loose: Part[] = [];
     let last = n;
-    for (const { rel, part } of kidsOf(p)) { if (rel === 'skip' || rel === 'helper' || rel === 'not') this.saw(part.c); switch (rel) {
+    for (const { rel, part, off } of kidsOf(p)) { if (off && part.c) this.off.set(part.c.at, off); if (rel === 'skip' || rel === 'helper' || rel === 'not') this.saw(part.c); switch (rel) {
       case 'skip': if (p.opens !== part.c) this.skip(clause, part); break;
       case 'helper': n.helperAt = part.c.at; break;
       case 'not': if (n.clause) { n.clause.negative = true; n.notAt = part.c.at; } else n.opensAt ??= part.c.at; break;
@@ -115,8 +118,8 @@ class Maker {
     const inf = n.kids.find((k) => k.rel === 'infinitive'), obj = n.kids.findIndex((k) => k.rel === 'object');
     if (inf && obj >= 0 && n.c?.word && inf.c?.word && !hasIt(n.c.word) && !inf.kids.some((k) => k.rel === 'object')) {
       const moved = n.kids[obj], { valency } = inf.c.word, wants = infTypeOf(n.c.word)?.type;
-      if (isPassive(this.g.lang, inf.c.word, inf.c.b)) { if (!inf.kids.some((k) => k.rel === 'subject')) { n.kids.splice(obj, 1); inf.kids.unshift({ ...moved, rel: 'subject' }); } } else if (valency === 'transitive' || valency === 'ditransitive' || (wants === 'infinitive' && valency !== 'intransitive')) { n.kids.splice(obj, 1); inf.kids.push({ ...moved, how: moved.how ?? 'far' }); this.extra -= 0.2; }
-      else if (!inf.kids.some((k) => k.rel === 'subject') && wants !== 'infinitive' && (wants || hasDone(n.c.word))) { n.kids.splice(obj, 1); inf.kids.unshift({ ...moved, rel: 'subject' }); }
+      if (isPassive(this.g.lang, inf.c.word, inf.c.b)) { if (!inf.kids.some((k) => k.rel === 'subject')) { n.kids.splice(obj, 1); inf.kids.unshift({ ...moved, rel: 'subject' }); } } else if (valency === 'transitive' || valency === 'ditransitive' || (wants === 'infinitive' && valency !== 'intransitive' && !(isMotion(inf.c.word) && hasDone(n.c.word)))) { n.kids.splice(obj, 1); inf.kids.push({ ...moved, how: moved.how ?? 'far' }); this.extra -= 0.2; }
+      else if (!inf.kids.some((k) => k.rel === 'subject') && ((wants && wants !== 'infinitive') || hasDone(n.c.word))) { n.kids.splice(obj, 1); inf.kids.unshift({ ...moved, rel: 'subject' }); }
     }
   }
 
@@ -157,6 +160,7 @@ class Maker {
     this.clauses.push(n);
     if (p.join) { n.clause.joiners = p.join.map((j) => j.word.id); n.joinAt = p.join.map((j) => j.at); }
     let last = n;
+    for (const { rel: r, part, off } of kidsOf(p)) if (off && part.c) this.off.set(part.c.at, off);
     for (const { rel: r, part } of kidsOf(p)) if (r === 'next') {
       const c = this.clause(part, rel, parent);
       c.goesOn = last;
@@ -274,7 +278,7 @@ function settle(g: Grammar, w: Words, cover: Cover, question: boolean): Reading 
   }
   const base = cover.cost + m.extra;
   const said = clauses.reduce((t, c) => (c.rel === 'main' ? t + offBy(g, w, c, clauses) : t), 0);
-  return { clauses, cands: m.cands, cost: base + said, base, said };
+  return { clauses, cands: m.cands, off: m.off, cost: base + said, base, said };
 }
 const asks = (n: Read): boolean => n.c?.word?.special === 'question' || n.kids.some((k) => k.rel !== 'relative' && k.rel !== 'asked' && asks(k));
 

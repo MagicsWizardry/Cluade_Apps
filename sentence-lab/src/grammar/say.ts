@@ -2,6 +2,7 @@
 import {
   bundleLabel, bundleWants, fixedValues, genderOf, glossLines, helperCell, helperFormFor, infinitiveBundle, initialChangeFor, isCopula, participleDef,
   posCategories, primaryGloss, reduceBundle, spell, spellWord, type BuiltWord, type ID, type Word,
+  TO_VERB,
 } from '../engine';
 import type { Grammar, Rule } from './rules';
 import { kid, kids, walk, type Bundle, type JoinAs, type Node } from './tree';
@@ -218,7 +219,9 @@ export function sayClause(g: Grammar, n: Node): SaidClause {
   put('adverb', adverb);
   put('predicate', (k) => said(k, predicateOf, 'subject', g.rule('predicate')!.mark ?? {}));
   put('standard', standard);
-  put('infinitive', (k) => infinitive(k, vw, undefined));
+  // ("wants the boy to be good": agreeing with the boy; "left the house to be a king" isn't about the house)
+  const objOf = obj && objWord && vw && TO_VERB(vw) ? { mark: objectMark(vw, 'object'), bundle: allOf(objWord, g.complete(objWord, { ...obj.want, ...objectMark(vw, 'object') })) } : undefined;
+  put('infinitive', (k) => infinitive(k, vw, objOf));
   put('subjectInfinitive', (k) => infinitive(k, undefined, undefined));
   // a clause that stands for a thing ("praises what the girl has") and one that is asked ("asks who came"): right before the
   // verb where that comes last, else after it all
