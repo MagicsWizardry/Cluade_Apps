@@ -6,7 +6,7 @@
 import type { ParsedWord } from './model';
 import { splitOpening } from './opening';
 
-export interface Node extends ParsedWord { i: number; low: string }
+export interface Node extends ParsedWord { i: number; low: string; /** what is not so, in "a horse, not a house": the part it has */ role?: string }
 export interface Ask {
   /** the dictionary has it as this */
   is(i: number, kind: 'noun' | 'verb' | 'adj'): boolean;
@@ -18,6 +18,8 @@ export interface Ask {
   orders(i: number): boolean;
   /** … that takes "to" and another verb: "need", "want" */
   takesTo(i: number): boolean;
+  /** a past form of a verb that can do without an object: "formed", not "written" or "killed" */
+  past(i: number): boolean;
   /** a past form that is a participle too: "sent" */
   done(i: number): boolean;
   /** … for saying something */
@@ -26,6 +28,9 @@ export interface Ask {
   stands(i: number): boolean;
 }
 
+const BE = /^(am|is|are|was|were)$/;
+/** "than he is" after "is", and not after "found" or "was", where it says more */
+const SAME = [/^(am|is|are)$/, /^(was|were)$/, /^(has|have)$/, /^had$/];
 const WH = /^(who|whom|whose|which|that|where|when|what|why|how)$/;
 const COMMA = /^[,;]$/;
 const CC = /^(and|or|but|nor)$/;
@@ -162,6 +167,64 @@ export function mend(T: Node[], ask: Ask, question: boolean): void {
       const o = kid(T[t.head], /^(dobj|attr)$/);
       if (o && left(o) === 2) { t.dep = 'advmod'; t.tag = 'RB'; o.dep = 'nsubj'; }
     }
+    // "A cloud formed on the hill"
+    if (t.head === t.i && isNoun(t) && T[T.length - 1]?.text === '.') {
+      const v = kid(t, /^acl$/);
+      if (v && /^VB[ND]$/.test(v.tag) && !kids(v).some((k) => /^(aux|agent|mark)/.test(k.dep)) && right(t) === v.i - 1 + (right(v) - v.i + 1) + (T[T.length - 1].head === t.i ? 1 : 0) && kids(t).every((k) => k === v || k.i < t.i || punct(k) || k.dep === 'prep') && !kid(v, /^(dobj|oprd|attr)$/) && ask.past(v.i)) { makeRoot(v, t); v.tag = 'VBD'; t.head = v.i; t.dep = 'nsubj'; }
+    }
+    // "The boy whom the girl said she loved": whom she loved, with "the girl said" beside it
+    if (t.dep === 'relcl' && isVerb(t) && ask.says(t.i)) {
+      const w = kid(t, /^ccomp$/);
+      if (w && subject(w) && subject(t) && kids(w).some((k) => WH.test(k.low) && k.i < t.i) && kids(t).every((k) => k === w || k === subject(t) || punct(k))) { w.head = t.head; w.dep = 'relcl'; t.head = w.i; t.dep = 'listed'; }
+    }
+    // "She did not sing, nor did the boy"
+    if (/^(do|does|did)$/.test(t.low) && t.dep === 'conj' && /^(nor|neither|so)$/.test(T[t.i - 1]?.low ?? '') && !subject(t)) { const o = kid(t, /^dobj$/); if (o && kids(t).every((k) => k === o || k.i < t.i || punct(k))) o.dep = 'nsubj'; }
+    // "pushed the door open"
+    if (t.tag === 'JJ' && !/^(much|enough)$/.test(t.low) && /^(advmod|advcl)$/.test(t.dep) && isVerb(T[t.head]) && !kids(t).some((k) => /^(mark|nsubj|aux)/.test(k.dep))) { const o = kid(T[t.head], /^dobj$/); if (o && right(o) === left(t) - 1) t.dep = 'oprd'; }
+    // "This is a house, is it?"
+    if (question && t.i >= 3 && /^(i|you|he|she|it|we|they)$/.test(t.low) && T.slice(t.i + 1).every((x) => punct(x) || x.low === 'not')) {
+      let a = t.i - 1;
+      if (/^(not|n't)$/.test(T[a].low)) a--;
+      const h = T[a];
+      const v = kid(h, /^ccomp$/) ?? T[h.head];
+      if (h.tag !== 'VB' && /^(is|are|am|was|were|do|does|did|has|have|had|can|could|will|would|shall|should|must)$/.test(h.low) && COMMA.test(T[a - 1]?.text ?? '') && v !== h && v.i < a && (isVerb(v) || BE.test(v.low)) && subject(v) && subject(v)!.i < v.i) {
+        if (h.head === h.i || v.head === h.i) { const { head, dep } = h; if (head === h.i) makeRoot(v, h); else { v.head = head; v.dep = dep; } }
+        for (const k of kids(h)) if (k !== v && k.i < a) k.head = v.i;
+        h.head = v.i; h.dep = 'listed';
+        for (let i = a + 1; i < T.length && !punct(T[i]); i++) { T[i].head = h.i; T[i].dep = 'dep'; }
+      }
+    }
+    // "He was old, not good", with "old" hung on "good"
+    if (t.low === 'not' && COMMA.test(T[t.i - 1]?.text ?? '') && t.i >= 2) {
+      const g = T[t.head], o = T[t.i - 2];
+      if (g.i > t.i && /^(acomp|attr)$/.test(g.dep) && o.tag[0] === 'J' && o.head === g.i && T[g.head].i < o.i) { o.head = g.head; o.dep = 'acomp'; for (const k of kids(g)) if (k.i < o.i) k.head = o.i; }
+    }
+    // "hoping to find the queen and wanting to see her", with "wanting" hung on "find"
+    if (t.dep === 'conj' && t.tag === 'VBG' && T[t.head].tag === 'VB' && T[T[t.head].head].tag === 'VBG' && /^(xcomp|advcl)$/.test(T[t.head].dep)) { const f = T[t.head]; const cc = kids(f).find((k) => k.dep === 'cc' && k.i < t.i); t.head = f.head; if (cc) cc.head = f.head; }
+    // "a horse, not a house", "of the king, not of the queen", "The boy, not the girl, ran"
+    if (t.low === 'not' && COMMA.test(T[t.i - 1]?.text ?? '')) {
+      const end = T.slice(t.i + 1).find((x) => punct(x))?.i ?? T.length;
+      const x = T.slice(t.i + 1, end).find((y) => (T[y.head].i <= t.i || T[y.head].i >= end) || y.head === y.i);
+      const inside = T.slice(t.i + 1, end);
+      if (x && inside.length && !inside.some((y) => isVerb(y) || y.dep === 'mark') && /^(N|PRP|IN|TO|J|CD)/.test(x.tag)) {
+        let h = x.head === t.i ? T[t.head] : T[x.head];
+        const beside = h;
+        while (!isVerb(h) && h.head !== h.i && !/^(relcl|acl|advcl|ccomp)$/.test(h.dep)) h = T[h.head];
+        if (isVerb(h) && h !== x) {
+          const before = T[t.i - 2];
+          let role = 'none';
+          if (x.low === 'without' || inside.some((y) => y.low === 'but') || kids(h).some((k) => k.low === 'to' && k.dep === 'aux')) role = 'none';
+          else if (/^(IN|TO)$/.test(x.tag)) role = beside === h || (beside.dep === 'prep' && beside.head === h.i) || kids(h).some((k) => k.dep === 'prep' && k.i < t.i && k.low === x.low) ? 'prep' : 'none';
+          else {
+            // (beside whichever ends just before it)
+            const y = beside !== h ? beside : T.slice(0, t.i).reverse().find((k) => !punct(k) && right(k) >= before.i && (isNoun(k) || k.tag[0] === 'J'));
+            if (y) role = /^nsubj/.test(y.dep) ? 'subject' : /^(dobj|attr|acomp)$/.test(y.dep) && y.head === h.i ? 'object' : y.dep === 'pobj' && T[y.head].head === h.i && T[y.head].dep === 'prep' ? T[y.head].low : 'none';
+          }
+          x.head = h.i; x.dep = 'contrast'; x.role = role;
+          t.head = x.i; t.dep = 'dep';
+        }
+      }
+    }
     // "both afraid and angry"
     if (/^(both|either|neither)$/.test(t.low) && t.dep !== 'preconj') { const a = T[t.i + 1]; if (a?.tag[0] === 'J' && /^(acomp|attr)$/.test(a.dep) && kids(a).some((k) => k.dep === 'conj')) hang(t, a, 'preconj'); }
     // "The tired, hungry soldiers"
@@ -290,6 +353,8 @@ export function mend(T: Node[], ask: Ask, question: boolean): void {
     // "holding his sword and singing"
     const o = T[k.head];
     if (k.dep === 'conj' && ING.test(k.low) && ask.is(k.i, 'verb') && !ask.is(k.i, 'noun') && !det(k) && isNoun(o) && T[o.head].tag === 'VBG' && o.dep === 'dobj') { const cc = T[left(k) - 1]; hang(k, T[o.head], 'conj'); k.tag = 'VBG'; if (cc?.dep === 'cc') cc.head = o.head; }
+    // "was good and a king"
+    if (k.dep === 'conj' && isNoun(k) && det(k) && o.dep === 'acomp' && o.tag === 'JJ' && isVerb(T[o.head])) { const cc = kids(o).find((x) => x.dep === 'cc' && x.i < k.i); hang(k, T[o.head], 'conj'); if (cc) cc.head = o.head; }
     // "In the city and in the house"
     if (k.dep === 'prep' && CC.test(T[k.i - 1]?.low ?? '')) { const a = T.find((x) => x !== k && x.dep === 'prep' && x.head === k.head && x.i < k.i && (right(x) === k.i - 2 || T[k.i - 1].head === x.i) && x.tag === k.tag); if (a) { hang(k, a, 'conj'); hang(T[k.i - 1], a, 'cc'); } }
     // "The mother, having been praised, runs"
@@ -298,7 +363,7 @@ export function mend(T: Node[], ask: Ask, question: boolean): void {
     if (k.low === 'than' && /^(mark|prep|advmod)$/.test(k.dep)) {
       const v = T.find((x) => x.i > k.i && /^(do|does|did|has|have|had|is|are|was|were)$/.test(x.low) && subject(x) && left(subject(x)!) === k.i + 1 && right(subject(x)!) === x.i - 1 && punct(T[x.i + 1]) && !kids(x).some((y) => !punct(y) && y !== k && y !== subject(x)));
       const over = v && verbOver(v);
-      if (v && over) { const n = subject(v)!; const up = T[v.head]; v.head = over.i; v.dep = 'echo'; k.head = isVerb(up) || !/^J/.test(up.tag) ? over.i : up.i; k.dep = 'prep'; hang(n, k, 'pobj'); }
+      if (v && over) { const n = subject(v)!; const up = T[v.head]; v.dep = /^d/.test(v.low) || [over, ...kids(over)].some((x) => SAME.some((g) => g.test(x.low) && g.test(v.low))) ? 'echo' : 'listed'; v.head = over.i; k.head = isVerb(up) || !/^J/.test(up.tag) ? over.i : up.i; k.dep = 'prep'; hang(n, k, 'pobj'); }
     }
   }
 

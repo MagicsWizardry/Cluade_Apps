@@ -8,7 +8,7 @@ import {
   posCategories, primaryGloss, spell, takesQuestion, unrealForms, usableFirst, verbFeatures,
   type EnglishClauseReading as Clause, type EnglishInfinitive, type EnglishNoun, type EnglishParticipial, type ID, type LanguageDoc, type VerbFeatures, type Word,
 } from '../engine';
-import type { Paired } from '../english/read';
+import { saidIn, type Contrast, type Paired, type Under, type WithUnder } from '../english/read';
 import { formsOf, has, type Features } from './forms';
 import { grammarOf, type Grammar, type Rule } from './rules';
 import { kid, node, walk, type Bundle, type JoinAs, type Node, type Rel } from './tree';
@@ -35,7 +35,7 @@ const ANDS = ['and', 'or', 'but'];
 const PLURAL_SIDE = ['and', 'or', 'but', 'nor'];
 
 /** How a clause stands to the others. */
-type As = { kind: 'main' } | { kind: 'inside'; host: Clause } | { kind: 'asked'; host: Clause } | { kind: 'relative'; head: EnglishNoun; role: string; goesOn: boolean };
+type As = { kind: 'main' } | { kind: 'inside'; host: Clause } | { kind: 'asked'; host: Clause } | { kind: 'under'; host: Clause } | { kind: 'relative'; head: EnglishNoun; role: string; goesOn: boolean };
 interface Hanging { ec: Clause; joiner?: string; asSubject?: boolean }
 
 export function treeFromEnglish(lang: LanguageDoc, E: Clause[], english: string, opts: TreeOptions = {}): FromEnglish {
@@ -243,7 +243,29 @@ export function treeFromEnglish(lang: LanguageDoc, E: Clause[], english: string,
       const o = verbal && r && noun(x, ec, 'place');
       if (o) verbal.kids.push(at(o, r)); else lose(x.text);
     }
+    const { under: u } = n as WithUnder;
+    if (u) { if (verbal) under(u, verbal, ec); else lose(...saidIn(u)); }
     return p;
+  }
+
+  /** what a participle or a gerund has under it: "wanting to see the queen", "thinking that she ran", "being good" */
+  function under(u: Under, p: Node, ec: Clause): void {
+    const verbId = g.word(p.word)?.participleOf?.verbId;
+    if (!verbId) { lose(...saidIn(u)); return; }
+    const host: Clause = { nouns: [], unknown: [], verb: { wordIds: [verbId], text: '', negative: false, features: { tense: ec.verb?.features.tense ?? 'present' } }, ...(u.infinitive ? { infinitive: u.infinitive } : {}) };
+    // (the sentence goes on with its own subject)
+    const kept = [lastSubject, lastCommand, lastPast] as const;
+    infinitives(host, p, {});
+    if (u.predicate) { const x = predicate(u.predicate, host, 'predicate'); if (x) p.kids.push(x); }
+    for (const c of u.clauses ?? []) {
+      const word = joining(c.joiner);
+      if (!word && c.joiner && c.joiner !== 'that') lose(c.joiner);
+      const x = clause(c, { kind: c.asked ? 'asked' : 'under', host });
+      if (!x) continue;
+      if (word) x.clause!.joiners = [word.id, ...(x.clause!.joiners ?? [])];
+      p.kids.push(x);
+    }
+    [lastSubject, lastCommand, lastPast] = kept;
   }
 
   /** "my", "whose", "the house wall": who it belongs to */
@@ -307,7 +329,7 @@ export function treeFromEnglish(lang: LanguageDoc, E: Clause[], english: string,
     const f: Features = ec.verb?.features ?? {};
     // "Sees the boy.": a verb with -s or in the past isn't a command; its subject is just not said
     const notCommand = vw.length === 1 && (f.person === 3 || f.tense === 'past');
-    if (main && !subject && !ec.infSubject && !ec.fragment && notCommand && !ec.joiner && ec === E[0]) notes.push(`“${english.trim()}” has no subject; it's read as “it …”.`);
+    if (main && !subject && !(ec as Contrast).contrast && !ec.infSubject && !ec.fragment && notCommand && !ec.joiner && ec === E[0]) notes.push(`“${english.trim()}” has no subject; it's read as “it …”.`);
     if (subject && !ec.verbCopied && vw.length === 1 && f.tense === 'present' && f.mood === 'indicative') {
       // "The boy see the girl": built as if it agreed
       const joined = ec.nouns.filter((n) => n.joined && n.rel === 'subject');
@@ -317,16 +339,16 @@ export function treeFromEnglish(lang: LanguageDoc, E: Clause[], english: string,
       if (third !== (({ is: true, are: false, am: false } as Record<string, boolean>)[vw[0]] ?? f.person === 3) && !subject.pronWord) notes.push(`In “${english.trim()}”, “${ec.verb!.text}” doesn't agree with “${subject.text}”; it's read as if it did.`);
     }
     // "Sing!", "Don't praise the mother!", "Be praised!", "take the sword and run!"
-    const command = main && !subject && !ec.infSubject && !saidThat.has(ec) && !ec.fragment && !notCommand && !ec.letUs && (!ec.joiner || (lastCommand && ANDS.includes(ec.joiner))) && /^(do be \S+|do \S+|be \S+|\S+)$/.test(text);
+    const command = main && !subject && !(ec as Contrast).contrast && !ec.infSubject && !saidThat.has(ec) && !ec.fragment && !notCommand && !ec.letUs && (!ec.joiner || (lastCommand && ANDS.includes(ec.joiner))) && /^(do be \S+|do \S+|be \S+|\S+)$/.test(text);
     // "The girls run and see the boy": it agrees with the one before
-    const shared = !subject && !command && ANDS.includes(ec.joiner ?? '') ? lastSubject : undefined;
+    const shared = (ec as Contrast).contrast && !subject ? lastSubject : !subject && !command && ANDS.includes(ec.joiner ?? '') ? lastSubject : undefined;
     const who = subject ?? shared?.n;
     const person = ec.letUs ? 1 : who?.pronoun?.person ?? (command ? 2 : 3);
     const plural = ec.letUs ? true : who?.pronoun?.plural ?? who?.plural ?? false;
     if (subject && as.kind !== 'inside' && as.kind !== 'asked') lastSubject = { n: subject, ec };
     if (main) lastCommand = command;
 
-    const c = node(as.kind === 'inside' ? 'infinitive' : as.kind, verbId, {}, { clause: { asks: as.kind !== 'inside' } });
+    const c = node(as.kind === 'inside' ? 'infinitive' : as.kind === 'under' ? 'asked' : as.kind, verbId, {}, { clause: { asks: as.kind !== 'inside' && as.kind !== 'under' } });
     const say = c.clause!;
     if (ec.fragment) { say.fragment = true; c.word = undefined; }
 
@@ -588,11 +610,13 @@ export function treeFromEnglish(lang: LanguageDoc, E: Clause[], english: string,
   /** "Seeing the girl (and singing), the boy ran" */
   function participial(pt: EnglishParticipial, ec: Clause, agrees: boolean): Node[] {
     const more = pt.more ? participial(pt.more, ec, agrees) : [];
-    if (!pt.wordId || !g.word(pt.wordId) || !agrees) { lose([pt.text, ...pt.nouns.map((n) => n.text)].join(' '), ...pt.unknown); return more; }
+    if (!pt.wordId || !g.word(pt.wordId) || !agrees) { lose([pt.text, ...pt.nouns.map((n) => n.text)].join(' '), ...pt.unknown, ...saidIn((pt as WithUnder).under ?? {})); return more; }
     const c = node('participial', pt.wordId, {}, { clause: {} });
     for (const id of pt.adverbs ?? []) c.kids.push(node('adverb', id));
     nouns({ nouns: pt.nouns, unknown: [] }, c, undefined, participleDef(lang, g.word(pt.wordId)!)?.english === 'ed');
     lose(...pt.unknown);
+    const { under: u } = pt as WithUnder;
+    if (u) under(u, c, ec);
     const and = joining('and');
     if (more.length && and) { for (const m of more) c.kids.push(Object.assign(m, { rel: 'joined', join: and.id })); return [c]; }
     return [c, ...more];

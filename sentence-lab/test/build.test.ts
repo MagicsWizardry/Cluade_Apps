@@ -105,10 +105,42 @@ describe('nothing disappears without a word', () => {
       ['The boy was good, his house cold.', 'Kor bono riet, dom isp kalda.', []],
       ['The boy sat, singing and helping the girl.', 'Ankako ato tirm anskeno, kor.', ['sat']],
       ['The boy saw a man singing when the girl ran.', 'Kor manm ankakom puat, kand tir gerat.', []],
-      ['The girl, singing when the boy ran, fell.', 'Ankaka, tir falat.', ['the boy', 'when', 'ran']],
+      ['The girl, singing when the boy ran, fell.', 'Ankaka, kand kor gerat, tir falat.', []],
       ['The boy ran after singing and helping the girl.', 'Kor kakande afta ato tirm skenande afta gerat.', []],
     ];
     for (const [s, text, missing] of list) expect([s, ...says(s, L)]).toEqual([s, text, missing]);
+  });
+  it('the faults of the third count', () => {
+    const L = madeUp((l) => { const w = structuredClone(l.words.find((x) => x.lemma === 'fin')!); for (const [id, gloss] of [['antin', 'think'], ['ves', 'want'], ['wait', 'wait']]) if (!l.words.some((x) => x.meanings.some((m) => m.gloss === gloss || m.gloss === `to ${gloss}`))) l.words.push({ ...structuredClone(w), id, lemma: id, meanings: [{ ...w.meanings[0], gloss }] }); });
+    const list: [string, string, string[]][] = [
+      // a place for small words, and for what an -ing word has with it
+      ['The girl came first.', 'Tir prima torat.', []],
+      ['The boy ran more.', 'Kor gerat.', ['more']],
+      ['The girl ran, thinking that the king was cold.', 'Anantina, mon kaldo riet, tir gerat.', []],
+      ['The king ran, wanting to see the girl.', 'Tirm pure anveso, mon gerat.', []],
+      ['The boy saw a man wanting to see the girl.', 'Kor manm tirm pure anvesom puat.', []],
+      ['The boy ran, being cold.', 'Kaldo enrio, kor gerat.', []],
+      // no main verb
+      ['Not in the house.', 'Domeb le.', []],
+      ['Why not the king?', '', ['why']],
+      // what isn't so
+      ['The boy has a house, not a king.', 'Kor domm habt, monm habt le.', []],
+      ['The boy, not the girl, ran.', 'Kor gerat, tir gerat le.', []],
+      ['The boy was cold, not good.', 'Kor kaldo riet, bono riet le.', []],
+      ['The boy ran to the house, not to the king.', 'Kor domm stu gerat, mond gerat le.', []],
+      ['The girl did not run, nor did the boy.', 'Tir gerat le, leste kor gerat.', []],
+      // "for … to", "able to"
+      ['The boy waited for the king to run.', 'Kor monm gerre waitat.', []],
+      ['It is good for the king to run.', 'Monm gerre bon rit.', []],
+      ['The girl wants to be able to run.', 'Tir gerre tarre vest.', []],
+      ['The girl was good and a cold king.', 'Tir bona riet, ato mon kaldo riet.', []],
+      // no place: listed
+      ['The boy whom the girl said she loved ran.', 'Kor, werus as morat, gerat.', ['the', 'girl', 'said']],
+      ['The boy spoke as though he were the king.', 'Kor lokatur, sid is mon riabit.', ['as though']],
+      ['The boy ran, not without the king.', 'Kor gerat.', ['the', 'not', 'without', 'king']],
+      ["The boy is cold, isn't he?", 'Kor kaldo rit?', ['is', 'not', 'he']],
+    ];
+    for (const [s, text, missing] of list) expect.soft([s, ...says(s, L)]).toEqual([s, text, missing]);
   });
 });
 

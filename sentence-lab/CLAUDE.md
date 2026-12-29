@@ -5,7 +5,7 @@ and `context.ts` there. Nothing uses it yet but its own page and the score comma
 
 **Stages.** The owner approves each before it starts, and wants a report after it.
 1. An English reader on a parsed tree, its result passed to the old builder. *Built and counted.*
-2. One set of grammar rules, used for reading and for building. In three parts, each with its own report: building (*built and counted; followed by a second round on reading English*), reading (*not begun*), saying it in English.
+2. One set of grammar rules, used for reading and for building. In three parts, each with its own report: building (*built and counted; followed by two more rounds on reading English*), reading (*not begun*), saying it in English.
 3. The switch in Omnes Res, with a setting to go back.
 
 ## Rules
@@ -28,7 +28,11 @@ and `context.ts` there. Nothing uses it yet but its own page and the score comma
 
 Whether a verb says something of its subject ("became old") is the word's own `linking` setting in Omnes Res, with defaults by meaning there. "Look", "go" and "sound" have none, so "good" in "The boy looked good" is listed. Don't add defaults here: that's the owner's choice.
 
-A clause under a participle or "-ing" ("a man asking where she was") goes through `hanging` in `read.ts`: said after its clause when it stands last there, else listed.
+What a participle or "-ing" word has with it ("wanting to see the queen", "thinking that she ran", "being old") is its `under`, and is said beside it. Only "when", "because" and the like, at the end of the sentence, go after the whole clause (`beside`). What has no place there is listed (`hanging`).
+
+"A horse, not a house" is a second clause with the same verb, denied (`contrast`, found in `mend.ts`). Beside anything but the verb's own subject, object, place or description, the words are listed.
+
+A word the dictionary has only as a preposition or a describing word isn't used as an adverb ("ran on", "ran deeper"), unless the language makes adverbs from its adjectives: it is listed. That too is the owner's choice.
 
 A wrong reading: first see whether the tree is wrong (→ `mend.ts`, only for something that holds for any language) or what was made of it (→ `read.ts`).
 

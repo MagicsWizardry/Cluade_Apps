@@ -82,8 +82,15 @@ export function sayClause(g: Grammar, n: Node): SaidClause {
     const said = form(k, w, { ...after, ...agreeing(w, bundle, k.want) }, 'modifier');
     // "praising the boy", "praised by the boy": on the side its verb would have it
     const with_ = [...kids(k, 'object').flatMap((o) => thing(o, 'complement', syn.roleMarking.object ?? {}).words), ...kids(k, 'place', 'oblique', 'agent').flatMap(doing), ...kids(k, 'adverb').flatMap(adverb)];
-    return [...(k.join ? small(k, k.join) : []), ...(last ? [...with_, said] : [said, ...with_])];
+    return [...(k.join ? small(k, k.join) : []), ...withUnder(k, with_, said, bundle)];
   }
+  /** a participle with what it takes, an infinitive ("wanting to see her") and a clause ("thinking that she ran") after it */
+  function withUnder(k: Node, with_: Said[], p: Said, of: Bundle): Said[] {
+    const v = g.word(g.word(k.word)?.participleOf?.verbId);
+    const more = [...kids(k, 'predicate').flatMap((x) => said(x, of, 'complement', of)), ...kids(k, 'infinitive').flatMap((x) => infinitive(x, v, undefined))];
+    return [...(last ? [...with_, ...more, p] : [p, ...with_, ...more]), ...clausesOf(k)];
+  }
+  const clausesOf = (k: Node): Said[] => kids(k, 'asked').map((x) => aside(k, inner(x), true));
   /** who does it, in the passive */
   function doing(k: Node): Said[] {
     if (k.rel !== 'agent') return place(k);
@@ -116,8 +123,8 @@ export function sayClause(g: Grammar, n: Node): SaidClause {
       ...(adjectiveSide === 'before' ? [] : adjectives), ...(participleSide === 'before' ? [] : participles), ...relative(),
     ];
     // "by praising the boy": a gerund's own object
-    const own = w.participleOf ? kids(k, 'object').flatMap((o) => thing(o, 'complement', syn.roleMarking.object ?? {}).words) : [];
-    out = last ? [...own, ...out] : [...out, ...own];
+    const own = w.participleOf ? [...kids(k, 'object').flatMap((o) => thing(o, 'complement', syn.roleMarking.object ?? {}).words), ...kids(k, 'infinitive').flatMap((x) => infinitive(x, g.word(w.participleOf!.verbId), undefined)), ...kids(k, 'predicate').flatMap((x) => said(x, {}, 'complement', {}))] : [];
+    out = [...(last ? [...own, ...out] : [...out, ...own]), ...(w.participleOf ? clausesOf(k) : [])];
     for (const o of kids(k, 'owner')) { const ws = thing(o, 'possessor', g.rule('owner')?.mark ?? {}).words; out = ownerSide === 'before' ? [...ws, ...out] : [...out, ...ws]; }
     for (const b of kids(k, 'beside')) {
       const ws = thing({ ...b, want: { ...bundle, ...b.want } }, role, mark).words;
@@ -266,7 +273,7 @@ export function sayClause(g: Grammar, n: Node): SaidClause {
     if (!w) return [];
     const p = form(k, w, agreeing(w, predicateOf), 'modifier');
     const with_ = [...kids(k, 'object').flatMap((o) => thing(o, 'complement', syn.roleMarking.object ?? {}).words), ...kids(k, 'place').flatMap(place), ...kids(k, 'oblique', 'agent').flatMap(doing), ...kids(k, 'adverb').flatMap(adverb)];
-    return [...(last ? [...with_, p] : [p, ...with_]), ...kids(k, 'joined').flatMap((j) => [...small(j, j.join), ...participial(j)])];
+    return [...withUnder(k, with_, p, predicateOf), ...kids(k, 'joined').flatMap((j) => [...small(j, j.join), ...participial(j)])];
   };
   for (const k of kids(n, 'participial')) before.push(participial(k));
   return { lead: (c.joiners ?? []).flatMap((id) => small(n, id)), words: out, before: before.filter((x) => x.length), errors, silent };
