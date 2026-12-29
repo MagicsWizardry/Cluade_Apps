@@ -27,6 +27,8 @@ export interface TreeReading {
   kinds: Lex['kind'][][];
 }
 
+/** "both good and old" */
+export type Paired = NonNullable<EnglishClauseReading['predicate']> & { pairOpen?: 'both' | 'either' | 'neither' };
 const PRON: Record<string, { person: 1 | 2 | 3; plural: boolean }> = {
   i: { person: 1, plural: false }, me: { person: 1, plural: false }, we: { person: 1, plural: true }, us: { person: 1, plural: true },
   you: { person: 2, plural: false }, he: { person: 3, plural: false }, him: { person: 3, plural: false }, she: { person: 3, plural: false },
@@ -74,6 +76,10 @@ interface Dictionary {
 const dictionaries = new WeakMap<LanguageDoc, Dictionary>();
 const clean = (g: string) => g.replace(/^=|=$/g, '').replace(/\./g, ' ').trim().toLowerCase();
 
+/** the verbs that go before their subject once a place is named: "Before him stood a man" */
+const STANDS = /^(to )?(stand|lie|sit|hang|come|go|run|walk|rise|appear|live|wait|fall|be)( \(.*\))?$/i;
+/** … and what isn't "in" its clause but something had or known: "the way he knew", "the day she remembered" */
+const HAS_IT = /^(to )?(know|find|see|show|lose|take|like|love|hate|choose|remember|forget|want|have|spend|name|call|make|mean|pass|need|learn|miss|leave|reach|spend)( \(.*\))?$/i;
 /** what somebody has another do */
 const ORDERS = /^(to )?(order|command|tell|ask|want|force|allow|persuade|urge|teach|advise|beg|forbid|compel|permit|invite|warn|encourage|cause|get)( \(.*\))?$/i;
 export function dictionaryOf(lang: LanguageDoc): Dictionary {
@@ -167,6 +173,9 @@ export function readTree(lang: LanguageDoc, typed: string, english: English, lim
     alone: (i) => { const ws = T[i].own.filter((l) => l.kind === 'verb').map((l) => word(l.wordId)); return ws.length > 0 && ws.every((w) => w?.valency === 'intransitive'); },
     person: (i) => { const ks = T[i].own.filter((l) => l.kind === 'noun').flatMap((l) => word(l.wordId)?.kinds ?? []); return ks.length ? ks.includes('person') : undefined; },
     says: (i) => T[i].own.some((l) => l.kind === 'verb' && SAYS.test(primaryGloss(word(l.wordId)!).trim())),
+    stands: (i) => T[i].own.some((l) => l.kind === 'verb' && STANDS.test(primaryGloss(word(l.wordId)!).trim())),
+    takesTo: (i) => T[i].own.some((l) => l.kind === 'verb' && /^(to )?(need|want|have|try|begin|start|like|love|hope|wish|refuse|learn|decide|continue|seem)( \(.*\))?$/i.test(primaryGloss(word(l.wordId)!).trim())),
+    done: (i) => T[i].own.some((l) => l.kind === 'verb' && /^(pp|past)$/.test(l.form ?? '')),
     orders: (i) => T[i].own.some((l) => l.kind === 'verb' && ORDERS.test(primaryGloss(word(l.wordId)!).trim())),
   }, question);
   hangAll();
@@ -235,7 +244,7 @@ export function readTree(lang: LanguageDoc, typed: string, english: English, lim
       const x = kid(v, 'xcomp');
       const to = x && kids(x).some((k) => k.low === 'to' && k.dep === 'aux');
       const ownHaveTo = v.unit && /\bto$/.test(v.unit.text);
-      if (x && to && !ownHaveTo && ((HAVE.has(v.low) && !kid(v, 'dobj', 'dative')) || (v.low === 'used' && x) || v.low === 'ought')) {
+      if (x && to && !ownHaveTo && ((HAVE.has(v.low) && !kid(v, 'dobj', 'dative')) || (v.low === 'used' && !kid(v, 'dobj', 'prep')) || v.low === 'ought')) {
         aux.push(v.low);
         use(v.i);
         hosts.push(x);
@@ -417,6 +426,14 @@ export function readTree(lang: LanguageDoc, typed: string, english: English, lim
       };
     }
     function participial(x: Tok): EnglishParticipial { return asides(c, x); }
+    function described(k: Tok): EnglishParticipial {
+      const h: EnglishClauseReading = { nouns: [], unknown: [] };
+      const and = kids(k).find((x) => x.dep === 'conj' && x.tag[0] === 'J' && some(x, 'adj'));
+      if (and) { const cc = ccFor(k, and); if (cc) use(cc.i); and.dep = 'skipped'; }
+      const p = adjective(h, k);
+      if (h.said) say(c, ...h.said);
+      return { wordId: p?.wordIds[0], text: spelled(k), nouns: h.nouns, adverbs: h.adverbs, unknown: h.unknown, ...(and ? { more: described(and) } : {}) };
+    }
     function predicateNoun(k: Tok): void {
       const list: EnglishNoun[] = [];
       noun(c, list, k, 'subjectComplement', io);
@@ -435,6 +452,7 @@ export function readTree(lang: LanguageDoc, typed: string, english: English, lim
     /** one thing that hangs on the verb */
     function other(k: Tok): void {
       if (io.skip?.has(k.i) && !kids(k).length) { use(k.i); return; }
+      if (/^(npadvmod|dep|vocative|ccomp|advcl|appos|nsubj|dobj)$/.test(k.dep) && besideIt(k)) return;
       switch (k.dep) {
         case 'mark':
           // "For the boy ran": it joins the sentence to the one before
@@ -475,7 +493,7 @@ export function readTree(lang: LanguageDoc, typed: string, english: English, lim
           if (isVerbTok(k) && !some(k, 'adj') && !some(k, 'noun') && kids(k).length) { other({ ...k, dep: 'xcomp' }); return; }
           if (describesAlone(k)) c.predicate = adjective(c, k);
           else if (beMain && !c.predicate) predicateNoun(k);
-          else noun(c, c.nouns, k, 'object', io);
+          else noun(c, c.nouns, k, k.dep === 'attr' && w && linkingOf(w) === 'subject' ? 'subjectComplement' : 'object', io);
           return;
         case 'oprd':
           if (describesAlone(k)) { if (kid(v, 'dobj') || aux.some((a) => BE.has(a))) c.objectPredicate = adjective(c, k); else c.predicate = adjective(c, k); }
@@ -499,6 +517,8 @@ export function readTree(lang: LanguageDoc, typed: string, english: English, lim
           // "If he came, then she sang"
           if (k.low === 'then' && v0.head === v0.i && k.i <= leftmost(v0) + rightmost(v0) && kids(v0).some((x) => x.dep === 'advcl' && x.i < v0.i && kids(x).some((y) => y.low === 'if')) && !lexOf(k).length) { use(k.i); return; }
           if (/^(neither|either|both)$/.test(k.low)) { c.verbPair = k.low as 'both'; use(k.i); return; }
+          // "was but a gift": "only"
+          if (k.low === 'but') { const only = beMain && !negative ? glossed(adverbial, 'only', 'just') : undefined; use(k.i); if (only) { (c.adverbs ??= []).push(only.id); say(c, 'but'); } else c.unknown.push('but'); return; }
           if (k.low === 'more' && !lexOf(k).some((l) => l.kind === 'other') && some(k, 'adj')) { noun(c, c.nouns, k, k.i < v.i && !subjectOf(v) ? 'subject' : 'object', io); return; }
           // "ran home", where "home" is only a thing
           if (k.low === 'home' && !lexOf(k).some((l) => l.kind === 'other') && some(k, 'noun')) { noun(c, c.nouns, k, beMain ? 'at' : 'to', io); return; }
@@ -509,7 +529,9 @@ export function readTree(lang: LanguageDoc, typed: string, english: English, lim
           return;
         case 'npadvmod': case 'tmod':
           // "Thank you two"
-          if (k.tag === 'CD' && !kids(k).length && T[k.i - 1]?.low === 'you') { const y = c.nouns.find((n) => n.pronoun?.person === 2); if (y) { y.pronoun = { ...y.pronoun!, plural: true }; y.plural = true; } lost(c, k); return; }
+          if (k.tag === 'CD' && !kids(k).length && T[k.i - 1]?.low === 'you') { const y = c.nouns.find((n) => n.pronoun?.person === 2); if (y) { y.pronoun = { ...y.pronoun!, plural: true }; y.plural = true; const two = lexOf(k).find((l) => l.kind === 'adj'); if (two) { y.pronMods = [...(y.pronMods ?? []), two.wordId!]; take(k); return; } } lost(c, k); return; }
+          // "The ships left, one after another"
+          if (k.tag === 'CD' && kids(k).some((x) => x.dep === 'prep' && /^(after|by)$/.test(x.low) && /^(another|one|two|three)$/.test(kid(x, 'pobj')?.low ?? ''))) { listAll(c, k); return; }
           if (called(k)) { noun(c, c.nouns, k, 'vocative', io); return; }
           if (REFL.test(k.low)) { const s = c.nouns.find((n) => n.rel === 'subject'); const own = emphatic(); if (own && s) s.pronMods = [...(s.pronMods ?? []), own.id]; else c.unknown.push(k.low); use(k.i); return; }
           if (!some(k, 'noun') && adverb(c, k)) return;
@@ -596,9 +618,27 @@ export function readTree(lang: LanguageDoc, typed: string, english: English, lim
       if (lexOf(k).length) odd.push({ word: k.i, why: 'kind' });
       lost(c, k);
     }
+    /** "He stood by the window, his hand on the sword", "…, his face white with fear": a clause of its own, with nothing for "is" */
+    function besideIt(k: Tok): boolean {
+      const from = leftmost(k);
+      if (k.i < v.i || !commaBefore(from) || kids(k).some((x) => /^(aux|cop|mark|cc|conj)/.test(x.dep))) return false;
+      const own = (n: Tok) => kids(n).some((x) => x.dep === 'poss' && /^(my|your|his|her|its|our|their)$/.test(x.low));
+      const s = k.tag[0] === 'J' && some(k, 'adj') ? kid(k, 'nsubj', 'npadvmod') : k;
+      if (!s || !/^N/.test(s.tag) || !own(s) || !some(s, 'noun')) return false;
+      if (s === k && !kids(k).some((x) => x.dep === 'prep' && x.i === k.i + 1 && !/^of$/.test(x.low) && kid(x, 'pobj'))) return false;
+      const h: EnglishClauseReading = { nouns: [], unknown: [], afterComma: true };
+      if (s !== k) {
+        s.dep = 'skipped';
+        noun(h, h.nouns, s, 'subject', {});
+        h.predicate = adjective(h, k);
+        if (h.predicate) h.lone = { ids: h.predicate.wordIds, text: h.predicate.text };
+      } else noun(h, h.nouns, k, 'subject', {});
+      add(k, [h]);
+      return true;
+    }
     /** "Boy, run!", "I see you, king." */
     function called(k: Tok): boolean {
-      if (!(/^N/.test(k.tag) || (some(k, 'noun') && /^(UH|JJ|VB|VBP)$/.test(k.tag))) || kids(k).some((x) => x.dep === 'det')) return false;
+      if (!(/^N/.test(k.tag) || (some(k, 'noun') && /^(UH|JJ|VB|VBP)$/.test(k.tag))) || kids(k).some((x) => x.dep === 'det' || (x.dep === 'poss' && !/^(my|our)$/.test(x.low)))) return false;
       const a = leftmost(k), b = rightmost(k);
       const after = T[b + 1], before = T[a - 1];
       if (!(a === 0 || (before && isPunct(before))) || !(after && isPunct(after))) return false;
@@ -651,7 +691,7 @@ export function readTree(lang: LanguageDoc, typed: string, english: English, lim
       if (s && /^VB[GN]$/.test(k.tag) && commaBefore(rightmost(k) + 2) && !kids(k).some((x) => /^aux/.test(x.dep) && !/^(having|being|been)$/.test(x.low)) && early) { aside(k); return; }
       if (s && /^VB[GN]$/.test(k.tag) && !finite && says(SEES_DOING)) { complement(k); return; }
       if (!s && !finite && k.tag === 'VBG') { complement(k); return; }
-      if (!s && to) { hang(infinitive(k)); return; }
+      if (!s && (to || (v.low === 'let' && /^VBP?$/.test(k.tag)))) { hang(infinitive(k)); return; }
       if (wh && (/^(what|who|whom|whoever|whatever|whichever)$/.test(wh.low)) && !question && !(w && (knowsWhat(w) || says(SAYS) || says(/^(to )?(see|ask|understand|learn|remember|forget)$/i)) && !early)) {
         // "praises what the girl has", "Who comes is good"
         const n = headless(c, k, wh, early || /^csubj/.test(k.dep) ? 'subject' : 'object');
@@ -691,6 +731,8 @@ export function readTree(lang: LanguageDoc, typed: string, english: English, lim
         return;
       }
       if (!isVerbTok(k) && !s) {
+        // "Tired and cold, the boy went home"
+        if (!mark && !c.participial && k.tag[0] === 'J' && some(k, 'adj')) { c.participial = described(k); return; }
         // "as if old", "than before"
         if (mark && some(k, 'noun')) { take(mark); noun(c, c.nouns, k, spelled(mark), io); return; }
       }
@@ -700,6 +742,12 @@ export function readTree(lang: LanguageDoc, typed: string, english: English, lim
         const near = { soon: 'when', long: 'while', far: undefined }[j.split(' ')[1]];
         c.unknown.push(j);
         j = near && joinsAs(near) ? near : undefined;
+      }
+      if (j && /^(every|each) time$/.test(j)) {
+        // "whenever", or "when" with the English listed
+        const own = [j, 'whenever'].find(joinsAs);
+        if (own) say(c, ...j.split(' ')); else c.unknown.push(j);
+        j = own ?? 'when';
       }
       if (j && /^no matter /.test(j)) {
         // "no matter how": the language's own word, or it is listed
@@ -777,7 +825,9 @@ export function readTree(lang: LanguageDoc, typed: string, english: English, lim
       if (!beMain && c.verb && w && !isCopula(w)) {
         const passive = c.verb.features.voice === 'passive';
         const link = linkingOf(w);
-        if (c.predicate?.kind === 'adj' && link !== 'subject' && !says(LEFT_TIRED) && !(passive && link === 'object')) { c.unknown.push(c.predicate.text); c.predicate = undefined; }
+        // ("kept silent": with nobody it was done to)
+        const ofSubject = link === 'subject' || (link === 'object' && !passive && !c.nouns.some((n) => n.rel === 'object'));
+        if (c.predicate?.kind === 'adj' && !ofSubject && !says(LEFT_TIRED) && !(passive && link === 'object')) { c.unknown.push(c.predicate.text); c.predicate = undefined; }
         if (c.objectPredicate?.kind === 'adj' && link !== 'object' && !says(SEES_DOING)) { c.unknown.push(c.objectPredicate.text); c.objectPredicate = undefined; }
       }
       // "Who is that?": what's asked about is the subject
@@ -827,7 +877,7 @@ export function readTree(lang: LanguageDoc, typed: string, english: English, lim
     const mine = (t: Tok, deep: number): Tok | undefined => {
       for (const k of kids(t)) {
         if (/^(who|whom|whose|which|what|whoever|whomever|whatever|whichever|why|where|how|when)$/.test(k.low) && k.i < v.i + 1 && k.dep !== 'mark') return k;
-        if (deep && k.i < v.i + 1 && /^(nsubj|nsubjpass|dobj|prep|pobj|attr|acomp|advmod|poss|det|amod)$/.test(k.dep)) { const f = mine(k, deep - 1); if (f) return f; }
+        if (deep && (k.i < v.i + 1 || k.dep === 'prep') && /^(nsubj|nsubjpass|dobj|prep|pobj|attr|acomp|advmod|poss|det|amod)$/.test(k.dep)) { const f = mine(k, deep - 1); if (f) return f; }
       }
       return undefined;
     };
@@ -859,8 +909,11 @@ export function readTree(lang: LanguageDoc, typed: string, english: English, lim
     if (where && !f) { skip.add(where.i); use(where.i); return { skip, role: 'in' }; }
     if (f && f.role !== 'object' && f.role !== 'subject' && f.role !== 'possessor') { const p = T[f.tok.head]; skip.add(p.i); take(p); return { skip, role: f.role }; }
     if (s && (!f || f.role === 'object')) { skip.add(s.i); take(s); return { skip, role: spelled(s) }; }
+    if (!f && kids(r).some((k) => /^nsubj/.test(k.dep)) && inIt(T[r.head], r)) return { skip, role: 'in' };
     return { skip, role: f?.role ?? (kids(r).some((k) => /^nsubj/.test(k.dep)) ? 'object' : 'subject') };
   };
+  /** "the day (on which) the king died", "the way she looked at him" */
+  const inIt = (n: Tok, r: Tok) => (isTime(n) || /^(way|moment|time)$/.test(n.low)) && (!!kid(r, 'dobj', 'xcomp', 'acomp', 'ccomp') || !lexOf(r).some((l) => l.kind === 'verb' && HAS_IT.test(primaryGloss(word(l.wordId)!).trim())));
   const hangRelative = (c: EnglishClauseReading, n: EnglishNoun, r: Tok) => {
     const { skip, role } = relativeRole(r);
     if (kids(r).some((k) => k.low === 'where' && skip.has(k.i))) say(c, 'where');
@@ -880,12 +933,17 @@ export function readTree(lang: LanguageDoc, typed: string, english: English, lim
   /** "Seeing the girl, …", "…, holding his sword and singing" */
   const asides = (_c: EnglishClauseReading, x: Tok): EnglishParticipial => {
     const having = kids(x).filter((k) => /^aux/.test(k.dep)).map((k) => k.low);
-    const inner = clause(x, {}).main;
+    const and = kids(x).find((k) => k.dep === 'conj' && /^VB[GN]$/.test(k.tag));
+    if (and) { const cc = ccFor(x, and); if (cc) use(cc.i); and.dep = 'skipped'; }
+    const o = clause(x, {});
+    const inner = o.main;
     const ids = idsOf(verbLex(x));
     const done = x.tag !== 'VBG' && !(having.includes('having') && !having.includes('been'));
     const p = participleFor(ids, done ? 'ed' : 'ing', having.includes('having') ? 'having' : 'plain');
-    const and = kids(x).find((k) => k.dep === 'conj' && /^VB[GN]$/.test(k.tag));
     if (ids.length && !p) inner.unknown.push(spelled(x));
+    const clauses = [...o.before, ...o.after];
+    if (clauses.length) hanging.push({ c: _c, x, clauses });
+    for (let i = inner.infinitive; i; i = i.infinitive) inner.unknown.push(i.text, ...i.nouns.map((y) => y.text));
     return { wordId: p?.id, text: spelled(x), nouns: inner.nouns.filter((n) => n.rel !== 'subject'), adverbs: inner.adverbs, unknown: inner.unknown, ...(and ? { more: asides(_c, and) } : {}) };
   };
   /** "the boy running to the house", "the girl praised by the king" */
@@ -899,6 +957,9 @@ export function readTree(lang: LanguageDoc, typed: string, english: English, lim
     c.unknown.push(...inner.main.unknown);
     if (inner.main.said) say(c, ...inner.main.said);
     if (inner.main.adverbs) (c.adverbs ??= []).push(...inner.main.adverbs);
+    if (inner.before.length || inner.after.length) hanging.push({ c, x, clauses: [...inner.before, ...inner.after] });
+    // ("the men sent to find him": there is no place for what they were sent to do)
+    for (let i = inner.main.infinitive; i; i = i.infinitive) c.unknown.push(i.text, ...i.nouns.map((y) => y.text));
     if (!p) { if (ids.length) c.unknown.push(spelled(x)); return [] as EnglishNoun[]; }
     n.adjIds = [...(n.adjIds ?? []), p.id];
     const list: EnglishNoun[] = [];
@@ -926,9 +987,9 @@ export function readTree(lang: LanguageDoc, typed: string, english: English, lim
     if (k.low === 'not') { if (c.verb) { c.verb.negative = true; use(k.i); } return !!c.verb; }
     const joined = (x: Tok) => x.dep === 'conj' || x.dep === 'cc';
     const under = (xs: Tok[]) => { for (const x of xs) if (!used.has(x.i) && !isPunct(x)) {
-      if ((x.dep === 'conj' || /^(advcl|ccomp|xcomp|relcl)$/.test(x.dep)) && isVerbTok(x) && some(x, 'verb')) pendingOnAdjective.push({ c, k: x, as: false });
+      if ((x.dep === 'conj' || /^(advcl|ccomp|xcomp|relcl)$/.test(x.dep)) && isVerbTok(x) && (some(x, 'verb') || (!!subjectOf(x) && /^(can|could|will|would|did|do|does|had|has|have)$/.test(x.low)))) pendingOnAdjective.push({ c, k: x, as: false });
       // "as quickly as the girl"
-      else if (x.low === 'as' && x.i < k.i && kids(k).some((y) => y.low === 'as' && y.i > k.i)) use(x.i);
+      else if (x.low === 'as' && x.i < k.i && kids(k).some((y) => y.i > k.i && (y.low === 'as' || kid(y, 'mark')?.low === 'as'))) use(x.i);
       else if (/^(advmod|neg|conj|npadvmod)$/.test(x.dep)) { if (x.low === 'not') { if (c.verb) c.verb.negative = true; use(x.i); } else if (!adverb(c, x)) lost(c, x); }
       else if (x.dep === 'cc') { use(x.i); if (/^(and|or)$/.test(x.low)) c.advJoin = x.low; }
       else if (x.dep === 'prep') place(c, c.nouns, x, {});
@@ -956,6 +1017,7 @@ export function readTree(lang: LanguageDoc, typed: string, english: English, lim
   const adjective = (c: EnglishClauseReading, a: Tok): EnglishClauseReading['predicate'] => {
     const l = lexOf(a).find((x) => x.kind === 'adj');
     let the = '';
+    let pair: string | undefined;
     take(a);
     const more: NonNullable<NonNullable<EnglishClauseReading['predicate']>['more']> = [];
     const walk = (t: Tok) => {
@@ -973,6 +1035,7 @@ export function readTree(lang: LanguageDoc, typed: string, english: English, lim
         }
         if (k.dep === 'conj') continue;
         if (k.dep === 'cc') continue;
+        if (/^(both|either|neither)$/.test(k.low) && k.i < t.i && t === a && kids(t).some((x) => x.dep === 'conj')) { use(k.i); pair = k.low; continue; }
         if (/^(advmod|npadvmod|neg)$/.test(k.dep)) { if (k.low === 'not') { if (c.verb) c.verb.negative = true; use(k.i); } else if (!adverb(c, k)) { if (some(k, 'noun')) noun(c, c.nouns, k, 'for', {}); else lost(c, k); } continue; }
         if (k.dep === 'prep') { const n = c.nouns.length; place(c, c.nouns, k, {}, as && k.low === 'as' ? 'like' : undefined); if (k.low === 'of' && c.nouns[n]) c.nouns[n].ofAdj = true; continue; }
         if (/^(xcomp|ccomp|advcl)$/.test(k.dep)) { pendingOnAdjective.push({ c, k, as }); continue; }
@@ -987,15 +1050,23 @@ export function readTree(lang: LanguageDoc, typed: string, english: English, lim
       if (!p) { if (!c.unknown.includes(spelled(a))) c.unknown.push(spelled(a)); return undefined; }
       return { wordIds: [p.id], text: spelled(a), kind: 'adj' };
     }
-    return { wordIds: [l.wordId!], text: the + spelled(a), kind: 'adj', ...(l.comparative ? { comparative: true } : {}), ...(l.superlative ? { superlative: true } : {}), ...(more.length ? { more } : {}) };
+    return { wordIds: [l.wordId!], text: the + spelled(a), kind: 'adj', ...(l.comparative ? { comparative: true } : {}), ...(l.superlative ? { superlative: true } : {}), ...(more.length ? { more } : {}), ...(pair ? { pairOpen: pair } : {}) } as Paired;
   };
+  /** clauses under a participle ("a man asking where she was"): said after the clause it is in, where nothing comes between */
+  const hanging: { c: EnglishClauseReading; x: Tok; clauses: EnglishClauseReading[] }[] = [];
   const pendingOnAdjective: { c: EnglishClauseReading; k: Tok; as: boolean }[] = [];
   /** "by singing", "after seeing the girl" */
   const gerund = (c: EnglishClauseReading, list: EnglishNoun[], p: Tok, x: Tok, _io: In) => {
     take(p);
     // "after" that only joins clauses: "after he helped the girl"
     if (/^(after|before)$/.test(p.low) && !some(p, 'prep') && some(p, 'joiner')) { withSubject.push({ c, p, x }); return; }
-    const inner = clause(x, {}).main;
+    // "after eating and drinking"
+    const and = kids(x).find((k) => k.dep === 'conj' && k.tag === 'VBG'), cc = and && ccFor(x, and);
+    if (and && cc && /^(and|or)$/.test(cc.low)) { use(cc.i); and.dep = 'skipped'; }
+    const o = clause(x, {});
+    const inner = o.main;
+    if (o.before.length || o.after.length) hanging.push({ c, x, clauses: [...o.before, ...o.after] });
+    for (let i = inner.infinitive; i; i = i.infinitive) c.unknown.push(i.text, ...i.nouns.map((y) => y.text));
     const ids = idsOf(verbLex(x));
     const g = ctx.participles.find((q) => ids.includes(q.participleOf!.verbId) && participleDef(lang, q)?.kind === 'gerund');
     c.unknown.push(...inner.unknown);
@@ -1009,6 +1080,7 @@ export function readTree(lang: LanguageDoc, typed: string, english: English, lim
       if (m.rel === 'object' && !n.ptcpObject) { m.rel = 'ptcpObject'; n.ptcpObject = m; }
       list.push(m);
     }
+    if (and?.dep === 'skipped') { const at = list.length; gerund(c, list, p, and, _io); if (list[at]) list[at].placeJoin = cc!.low as 'and'; }
   };
   const withSubject: { c: EnglishClauseReading; p: Tok; x: Tok }[] = [];
   /** "in the house", "to the house and to the river" */
@@ -1035,6 +1107,8 @@ export function readTree(lang: LanguageDoc, typed: string, english: English, lim
       } else if (k.dep === 'pcomp') {
         if (k.tag === 'VBG' && !kid(k, 'nsubj')) gerund(c, list, p, k, io);
         else if (asksIn(k)) { const n = headless(c, k, asksIn(k)!, rel); if (n) list.push(n); }
+        // "until then", "at first": only the second of them can be said
+        else if (!isVerbTok(k) && !subjectOf(k) && !kids(k).some((x) => /^(aux|cop)/.test(x.dep))) { if (!c.unknown.includes(rel)) c.unknown.push(rel); if (!adverb(c, k)) lost(c, k); }
         else pendingOnAdjective.push({ c, k, as: false });
       } else if (k.dep === 'prep') place(c, list, k, io);
       else if (!adverb(c, k)) lost(c, k);
@@ -1200,6 +1274,7 @@ export function readTree(lang: LanguageDoc, typed: string, english: English, lim
         if (used.has(x.i) || isPunct(x)) continue;
         if (x.dep === 'conj' || x.dep === 'amod') { const cc = ccFor(k, x); if (cc) use(cc.i); if (x.low !== 'more') describe(x, (/^(and|or|but)$/.test(cc?.low ?? '') ? cc!.low : 'and') as 'and'); }
         else if (x.low === 'no' && D.no) { mods.push(D.no.id); use(x.i); }
+        else if (x.low === 'as' && kids(t).concat(kids(k)).some((y) => y.low === 'as' && y.i > k.i)) use(x.i);
         else if (/^(advmod|npadvmod|neg)$/.test(x.dep)) { if (!adverb(c, x)) lost(c, x); }
         else if (x.dep === 'prep') after.push(x);
       }
@@ -1265,9 +1340,17 @@ export function readTree(lang: LanguageDoc, typed: string, english: English, lim
         use(k.i);
         list.push(...doing(c, n, kid(k, 'xcomp')!, 'aboutTo'));
       }
+      else if (k.low === 'of' && !n.owner && known && /^(mine|yours|his|hers|ours|theirs)$/.test(kid(k, 'pobj')?.low ?? '') && !kids(kid(k, 'pobj')!).length) {
+        // "a friend of yours": your friend
+        const o = kid(k, 'pobj')!;
+        const my = MINE[o.low] ?? o.low;
+        n.owner = { text: my, pronoun: POSS[my] };
+        use(k.i, o.i);
+        say(c, 'of', o.low);
+      }
       else if (k.dep === 'prep' || k.dep === 'agent') place(c, list, k, io);
       else if (k.dep === 'relcl' && hasTo(k) && !subjectOf(k) && !asksIn(k) && !kids(k).some((x) => x.dep === 'prep' && !kids(x).length)) toDo.push({ c, n, k });
-      else if (k.dep === 'relcl' && kids(k).some((x) => x.low === 'where' && x.dep === 'advmod' && (some(x, 'joiner') || (rel === 'object' && askWord('where'))))) pendingOnAdjective.push({ c, k, as: false });
+      else if (k.dep === 'relcl' && kids(k).some((x) => x.low === 'where' && x.dep === 'advmod' && ((some(x, 'joiner') && !(rel === 'subject' && D.relative)) || (rel === 'object' && askWord('where'))))) pendingOnAdjective.push({ c, k, as: false });
       else if (k.dep === 'relcl' || (k.dep === 'acl' && isVerbTok(k) && !/^VB[GN]?$/.test(k.tag))) { if (known || n.pronoun) hangRelative(c, n, k); else pendingOnAdjective.push({ c, k, as: false }); }
       else if (k.dep === 'acl' && hasTo(k)) toDo.push({ c, n, k });
       // "The boy, praised by the girl, ran"
@@ -1336,11 +1419,17 @@ export function readTree(lang: LanguageDoc, typed: string, english: English, lim
     if (mark) take(mark);
     const wh = asksIn(k);
     const cc = k.dep === 'conj' ? ccFor(T[k.head], k) : undefined;
-    const o = clause(k, { joiner: cc ? cc.low : wh ? undefined : mark ? (mark.low === 'as' && x.as ? 'than' : spelled(mark)) : 'that', asked: !!wh });
+    const o = clause(k, { joiner: cc ? cc.low : wh ? undefined : mark ? spelled(mark) : 'that', asked: !!wh });
     if (wh) o.main.asked = true;
     if (cc) use(cc.i);
     const at = out.indexOf(c);
     out.splice(at < 0 ? out.length : at + 1, 0, ...flat(o));
+  }
+  for (const { c, x, clauses } of hanging) {
+    const at = out.indexOf(c);
+    // (nothing of the clause itself may stand after it, or it would be told of something else)
+    if (at >= 0 && T.slice(rightmost(x) + 1).every(isPunct)) out.splice(at + 1, 0, ...clauses);
+    else for (const h of clauses) c.unknown.push(...(h.joiner && h.joiner !== 'that' ? [h.joiner] : []), ...h.nouns.map((y) => y.text), ...(h.verb ? [h.verb.text] : []), ...(h.predicate ? [h.predicate.text] : []), ...h.unknown);
   }
   for (const { c, n, k } of toDo) {
     if (used.has(k.i)) continue;
@@ -1356,6 +1445,8 @@ export function readTree(lang: LanguageDoc, typed: string, english: English, lim
     const gdv = !m.nouns.length && c.verb && !c.there ? ctx.participles.find((p) => ids.includes(p.participleOf!.verbId) && participleDef(lang, p)?.kind === 'gerundive') : undefined;
     if (gdv && n.rel === 'object') n.adjIds = [...(n.adjIds ?? []), gdv.id];
     else if (ids.length && !c.infinitive) c.infinitive = { wordIds: ids, text: `to ${spelled(k)}`, nouns: m.nouns.map((x) => (x.rel === 'subject' ? { ...x, rel: 'object' } : x)), ...(m.predicate ? { predicate: m.predicate } : {}), ...(m.infinitive ? { infinitive: m.infinitive } : {}), ...(m.verb?.features.voice === 'passive' ? { passive: true } : {}), ...(m.verb?.negative ? { negative: true } : {}) };
+    // ("the best way to win was to wait": room for one of them only)
+    else if (ids.length) c.unknown.push(`to ${spelled(k)}`, ...m.nouns.map((x) => x.text));
   }
   // "If she could run, she would": the verb is said again; "The boy can": with none before it, the helper is the verb
   for (const [c, h] of alone) {

@@ -37,7 +37,7 @@ function markFragments(g: Grammar, english: string, E: EnglishClauseReading[]): 
     const oldHouse = E.length === 1 && c.nouns.length === 1 && c.nouns[0].wordIds.length > 0 && /^(the|a|an|this|that|these|those|some|my|your|his|her|its|our|their|every|each|all)$/.test(said[0] ?? '') && !c.unknown.includes(said[said.length - 1]);
     if ((c.unknown.length && !oldHouse) || !(c.nouns.some((n) => n.wordIds.length || n.pronoun) || c.lone || c.adverbs?.length)) continue;
     // (beside other clauses only what names something: a verb the reader didn't find may be in the rest)
-    if (E.length > 1 && (!c.nouns.some((n) => n.rel === 'subject' || n.rel === 'object') || c.infinitive || c.lone || !['', 'and', 'or', 'but', 'nor'].includes(c.joiner ?? ''))) continue;
+    if (E.length > 1 && (!c.nouns.some((n) => n.rel === 'subject' || n.rel === 'object') || c.infinitive || (c.lone && !c.nouns.length) || !['', 'and', 'or', 'but', 'nor'].includes(c.joiner ?? ''))) continue;
     c.fragment = true;
     c.verbCopied = true;
     c.verb = { wordIds: [], text: '', features: { tense: 'present' }, negative: !!c.onlyHelper?.not };

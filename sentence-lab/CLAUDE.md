@@ -5,7 +5,7 @@ and `context.ts` there. Nothing uses it yet but its own page and the score comma
 
 **Stages.** The owner approves each before it starts, and wants a report after it.
 1. An English reader on a parsed tree, its result passed to the old builder. *Built and counted.*
-2. One set of grammar rules, used for reading and for building. In three parts, each with its own report: building (*built; waiting for the owner's scores*), reading, saying it in English.
+2. One set of grammar rules, used for reading and for building. In three parts, each with its own report: building (*built and counted; followed by a second round on reading English*), reading (*not begun*), saying it in English.
 3. The switch in Omnes Res, with a setting to go back.
 
 ## Rules
@@ -26,12 +26,16 @@ and `context.ts` there. Nothing uses it yet but its own page and the score comma
 4. `best.ts`: with such signs, it parses again with that ruled out, up to three times, then tries a comma where the first clause may end. The reading with the least trouble stays.
 5. `choose.ts` builds the old way and the new way, reads both back, and keeps the old answer unless the new one is better. Where the new reader or builder stops with an error, the old one does that sentence, and a note says so.
 
+Whether a verb says something of its subject ("became old") is the word's own `linking` setting in Omnes Res, with defaults by meaning there. "Look", "go" and "sound" have none, so "good" in "The boy looked good" is listed. Don't add defaults here: that's the owner's choice.
+
+A clause under a participle or "-ing" ("a man asking where she was") goes through `hanging` in `read.ts`: said after its clause when it stands last there, else listed.
+
 A wrong reading: first see whether the tree is wrong (→ `mend.ts`, only for something that holds for any language) or what was made of it (→ `read.ts`).
 
 ## How the language is built
 
 1. `src/grammar/rules.ts` makes one list of rules from the language's settings: what a word can be to another, the form it then has, the small word that goes with it, the side it stands on. Nothing about building is decided anywhere else from the settings, except which verb form says what (`forms.ts`). Reading (the next part) is to use the same list, looked up by the form found.
-2. `from-english.ts` turns a reading (from either reader) into a tree (`tree.ts`). A node holds what is meant (`want`: plural, past) and what it is to its head (`rel`); the values it gets from its place are the rule's. Every part of the reading becomes a node or goes to `lose(…)`. Keep it so: no `return` that does neither.
+2. `from-english.ts` turns a reading (from either reader) into a tree (`tree.ts`). A node holds what is meant (`want`: plural, past) and what it is to its head (`rel`); the values it gets from its place are the rule's. Every part of the reading becomes a node or goes to `lose(…)`. Keep it so: no `return` that does neither. As a net under that, a noun that had a node made for it and isn't in the finished tree is listed too (`made`, `placed`).
 3. `say.ts` says the tree: forms, agreement, order. A relative clause is part of its noun's words (`aside`), so it can't end up beside another noun.
 4. `account.ts` goes over the English once more and lists words that nothing used: those the reader passed over.
 5. `build.ts` puts it together; it stands in for `englishToConlangPlain` (one sentence, without quotation marks). Quotation marks, colons and reading back are still the old engine's.

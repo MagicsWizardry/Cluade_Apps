@@ -79,6 +79,37 @@ describe('nothing disappears without a word', () => {
     const L = madeUp((l) => { const v = l.words.find((w) => w.lemma === 'gon')!; const look = structuredClone(v), thank = structuredClone(l.words.find((w) => w.lemma === 'fin')!); l.words.push({ ...look, id: 'look', lemma: 'look', meanings: [{ ...look.meanings[0], gloss: 'look' }] }, { ...thank, id: 'thk', lemma: 'thk', meanings: [{ ...thank.meanings[0], gloss: 'thank' }] }); });
     for (const [s, text, missing] of list) expect([s, ...says(s, L)]).toEqual([s, text, missing]);
   });
+  it('the faults of the second count', () => {
+    const L = madeUp((l) => {
+      const like = (of: string, id: string, gloss: string, more: object = {}) => { const w = structuredClone(l.words.find((x) => x.lemma === of)!); l.words.push({ ...w, id, lemma: id, meanings: [{ ...w.meanings[0], gloss }], ...more }); };
+      like('gon', 'bek', 'become'); like('gon', 'stan', 'stand'); like('gon', 'serv', 'serve'); like('gon', 'luk', 'look');
+      like('kosto', 'solo', 'only'); like('zan', 'dono', 'gift'); like('zan', 'livur', 'river'); like('zan', 'nihil', 'nothing');
+      like('surr', 'duo', 'two'); like('surr', 'tim', 'afraid'); like('hint', 'sin', 'without'); like('fin', 'mostr', 'show'); like('fin', 'laud', 'praise');
+    });
+    const list: [string, string, string[]][] = [
+      ['The boy saw a house to his left.', 'Kor domm puat.', ['left']],
+      ['This was but a gift.', 'Eroae solo dono riet.', []],
+      ['The boy had no sword to serve as his gift.', 'Kor skelm dono isp dum servre habat le.', []],
+      ['Singing for the first time, the boy fell.', 'Ankako, kor falat.', ['time', 'first']],
+      ['The king praised you two.', 'Mon esn duoom larat.', []],
+      ['The boy became nothing more than a good king.', 'Kor nihil multoshi mon bono kwam bekat.', []],
+      ['The boy ran without the girl and the river went cold.', 'Kor tire sin gerat, ato riv gonat.', ['cold']],
+      ['The gift the girl had shown him was good.', 'Dono, werus tir isdat mostravt, bono riet.', []],
+      ['Behind the house stood the king.', 'Mon dome hint staat.', []],
+      ['Behind him stood a king.', 'Mon isins hint staat.', []],
+      ['The king was both afraid and good.', 'Mon ato timo ato bono riet.', []],
+      ['The boy ran as quickly as he could.', 'Kor kosto gerat, dum is gerre tarat.', []],
+      ['This day the boy ran.', 'Kor dagm erus gerat.', []],
+      ['The girls ran, one after another.', 'Tires gerant.', ['one', 'after', 'another']],
+      ['The boy looked good.', 'Kor lukat.', ['good']],
+      ['The boy was good, his house cold.', 'Kor bono riet, dom isp kalda.', []],
+      ['The boy sat, singing and helping the girl.', 'Ankako ato tirm anskeno, kor.', ['sat']],
+      ['The boy saw a man singing when the girl ran.', 'Kor manm ankakom puat, kand tir gerat.', []],
+      ['The girl, singing when the boy ran, fell.', 'Ankaka, tir falat.', ['the boy', 'when', 'ran']],
+      ['The boy ran after singing and helping the girl.', 'Kor kakande afta ato tirm skenande afta gerat.', []],
+    ];
+    for (const [s, text, missing] of list) expect([s, ...says(s, L)]).toEqual([s, text, missing]);
+  });
 });
 
 describe('when something stops', () => {

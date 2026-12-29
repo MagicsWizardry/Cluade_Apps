@@ -76,6 +76,9 @@ export function readBest(lang: LanguageDoc, typed: string, english: English): Tr
       if (r.clauses.length > 1 && trouble(r) < trouble(best)) best = r;
     }
   }
+  // what nothing was made of is listed, also where the builder would take it for a little word ("but", "as")
+  const c = best.clauses[0];
+  if (c) for (const x of best.left) if (!best.clauses.some((y) => y.unknown.includes(x))) c.unknown.push(x);
   return best;
 }
 const OPENS = /^\W*(as|when|while|if|after|before|because|since|though|although|until|once|where|unless|whenever) /i;

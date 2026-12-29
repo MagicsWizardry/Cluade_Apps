@@ -8,6 +8,7 @@ import {
   posCategories, primaryGloss, spell, takesQuestion, unrealForms, usableFirst, verbFeatures,
   type EnglishClauseReading as Clause, type EnglishInfinitive, type EnglishNoun, type EnglishParticipial, type ID, type LanguageDoc, type VerbFeatures, type Word,
 } from '../engine';
+import type { Paired } from '../english/read';
 import { formsOf, has, type Features } from './forms';
 import { grammarOf, type Grammar, type Rule } from './rules';
 import { kid, node, walk, type Bundle, type JoinAs, type Node, type Rel } from './tree';
@@ -192,13 +193,18 @@ export function treeFromEnglish(lang: LanguageDoc, E: Clause[], english: string,
     return arts.find((x) => spell(x.lemma, lang.orthography).toLowerCase() === det) ?? arts[0];
   };
 
+  /** every noun a node was made for: at the end each of them has to be in the tree */
+  const made: [EnglishNoun, Node][] = [];
+  /** a subject the settings leave to the verb */
+  const unsaid = new Set<Node>();
   /** A noun or pronoun with all that belongs to it. Lists what it can't say; gives nothing back only when it is listed whole. */
   function noun(n: EnglishNoun, ec: Clause, rel: Rel): Node | undefined {
     let p: Node | undefined;
     if (n.headless) p = node(rel, undefined);
-    else if (n.pronoun) p = pronoun(n, ec, rel);
+    else if (n.pronoun) { p = pronoun(n, ec, rel); if (p) p.kids.push(...(n.pronMods ?? []).filter((id) => g.word(id)).map((id) => node('describes', id))); }
     else if (thing(n)) p = named(n, ec, rel);
     if (!p) return undefined;
+    made.push([n, p]);
     if (n.beside) { const b = noun({ ...n.beside, plural: n.plural || n.beside.plural }, ec, 'beside'); if (b) p.kids.push(Object.assign(b, n.beside.bare ? { bare: true } : {})); else lose(n.beside.text); }
     if (n.relative) relative(n, p, ec);
     return p;
@@ -418,7 +424,7 @@ export function treeFromEnglish(lang: LanguageDoc, E: Clause[], english: string,
     const mode = syn.subjectPronouns ?? 'never';
     if (s && subject?.pronoun && s.word === pronWord?.id && as.kind !== 'relative' && !ec.fragment && !s.kids.some((k) => k.rel !== 'relative') && (mode === 'always' || (mode === 'verbShows' && lang.grammar.categories.some((x) => lang.grammar.partsOfSpeech.find((p) => p.id === syn.posMap.verb)?.categoryIds.includes(x.id) && x.values.some((v) => numberPerson(x, v.id).person !== undefined))))) {
       say.agrees = node('subject', s.word, s.want);
-      if (s.kids.length) s.word = undefined; else c.kids.splice(c.kids.indexOf(s), 1);
+      if (s.kids.length) s.word = undefined; else { unsaid.add(s); c.kids.splice(c.kids.indexOf(s), 1); }
     }
     // the verb said once for both: "the boy runs to the house, the girl to the river"
     if (ec.leftOut && !opts.full && (syn.copulaDrop ?? 'never') === 'never' && (!say.negative || ec.onlyHelper)) { say.silent = ec.leftOut === 'verb' ? 'all' : 'helper'; if (c.word) used.push(c.word); }
@@ -450,6 +456,8 @@ export function treeFromEnglish(lang: LanguageDoc, E: Clause[], english: string,
       if (!j) { lose(low(primaryGloss(g.word(m.id)!))); continue; }
       n.kids.push(node('joined', m.id, m.comparative ? degree ?? {} : {}, { join: j.id, joinAs: m.join }));
     }
+    const { pairOpen } = p as Paired;
+    if (pairOpen) { const by = p.more?.[0]?.join ?? 'and'; n.opens = g.opener(by as JoinAs, pairOpen)?.id; if (!n.opens) lose(pairOpen); }
     return n;
   }
 
@@ -526,7 +534,9 @@ export function treeFromEnglish(lang: LanguageDoc, E: Clause[], english: string,
       if (n.rel === 'subject') { const other = kid(c, 'subject'); if (other) Object.assign(other, { rel: 'called', mark: marking.subject ?? {} }); return put('subject'); }
       if (n.rel === 'object') return put('object');
       if (n.rel === 'than' && than) {
-        const more = !syn.comparison!.case && ec.nouns.some((x) => x.rel === 'object' && x.pronWord?.kind === 'indefinite' && x.adjIds?.length) ? marking.object : undefined;
+        // ("became nothing more than a king": he is the king)
+        const isIt = !syn.comparison!.case && ec.nouns.some((x) => roleOf.get(x) === 'predicate' || x.rel === 'subjectComplement') ? marking.subject : undefined;
+        const more = isIt ? isIt : !syn.comparison!.case && ec.nouns.some((x) => x.rel === 'object' && x.pronWord?.kind === 'indefinite' && x.adjIds?.length) ? marking.object : undefined;
         p.want = { ...p.want, ...more };
         return put('standard');
       }
@@ -554,7 +564,7 @@ export function treeFromEnglish(lang: LanguageDoc, E: Clause[], english: string,
     }
     // "for three years", "on that day": a time takes the object's or the instrument's case; "in the night" as "in the house"
     if (n.wordIds.some((id) => { const x = g.word(id); return !!x && isTimeWord(x); })) {
-      const r = (/^(in|at)$/.test(n.rel) && !g.placeWord(n.rel) ? by(marking.location) : undefined) ?? (n.rel === 'for' ? by(marking.object) : ['on', 'in', 'at', 'during'].includes(n.rel) ? by(marking.instrument) : undefined);
+      const r = (/^(in|at)$/.test(n.rel) && !g.placeWord(n.rel) ? by(marking.location) : undefined) ?? (n.rel === 'for' && !/\b(first|second|third|last|next) time$/.test(n.text) ? by(marking.object) : ['on', 'in', 'at', 'during'].includes(n.rel) ? by(marking.instrument) : undefined);
       if (r) return r;
     }
     return placeOf(n.rel);
@@ -701,6 +711,9 @@ export function treeFromEnglish(lang: LanguageDoc, E: Clause[], english: string,
     const { role } = as;
     const instead = (rel: Rel) => { c.kids = c.kids.filter((k) => k.rel !== rel); p.rel = rel; c.kids.push(p); };
     if (as.goesOn) c.clause!.shares = true;
+    // "the gift (that) the girl had shown him": he is who it was shown to
+    const whom = role === 'object' ? kid(c, 'object') : undefined;
+    if (whom && has(marking.indirect) && !kid(c, 'indirect')) whom.rel = 'indirect';
     if (role === 'subject' || role === 'object') { instead(role); return; }
     // ("with whom I walk and run": said once)
     if (as.goesOn) return;
@@ -757,6 +770,9 @@ export function treeFromEnglish(lang: LanguageDoc, E: Clause[], english: string,
   }
   // (one that comes last goes with the clause before it)
   if (set.length && clauses.length) clauses[clauses.length - 1].kids.unshift(...set);
+  const there = new Set(clauses.flatMap((c) => [...walk(c)]));
+  const placed = new Set(made.filter(([, p]) => !p.word || there.has(p) || unsaid.has(p)).map(([n]) => n));
+  for (const [n] of made) if (!placed.has(n)) lose(n.text);
   for (const c of clauses) for (const n of walk(c)) scrub(n);
   return { clauses, missing, notes, used, said, close };
 
