@@ -124,6 +124,11 @@ export function wordsOf(g: Grammar, toks: GlossToken[], picks: Record<number, nu
     if (!list.length && asks !== at) of.get(at)!.push({ at, id: 0, as: 'unknown', word: undefined as unknown as Word, entry: undefined as unknown as FormEntry, b: {}, cost: 0 });
   });
 
+  // one form that is "than" and "how" (the Latin "quam"): "than" after a word that compares
+  const degree = Object.entries(syn.comparison?.degree ?? {});
+  const comparing = (c: Cand) => !!c.word && ((degree.length > 0 && degree.every(([x, v]) => c.b[x] === v)) || c.word.adverbOf?.degree === 'comparative' || c.word.meanings.some((m) => /^(more|less)$/i.test(m.gloss.trim())));
+  for (const [at, list] of of) if (list.some((c) => c.as === 'than') && [...of].some(([x, l]) => x < at && l.some(comparing))) for (const c of list) if (c.as !== 'than' && c.word?.meanings.some((m) => /^how$/i.test(m.gloss.trim()))) c.cost += 0.7;
+
   // "this" beside a noun it agrees with describes it: "this man", "this old man"
   const alongside = (a: Bundle, b: Bundle) => (!Object.keys(a).length || Object.keys(a).some((c) => b[c] !== undefined)) && Object.keys(a).every((c) => b[c] === undefined || a[c] === b[c]);
   // ("that is a pull": with "to be" it may as well be what's spoken of)

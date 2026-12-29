@@ -4,6 +4,7 @@ import type { LanguageDoc } from '../src/engine';
 import { englishFrom } from '../src/english/load-node';
 import { better, type Judged } from '../src/english/choose';
 import { lab } from '../src/lab';
+import { latinCases } from '../../omnes-res/src/engine/reallangs.fixture';
 import { madeUp } from './lang';
 
 const english = englishFrom(new URL('../model', import.meta.url).pathname);
@@ -55,4 +56,32 @@ describe('number words', () => {
       expect([b.readBack, b.missing], mode).toEqual([said, []]);
     }
   });
+});
+
+describe('a number with a hyphen', () => {
+  const having = (...glosses: string[]) => madeUp((l) => {
+    l.words = l.words.filter((w) => !w.meanings.some((m) => /^(twenty|three)/.test(m.gloss)));
+    glosses.forEach((g, k) => l.words.push(word(`num${k}`, ['vint', 'trin'][k], 'a', g, { classId: 'adj1' } as never)));
+  });
+  const built = (l: LanguageDoc, s: string) => { const r = lab(l, 'both', english).englishToConlang(s); return [r.readBack, [...r.missing].sort()]; };
+  it('is said by its own word, or listed in one piece', () => {
+    for (const l of [having(), having('twenty'), having('twenty', 'three')]) expect(built(l, 'The boy saw twenty-three houses.')).toEqual(['The boy saw the houses.', ['twenty-three']]);
+    expect(built(having('twenty-three'), 'The boy saw twenty-three houses.')).toEqual(['The boy saw the twenty-three houses.', []]);
+  });
+  it('leaves the same number beside it alone', () => {
+    expect(built(having(), 'The boy saw twenty-three girls and three houses.')).toEqual(['The boy saw the girls and the houses.', ['three', 'twenty-three']]);
+    expect(built(having('twenty', 'three'), 'The boy saw twenty-three girls and three houses.')).toEqual(['The boy saw the girls and the three houses.', ['twenty-three']]);
+  });
+});
+
+describe('one form that is "than" and "how"', () => {
+  const C = latinCases();
+  C.words.push({ ...C.words.find((w) => w.id === 'quam')!, id: 'quam_h', meanings: [{ gloss: 'how' }] } as never);
+  C.grammar.syntax!.connectorWordIds!.push('quam_h');
+  const T = lab(C, 'both', english);
+  it.each([
+    ['Puer altior est quam puella.', 'The boy is higher than the girl.'],
+    ['Puella altior quam rex est.', 'The girl is higher than the king.'],
+    ['Rex dicit quam puella cantat.', 'The king says, how the girl sings.'],
+  ])('%s', (s, e) => expect(T.renderEnglish(T.checkSentence(s))).toBe(e));
 });

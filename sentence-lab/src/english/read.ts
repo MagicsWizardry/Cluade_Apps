@@ -7,7 +7,7 @@
  * The shapes made here (what counts as `rel`, what goes into a verb's `text`) are the ones `englishToConlangPlain` in
  * omnes-res/src/engine/translate.ts expects.
  */
-import { isSeveral } from '../numbers';
+import { isNumber, isSeveral } from '../numbers';
 import {
   absoluteCase, asksHow, fixedValues, genderOf, isTimeWord, LEFT_TIRED, englishBases, englishLexicon, featuresFromEnglish, isCopula, knowsWhat, linkingOf, notForTranslation,
   participleDef, participleWording, primaryGloss, posBundles, pronounPos, resolveSyntax, SAYS, SEES_DOING, sentenceContext, valueMeans, verbFeatures, wordKind,
@@ -226,6 +226,13 @@ export function readTree(lang: LanguageDoc, typed: string, english: English, lim
     const unit = { from: i, to, head, lex, text: T.slice(i, to + 1).map((t) => t.low).join(' ') };
     for (let k = i; k <= to; k++) T[k].unit = unit;
     i = to;
+  }
+  // "twenty-three" with no word of its own: listed, never said by half of it ("three houses")
+  for (let i = 0; i + 2 < T.length; i++) {
+    if (T[i].unit || !isNumber(T[i].low) || !/^[-‐‑]$/.test(T[i + 1].text) || !isNumber(T[i + 2].low)) continue;
+    const top = T[i].head === i + 2 ? i + 2 : T[i + 2].head === i ? i : i + 2;
+    const unit = { from: i, to: i + 2, head: top, lex: [], text: `${T[i].low}-${T[i + 2].low}` };
+    for (let k = i; k <= i + 2; k++) T[k].unit = unit;
   }
   // "more than happy", "more than two swords": the word itself, with "more than" listed
   const listed: string[] = [];

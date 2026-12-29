@@ -1,4 +1,5 @@
 /** English → the language with the new rules: read, turned into a tree, said. Same input and answer as `englishToConlangPlain`. */
+import { inOnePiece } from '../numbers';
 import {
   englishLexicon, fillLeftOut, gapNotesFor, notForTranslation, plainEnglish, primaryGloss, readEnglish, spell,
   type BuildOptions, type EnglishClauseReading, type ID, type LanguageDoc, type Plain,
@@ -87,13 +88,13 @@ export function buildPlain(lang: LanguageDoc, english: string, opts: BuildOption
   });
   // nothing could be built: what stopped it is listed, not every other word
   const notesFor = () => gapNotesFor(lang, missing);
-  if (!said.length) { const n = notesFor(); return { text: '', gloss: '', missing: uniq(missing), ...(n.length ? { notes: n } : {}) }; }
+  if (!said.length) { const n = notesFor(); return { text: '', gloss: '', missing: inOnePiece(uniq(missing), english), ...(n.length ? { notes: n } : {}) }; }
   const all = said.flat();
   account(g, english, E, [...usedIn(all), ...tree.used], tree.said, missing);
   // "kor leste gert leste kakt" (neither runs nor sings): no comma inside a pair of verbs
   const text = said.map((ws) => write(g, ws, 'spelling')).reduce((a, x, k) => `${a}${tree.close.has(said[k][0].wordId) ? '' : ','} ${x}`).replace(/,(?=\s*,)|,\s*$/g, '');
   const notes = [...notesFor(), ...E.flatMap((c) => (c.tenseNote ? [c.tenseNote] : [])), ...tree.notes];
-  const made: Plain = { text: upper(text) + (/\?\s*$/.test(english) ? '?' : /!\s*$/.test(english) ? '!' : '.'), gloss: said.map((ws) => write(g, ws, 'gloss')).join(' '), missing: uniq(missing), ...(notes.length ? { notes } : {}) };
+  const made: Plain = { text: upper(text) + (/\?\s*$/.test(english) ? '?' : /!\s*$/.test(english) ? '!' : '.'), gloss: said.map((ws) => write(g, ws, 'gloss')).join(' '), missing: inOnePiece(uniq(missing), english), ...(notes.length ? { notes } : {}) };
   asWritten.set(made, text);
   wordsSaid.set(made, all);
   return made;

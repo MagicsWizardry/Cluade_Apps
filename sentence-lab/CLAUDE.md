@@ -67,6 +67,10 @@ A wrong reading: `readingsOf` gives the trees with their costs. If the right one
 
 To add one: find the line that guesses, add it to `ASKS`, answer it in `wording.ts`. Don't change words in the finished text except in `finish`: the old engine finds its words again by their text. With no tree for an answer, everything is as before.
 
+**One form for "than" and "how"** (Latin "quam"): "than" after a word that compares (`words.ts`), as in 1.23.1.
+
+**"Twenty-three"** with no word of its own is one unknown word: listed in one piece, never said by half of it (`read.ts`, `inOnePiece`).
+
 **One word for "like" and "as".** With both among its meanings it says "like", or "as" when the typed English does (`likeOrAs`). Picks on it: 0 "like", 2 "as"; 1 always meant "goes with the noun before it" and still does. The English check doesn't take the two for different when the word means both, the language has one word for them, or it's "as good as" (`alike`).
 
 **"Never saw".** A form that is "saw" and "has seen" reads "has never seen" beside never / already / just, as before, but the typed English decides when there is some (`plainPast`; the owner's choice). The plain past is picked by a number past the last meaning (2000 with two), since 0 also means "nothing picked".

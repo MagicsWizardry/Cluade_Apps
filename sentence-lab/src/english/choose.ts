@@ -1,6 +1,7 @@
 /**
  * English → the language, the old way and the new one. The old answer stays unless the new one is better.
  */
+import { inOnePiece } from '../numbers';
 import { englishToConlang, withReader, withSayer, type EnglishDifferences, type LanguageDoc } from '../engine';
 import { buildPlain } from '../grammar/build';
 import { readBest } from './best';
@@ -65,12 +66,12 @@ const tellRoles = (j: Judged): Judged => (whole(j) && j.roleDifferences
   ? { ...j, built: { ...j.built, notes: [...(j.built.notes ?? []), `Read back, it may say something else: ${[...j.roleDifferences.lost.map((r) => `“${sayRole(r)}” is gone`), ...j.roleDifferences.added.map((r) => `“${sayRole(r)}” is new`)].join('; ')}.`] } }
   : j);
 
-/** "twenty-two", said by one word: the old builder lists its two halves as missing all the same. */
+/** "twenty-two", said by one word: the old builder lists its two halves as missing all the same; and "twenty-three", said by none, in halves. */
 function halvesSaid(j: Judged, typed: string): Judged {
   const { built } = j, low = (x: string) => x.toLowerCase();
   const said = (low(typed).match(/[\p{L}]+(?:-[\p{L}]+)+/gu) ?? []).filter((x) => built.readBack && low(built.readBack).includes(x)).flatMap((x) => x.split('-'));
-  const missing = built.missing.filter((m) => !said.includes(m));
-  return missing.length === built.missing.length ? j : { ...j, built: { ...built, missing } };
+  const missing = inOnePiece(built.missing.filter((m) => !said.includes(m)), typed);
+  return missing.join() === built.missing.join() ? j : { ...j, built: { ...built, missing } };
 }
 
 /** `always`: build with both, also when nothing is wrong with the old answer */
