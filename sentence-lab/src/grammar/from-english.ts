@@ -4,7 +4,7 @@
  * Every part of the reading becomes a node or is listed in `missing`: there is no third way out of a function here.
  */
 import {
-  absoluteCase, bareWouldHave, bundleWants, completeBundle, existentialMode, fixedValues, genderOf, governedCases, hortativeForm, inflect, isCopula, isTimeWord, linkingOf, nounNumber, notForTranslation, numberPerson, participleDef, participleWording,
+  absoluteCase, bareWouldHave, bundleWants, existentialMode, fixedValues, genderOf, governedCases, hortativeForm, inflect, isCopula, isTimeWord, linkingOf, nounNumber, notForTranslation, numberPerson, participleDef, participleWording,
   posCategories, primaryGloss, spell, takesQuestion, unrealForms, usableFirst, verbFeatures,
   type EnglishClauseReading as Clause, type EnglishInfinitive, type EnglishNoun, type EnglishParticipial, type ID, type LanguageDoc, type VerbFeatures, type Word,
 } from '../engine';
@@ -378,7 +378,7 @@ export function treeFromEnglish(lang: LanguageDoc, E: Clause[], english: string,
         : want.tense === 'future' ? 'will' : want.aspect === 'perfect' && want.tense === 'present' ? / (has|have|had) /.exec(wide)?.[1] : undefined;
       if (lost) {
         const s = verbFeatures(lang, c.want, verb), now = F.present(c.want);
-        if ((lost === 'will' ? s.tense !== 'future' : s.aspect !== 'perfect' && s.tense !== 'past') || (JSON.stringify(now) !== JSON.stringify(c.want) && inflect(lang, verb, c.want, ctx).ipa === inflect(lang, verb, now, ctx).ipa)) lose(lost);
+        if ((lost === 'will' ? s.tense !== 'future' : s.aspect !== 'perfect' && s.tense !== 'past') || (JSON.stringify(now) !== JSON.stringify(c.want) && g.inflect(verb, c.want).ipa === g.inflect(verb, now).ipa)) lose(lost);
       }
       // "let's", "if he came, I would sing": the forms the settings name
       const lets = ec.letUs ? hortativeForm(lang, syn) : undefined;
@@ -583,7 +583,7 @@ export function treeFromEnglish(lang: LanguageDoc, E: Clause[], english: string,
     if (n.gerund) {
       const w = thing(n)!;
       // (a gerund has only some of the cases)
-      const real = (r?: Rule) => (r && !inflect(lang, w, completeBundle(lang, w, r.mark ?? (r.by ? governedCases(g.word(r.by.word)!)[0]?.bundle : undefined) ?? {}), ctx).missing ? r : undefined);
+      const real = (r?: Rule) => (r && !inflect(lang, w, g.complete(w, r.mark ?? (r.by ? governedCases(g.word(r.by.word)!)[0]?.bundle : undefined) ?? {}), ctx).missing ? r : undefined);
       if (n.rel === 'by') { const r = real(by(marking.instrument) ?? g.placeCase('by')); if (r) return r; }
       return g.placeWord(n.rel) ? real(g.placeWord(n.rel)) : real(g.placeCase(n.rel));
     }

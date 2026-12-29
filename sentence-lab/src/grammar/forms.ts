@@ -1,6 +1,6 @@
 /** Which form of a verb says what is meant: the tense, the infinitive, "would", "can". */
 import {
-  bareWould, bareWouldHave, bundleWants, completeBundle, effectiveLemma, englishPastValue, genderOf, inflect, numberPerson, participleDef, posBundles, posCategories, unrealForms, valueMeans, valueMeansAll, verbFeatures,
+  bareWould, bareWouldHave, bundleWants, effectiveLemma, englishPastValue, genderOf, numberPerson, participleDef, posBundles, posCategories, unrealForms, valueMeans, valueMeansAll, verbFeatures,
   type ID, type VerbFeatures, type Word,
 } from '../engine';
 import type { Grammar } from './rules';
@@ -84,7 +84,7 @@ function makeForms(g: Grammar): Forms {
 
   const ownCats = (w: Word) => posCategories(lang, posOf(w));
   const withMeaning = (w: Word, m: string): Bundle => Object.fromEntries(ownCats(w).flatMap((c) => c.values.filter((v) => valueMeans(c, v.id) === m).slice(0, 1).map((v) => [c.id, v.id])));
-  const same = (w: Word, a: Bundle, b: Bundle) => inflect(lang, w, completeBundle(lang, w, a), ctx).ipa === inflect(lang, w, completeBundle(lang, w, b), ctx).ipa;
+  const same = (w: Word, a: Bundle, b: Bundle) => g.inflect(w, g.complete(w, a)).ipa === g.inflect(w, g.complete(w, b)).ipa;
 
   function infinitive(w: Word, own: Features, host: Features): Bundle | undefined {
     const b: Bundle = withMeaning(w, 'infinitive');
@@ -96,7 +96,7 @@ function makeForms(g: Grammar): Forms {
     }
     // a time this infinitive has no form for: the dictionary form would stand in for it, or the present one
     const present = (x: Bundle) => ({ ...x, ...withMeaning(w, 'present') });
-    const real = (x: Bundle) => { const r = inflect(lang, w, completeBundle(lang, w, x), ctx); return !r.missing && (r.overridden || r.ipa !== effectiveLemma(w, ctx)) && (bundleWants(lang, x, ['present']) || !same(w, x, present(x))); };
+    const real = (x: Bundle) => { const r = g.inflect(w, g.complete(w, x)); return !r.missing && (r.overridden || r.ipa !== effectiveLemma(w, ctx)) && (bundleWants(lang, x, ['present']) || !same(w, x, present(x))); };
     const past = host.tense === 'past';
     const before = past ? own.aspect === 'perfect' : own.tense === 'past' || own.aspect === 'perfect';
     const after = past ? own.mood === 'conditional' : own.tense === 'future';
@@ -128,7 +128,7 @@ function makeForms(g: Grammar): Forms {
       // (nor when it would be written as the plain statement is)
       const plain: Bundle = { ...f.bundle, ...Object.fromEntries(Object.entries(f.bundle).filter(([c, x]) => valueMeans(category(c), x) === 'subjunctive').flatMap(([c]) => category(c).values.filter((v) => valueMeans(category(c), v.id) === 'indicative').slice(0, 1).map((v) => [c, v.id]))) };
       const b = all.find((x) => { if (!Object.entries(f.bundle!).every(([c, v]) => x[c] === v)) return false; const s = says(x, w); return s.voice === voice && (s.person ?? person) === person && (s.plural ?? plural) === plural; });
-      return b && inflect(lang, w, b, ctx).ipa === inflect(lang, w, { ...b, ...plain }, ctx).ipa ? undefined : f;
+      return b && g.inflect(w, b).ipa === g.inflect(w, { ...b, ...plain }).ipa ? undefined : f;
     },
     passiveInfinitive: (w) => { if (!passives.has(w.id)) { const b = infinitive(w, { tense: 'present', aspect: 'simple', voice: 'passive' }, { tense: 'present' }); passives.set(w.id, b && verbFeatures(lang, b).voice === 'passive' ? b : undefined); } return passives.get(w.id); },
   };

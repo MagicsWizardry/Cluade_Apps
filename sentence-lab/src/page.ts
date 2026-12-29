@@ -41,9 +41,9 @@ function showEnglish(l: LanguageDoc, e: English): Node[] {
 
 function showLanguage(l: LanguageDoc, e: English): Node[] {
   const side = (title: string, mode: 'old' | 'both') => lab(l, mode, e).checkPassage(text.value).map((s) => ({ s, node: el('div', 'answer', el('h3', '', title), el('p', 'built', s.rendered || 'No reading'), el('p', 'gloss', s.result.gloss),
-    list([...s.result.issues.map((i) => el('li', i.severity === 'note' ? '' : 'bad', i.message)), item('Left out of the English', s.leftOut)])) }));
+    list([...s.result.issues.map((i) => el('li', i.severity === 'note' ? '' : 'bad', i.message)), item('Left out of the English', s.leftOut), item('Other readings', s.result.ambiguities.flatMap((x) => x.options.filter((_, k) => k !== x.chosen).map((o) => o.summary)))])) }));
   const a = side('Old', 'old'), b = side('New', 'both');
-  return [...a.map((x, i) => el('section', 'sentence', el('h2', '', x.s.conlang), el('div', 'pair', x.node, b[i].node))), el('p', 'gloss', 'Reading the language is still the old way on both sides; its new way is the next part of stage 2.')];
+  return a.map((x, i) => el('section', 'sentence', el('h2', '', x.s.conlang), el('div', 'pair', x.node, b[i].node)));
 }
 
 function show() {

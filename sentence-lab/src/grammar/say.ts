@@ -1,6 +1,6 @@
 /** Says a tree in the language: every word gets its form and its place from the rules (rules.ts). */
 import {
-  bundleLabel, bundleWants, completeBundle, fixedValues, genderOf, glossLines, helperCell, helperFormFor, infinitiveBundle, inflect, initialChangeFor, isCopula, participleDef,
+  bundleLabel, bundleWants, fixedValues, genderOf, glossLines, helperCell, helperFormFor, infinitiveBundle, initialChangeFor, isCopula, participleDef,
   posCategories, primaryGloss, reduceBundle, spell, spellWord, type BuiltWord, type ID, type Word,
 } from '../engine';
 import type { Grammar, Rule } from './rules';
@@ -34,8 +34,8 @@ export function sayClause(g: Grammar, n: Node): SaidClause {
   const posOf = (w: Word) => lang.grammar.partsOfSpeech.find((p) => p.id === w.posId);
 
   const form = (from: Node, w: Word, bundle: Bundle, role: BuiltWord['role'], meaning?: number): Said => {
-    const b = completeBundle(lang, w, bundle);
-    const f = inflect(lang, w, b, ctx);
+    const b = g.complete(w, bundle);
+    const f = g.inflect(w, b);
     if (f.missing) errors.push(`“${spell(w.lemma, lang.orthography)}” (${primaryGloss(w)}) has no ${bundleLabel(lang, b, 'name') || 'such'} form${f.gap ? `: ${f.gap}` : '.'}`);
     const spelling = spellWord(lang, w, f.ipa);
     const gl = glossLines(lang, { text: spelling, trail: '', ipa: f.ipa, readings: [], unknownChars: [] }, { wordId: w.id, ipa: f.ipa, bundle: b, key: '', morphemes: f.morphemes }, w, meaning !== undefined ? w.meanings[meaning]?.gloss : undefined);
@@ -107,7 +107,7 @@ export function sayClause(g: Grammar, n: Node): SaidClause {
     const relative = (): Said[] => (clauses.length ? [aside(k, clauses.flatMap((c, i) => [...(i ? small(c, c.join) : []), ...inner(c)]), true)] : []);
     const w = get(k.word);
     if (!w) return { words: relative(), bundle: {} };
-    const bundle = completeBundle(lang, w, { ...k.want, ...mark });
+    const bundle = g.complete(w, { ...k.want, ...mark });
     const head = form(k, w, bundle, role);
     const mods = kids(k, 'describes').map((m) => ({ m, w: g.word(m.word) }));
     // "der alte Mann", "ein alter Mann", "alter Wein": the ending an article (or none) asks of the adjectives; "dieser",
@@ -174,7 +174,7 @@ export function sayClause(g: Grammar, n: Node): SaidClause {
       ...kids(k, 'predicate').flatMap((p) => said(p, own?.bundle ?? predicateOf, 'complement', own?.mark ?? syn.roleMarking.subject ?? {})),
       ...kids(k, 'standard').flatMap(standard),
     ];
-    const complement = kids(k, 'objectComplement').flatMap((p) => { const o = kid(k, 'object'); const ow = g.word(o?.word); return said(p, o && ow ? allOf(ow, completeBundle(lang, ow, { ...o.want, ...objectMark(v, 'object') })) : {}, 'complement', objectMark(v, 'object')); });
+    const complement = kids(k, 'objectComplement').flatMap((p) => { const o = kid(k, 'object'); const ow = g.word(o?.word); return said(p, o && ow ? allOf(ow, g.complete(ow, { ...o.want, ...objectMark(v, 'object') })) : {}, 'complement', objectMark(v, 'object')); });
     const more = [...kids(k, 'place', 'location', 'instrument').flatMap(place), ...kids(k, 'oblique', 'agent').flatMap(doing), ...kids(k, 'adverb').flatMap(adverb)];
     const inner = kids(k, 'infinitive').flatMap((x) => infinitive(x, v, own));
     // ("do what the girl does": a clause that stands for a thing comes after the infinitive)
@@ -200,7 +200,7 @@ export function sayClause(g: Grammar, n: Node): SaidClause {
   const leftOut = !subjWord && c.agrees ? g.word(c.agrees.word) : undefined;
   const neuter = (): Bundle => Object.fromEntries(lang.grammar.categories.flatMap((x) => x.values.filter((v) => genderOf(x, v.id) === 'n').slice(0, 1).map((v) => [x.id, v.id])));
   const predicateOf: Bundle = subjWord ? allOf(subjWord, subj!.bundle)
-    : leftOut ? allOf(leftOut, completeBundle(lang, leftOut, { ...c.agrees!.want, ...(syn.roleMarking.subject ?? {}) }))
+    : leftOut ? allOf(leftOut, g.complete(leftOut, { ...c.agrees!.want, ...(syn.roleMarking.subject ?? {}) }))
       : kid(n, 'subjectInfinitive') ? neuter() : {};
 
   const verb = verbWords();
@@ -211,7 +211,7 @@ export function sayClause(g: Grammar, n: Node): SaidClause {
   for (const what of ['object', 'indirect'] as const) put(what, (k) => thing(k, what, objectMark(vw, what)).words);
   const obj = kid(n, 'object');
   const objWord = g.word(obj?.word);
-  put('objectComplement', (k) => (objWord ? said(k, allOf(objWord, completeBundle(lang, objWord, { ...obj!.want, ...objectMark(vw, 'object') })), 'object', g.rule('objectComplement')!.mark ?? {}) : thing(k, 'object', g.rule('object')!.mark ?? {}).words));
+  put('objectComplement', (k) => (objWord ? said(k, allOf(objWord, g.complete(objWord, { ...obj!.want, ...objectMark(vw, 'object') })), 'object', g.rule('objectComplement')!.mark ?? {}) : thing(k, 'object', g.rule('object')!.mark ?? {}).words));
   for (const what of ['location', 'instrument'] as const) put(what, (k) => thing(k, what, k.mark ?? g.rule(what)!.mark ?? {}).words);
   put('place', place);
   parts.set('oblique', kids(n, 'oblique', 'agent').flatMap(doing));
@@ -296,7 +296,7 @@ export function sayClause(g: Grammar, n: Node): SaidClause {
     if (mood === 'command') b = { ...b, ...(syn.command?.verbBundle ?? {}) };
     if (mood === 'question') b = { ...b, ...(syn.question?.verbBundle ?? {}) };
     if (c.negative) b = { ...b, ...(syn.negation?.verbBundle ?? {}) };
-    const whole = completeBundle(lang, vw, b);
+    const whole = g.complete(vw, b);
     // a form made with a helper ("amata est"): the helper first where the verb comes before its object
     const def = helperFormFor(lang, vw, whole);
     const cell = def && helperCell(lang, vw, def, whole, ctx, subjWord ? allOf(subjWord, subj!.bundle) : {});
@@ -319,7 +319,7 @@ export function sayClause(g: Grammar, n: Node): SaidClause {
     if (helped) {
       // (the tense is the helper's: the infinitive in its own first form when it has no other)
       let ib = reduceBundle(posOf(vw), { ...b, ...inf });
-      if (inflect(lang, vw, ib, ctx).missing) ib = completeBundle(lang, vw, { ...inf });
+      if (g.inflect(vw, ib).missing) ib = g.complete(vw, { ...inf });
       ws = [form(n, doWord!, b, 'verb'), form(n, vw, ib, 'verb')];
     }
     // commands and wishes may have a "not" of their own (nē)

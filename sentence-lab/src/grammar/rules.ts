@@ -2,11 +2,11 @@
  * The grammar of one language as one list of rules, made from its settings. Each says that a word may belong to another
  * as this or that, what form it then has, what small word goes with it and on which side it stands.
  *
- * Building looks a rule up by what the word is to its head, and forms and places it. Reading (the next part of stage 2) is
- * to look the same rules up by the form it finds.
+ * Building looks a rule up by what the word is to its head, and forms and places it. Reading (../reading)
+ * looks the same rules up by the form it finds.
  */
 import {
-  caseMayMean, casePreps, governedCases, isArticle, notForTranslation, passiveAgent, pronounPos, resolveSyntax, sentenceContext, wordKind,
+  caseMayMean, casePreps, completeBundle, governedCases, inflect, isArticle, notForTranslation, passiveAgent, pronounPos, resolveSyntax, sentenceContext, wordKind,
   type ID, type LanguageDoc, type ResolvedSyntax, type Word,
 } from '../engine';
 import type { Bundle, JoinAs, Node, Order, Rel } from './tree';
@@ -50,6 +50,11 @@ export interface Grammar {
   kind(w: Word): ReturnType<typeof wordKind>;
   isPronoun(w: Word | undefined): boolean;
   isArticle(w: Word | undefined): boolean;
+  /** `completeBundle` and `inflect`, remembered for as long as one sentence is worked on: a sentence is said many times */
+  complete(w: Word, b: Bundle): Bundle;
+  inflect(w: Word, b: Bundle): ReturnType<typeof inflect>;
+  /** a new sentence: words may have changed since */
+  forget(): void;
 }
 
 const full = (b?: Bundle): b is Bundle => !!b && Object.keys(b).length > 0;
@@ -111,7 +116,12 @@ function makeGrammar(lang: LanguageDoc): Grammar {
   const once = (key: string, f: () => Rule | undefined) => { if (!places.has(key)) places.set(key, f()); return places.get(key); };
   const order = (n?: Node): Order => n?.clause?.order ?? (syn.wordOrder === 'free' ? 'SOV' : syn.wordOrder);
 
+  const wholes = new Map<string, Bundle>(), forms = new Map<string, ReturnType<typeof inflect>>();
+  const keyOf = (w: Word, b: Bundle) => { let k = w.id; for (const c of Object.keys(b).sort()) k += `|${c}=${b[c]}`; return k; };
   return {
+    complete: (w, b) => { const k = keyOf(w, b); let x = wholes.get(k); if (!x) wholes.set(k, (x = completeBundle(lang, w, b))); return { ...x }; },
+    inflect: (w, b) => { const k = keyOf(w, b); let x = forms.get(k); if (!x) forms.set(k, (x = inflect(lang, w, b, ctx))); return x; },
+    forget: () => { wholes.clear(); forms.clear(); },
     lang, syn, ctx, rules, word, joiner, order,
     rule: (rel) => rules.find((r) => r.rel === rel),
     placeWord: (g) => once(`w ${g}`, () => {

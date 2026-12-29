@@ -1,24 +1,28 @@
 /** Everything taken from the existing engine, in one place. Nothing here is copied: change it there, and it changes here. */
 import * as translate from '../../omnes-res/src/engine/translate';
 import * as syntax from '../../omnes-res/src/engine/syntax';
+import type * as morphology from '../../omnes-res/src/engine/morphology';
+import type { FormEntry } from '../../omnes-res/src/engine/gloss';
 import type { EnglishClauseReading, VerbFeatures } from '../../omnes-res/src/engine/translate';
-import type { LanguageDoc } from '../../omnes-res/src/engine/types';
+import type { ID, LanguageDoc, Word } from '../../omnes-res/src/engine/types';
 import type { ResolvedSyntax } from '../../omnes-res/src/engine/syntax';
+import type { Said } from '../../omnes-res/src/engine/context';
 
 export type { LanguageDoc, Word, ID, Category } from '../../omnes-res/src/engine/types';
 export type { EnglishClauseReading, EnglishNoun, EnglishInfinitive, EnglishParticipial, EnglishDifferences, VerbFeatures } from '../../omnes-res/src/engine/translate';
-export { englishToConlang, compareEnglish, englishPastValue, verbFeatures, renderEnglish, settleWithEnglish, plainEnglish } from '../../omnes-res/src/engine/translate';
-export { checkSentence, type CheckResult, type ResolvedSyntax, type BuiltWord, type BuiltClause, type ClauseSpec, type PhraseSpec, type InfinitiveSpec, type ParticipialSpec } from '../../omnes-res/src/engine/syntax';
+export { englishToConlang, compareEnglish, englishPastValue, verbFeatures, renderEnglish, leftOutWords, settleWithEnglish, plainEnglish } from '../../omnes-res/src/engine/translate';
+export { checkSentence, type CheckResult, type ResolvedSyntax, type BuiltWord, type BuiltClause, type ClauseSpec, type PhraseSpec, type InfinitiveSpec, type ParticipialSpec, type CheckedToken, type CheckedClause, type ParseLink, type SentenceIssue, type TokenRole, type NearReadings } from '../../omnes-res/src/engine/syntax';
 export {
   bareWould, bareWouldHave, bundleWants, completeBundle, existentialMode, governedCases, hortativeForm, infinitiveBundle, isArticle, numberPerson, passiveAgent, spellWord, unrealForms,
 } from '../../omnes-res/src/engine/syntax';
-export { absoluteCase, resolveSyntax, wordKind, isCopula, linkingOf, knowsWhat, asksHow, isTimeWord, pronounPos, SEES_DOING, SAYS, takesQuestion } from '../../omnes-res/src/engine/syntax';
+export { absoluteCase, resolveSyntax, wordKind, isCopula, linkingOf, knowsWhat, asksHow, isTimeWord, pronounPos, SEES_DOING, SAYS, takesQuestion, coordinates, deponentIn, isMotion, orderRule, SURE_THAT, takesToDo, ASKS_THAT } from '../../omnes-res/src/engine/syntax';
 export { checkPassage, buildPassage, sentenceSpans, type PassageSentence } from '../../omnes-res/src/engine/checktext';
 export { caseMayMean, casePreps, genderOf, valueMeans, valueMeansAll } from '../../omnes-res/src/engine/casemeaning';
 export { migrate } from '../../omnes-res/src/engine/defaults';
 export { notForTranslation, usableFirst } from '../../omnes-res/src/engine/tags';
 export { bundleLabel, effectiveLemma, fixedValues, helperCell, helperFormFor, inflect, initialChangeFor, posCategories, reduceBundle, sentenceContext, participleDef, posBundles, primaryGloss } from '../../omnes-res/src/engine/morphology';
-export { glossLines } from '../../omnes-res/src/engine/gloss';
+export { glossLines, glossText, type FormEntry, type GlossToken } from '../../omnes-res/src/engine/gloss';
+export { chooseReadings, type Said as SaidAround } from '../../omnes-res/src/engine/context';
 export { spell } from '../../omnes-res/src/engine/orthography';
 export { participleWording } from '../../omnes-res/src/engine/english';
 export { englishBases } from '../../omnes-res/src/engine/vocab';
@@ -79,7 +83,34 @@ export const readEnglish = (lang: LanguageDoc, english: string): EnglishClauseRe
 
 /** What it adds to syntax.ts. */
 type BuildClause = typeof syntax.buildClause;
-export const { clauseBuilder, buildClauseOld } = syntax as unknown as { clauseBuilder: { build?: BuildClause }; buildClauseOld: BuildClause };
+type CheckSentence = typeof syntax.checkSentence;
+type Ctx = ReturnType<typeof morphology.sentenceContext>;
+/** a word in one of its forms, as the old checker takes it */
+export interface Choice { tok: number; entry: FormEntry; word: Word; kind: string; bundle: Record<ID, ID> }
+/** one clause as the old checker reads it, its forms given */
+export interface OldParse { issues: syntax.SentenceIssue[]; roles: Map<number, syntax.TokenRole>; links: syntax.ParseLink[]; score: number; hard: number; meanings: Map<number, number> }
+interface HookedSyntax {
+  clauseBuilder: { build?: BuildClause };
+  buildClauseOld: BuildClause;
+  /** stands in for `checkSentence` wherever the old engine calls it; nothing given back: the old one */
+  sentenceReader: { read?: (lang: LanguageDoc, text: string, choices: Record<number, number>) => syntax.CheckResult | undefined; settle?: (lang: LanguageDoc, text: string, r: syntax.CheckResult, choices: Record<number, number>, said: Said) => syntax.CheckResult | undefined; busy: boolean };
+  describeParse(lang: LanguageDoc, toks: { text: string }[], p: OldParse & { ch: Choice[] }): string;
+  checkSentenceOld: CheckSentence;
+  /** a participle with its helper, "does" with its verb */
+  pairHelpers(lang: LanguageDoc, ctx: Ctx, ch: Choice[]): { verb: Choice; obligation: boolean; wrongHelper?: Word }[];
+  evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: Ctx, ch: Choice[], joiner?: { tok: number; word: Word; text: string }, cc?: object): OldParse;
+  initialChangeNotes(lang: LanguageDoc, r: syntax.CheckResult): syntax.CheckResult;
+  infTypeOf(w: Word): Word['complement'];
+}
+export const { clauseBuilder, buildClauseOld, sentenceReader, checkSentenceOld, pairHelpers, evaluate, initialChangeNotes, infTypeOf, describeParse } = syntax as unknown as HookedSyntax;
+
+/** Runs something with this in place of the old checker, also where the old engine calls it itself. */
+export function withSentences<R>(by: Pick<HookedSyntax['sentenceReader'], 'read' | 'settle'>, run: () => R): R {
+  const { read, settle } = sentenceReader;
+  sentenceReader.read = by.read;
+  sentenceReader.settle = by.settle;
+  try { return run(); } finally { Object.assign(sentenceReader, { read, settle }); }
+}
 
 /** Runs something with this English reader in place of the old one (none: the old one). */
 export function withReader<R>(read: Hooked['englishReader']['read'], run: () => R): R {

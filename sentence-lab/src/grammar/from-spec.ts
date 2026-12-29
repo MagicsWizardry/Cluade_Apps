@@ -73,6 +73,7 @@ export function treeOfSpec(g: Grammar, s: ClauseSpec): Node {
 
 export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
   const g = grammarOf(lang);
+  g.forget();
   const said = sayClause(g, treeOfSpec(g, spec));
   const join = (key: 'spelling' | 'ipa' | 'morphs' | 'gloss', sep: string) => [...said.before, said.words].map((ws) => write(g, ws, key)).filter(Boolean).join(sep);
   const text = join('spelling', ', ');

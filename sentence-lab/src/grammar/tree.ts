@@ -1,6 +1,6 @@
 /**
  * A sentence as a tree: what each word is to the one it belongs to, and what is meant by it. English is turned into it,
- * and the language is built from it (and, in the next part of stage 2, read into it).
+ * and the language is built from it and read into it.
  *
  * The tree says what is meant, never how it looks: `want` holds the values the meaning asks for (plural, past), and the
  * values a word gets from its place (the object's case, an adjective's gender) are left to the rules (rules.ts).

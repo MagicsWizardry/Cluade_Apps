@@ -46,14 +46,35 @@ export function englishToConlang(lang: LanguageDoc, typed: string, before?: stri
 }
 
 const CLAUSE = 'export function buildClause(';
+const CHECK = 'export function checkSentence(';
+const SETTLE = 'export function settleReading(';
+const HELPS = ['function pairHelpers(', 'function evaluate(', 'function initialChangeNotes(', 'function infTypeOf(', 'function describeParse('];
 
-/** The same for `buildClause` in syntax.ts: `clauseBuilder.build` stands in for it. */
+/**
+ * The same for `buildClause` and `checkSentence` in syntax.ts: `clauseBuilder.build` and `sentenceReader.read` stand in for them,
+ * and `sentenceReader.settle` for `settleReading` (a reading chosen again by what the sentences around it say).
+ */
 export function hookClause(code) {
-  if (code.split(CLAUSE).length !== 2) throw new Error(`sentence-lab: omnes-res/src/engine/syntax.ts no longer has “${CLAUSE}”. See sentence-lab/tools/hook.mjs.`);
-  return `${code.replace(CLAUSE, 'export function buildClauseOld(')}
+  const lost = [...[CLAUSE, CHECK, SETTLE].filter((x) => code.split(x).length !== 2), ...HELPS.filter((x) => !code.includes(`\n${x}`))];
+  if (lost.length) throw new Error(`sentence-lab: omnes-res/src/engine/syntax.ts no longer has “${lost.join('”, “')}”. See sentence-lab/tools/hook.mjs.`);
+  return `${code.replace(CLAUSE, 'export function buildClauseOld(').replace(CHECK, 'export function checkSentenceOld(').replace(SETTLE, 'export function settleReadingOld(')}
+export { pairHelpers, evaluate, initialChangeNotes, infTypeOf, describeParse };
 export const clauseBuilder: { build?: typeof buildClauseOld } = {};
 export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
   return (clauseBuilder.build ?? buildClauseOld)(lang, spec);
+}
+export const sentenceReader: {
+  read?: (lang: LanguageDoc, text: string, choices: Record<number, number>) => CheckResult | undefined;
+  settle?: (lang: LanguageDoc, text: string, r: CheckResult, choices: Record<number, number>, said: Said) => CheckResult | undefined;
+  busy: boolean;
+} = { busy: false };
+export function settleReading(lang: LanguageDoc, text: string, r: CheckResult, choices: Record<number, number>, said: Said, plain?: Set<number>): CheckResult {
+  return sentenceReader.settle?.(lang, text, r, choices, said) ?? settleReadingOld(lang, text, r, choices, said, plain);
+}
+export function checkSentence(lang: LanguageDoc, text: string, choices: Record<number, number> = {}): CheckResult {
+  if (!sentenceReader.read || sentenceReader.busy) return checkSentenceOld(lang, text, choices);
+  sentenceReader.busy = true;
+  try { return sentenceReader.read(lang, text, choices) ?? checkSentenceOld(lang, text, choices); } finally { sentenceReader.busy = false; }
 }
 `;
 }

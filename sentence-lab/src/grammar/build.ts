@@ -47,6 +47,7 @@ function markFragments(g: Grammar, english: string, E: EnglishClauseReading[]): 
 
 export function buildPlain(lang: LanguageDoc, english: string, opts: BuildOptions): Plain {
   const g = grammarOf(lang);
+  g.forget();
   const { syn } = g;
   // "No, the boy came": the language's own word for "no" first, or "no" is listed
   const answer = /^\s*(yes|no),\s+(?=\S)/i.exec(english);
@@ -94,8 +95,11 @@ export function buildPlain(lang: LanguageDoc, english: string, opts: BuildOption
   const notes = [...notesFor(), ...E.flatMap((c) => (c.tenseNote ? [c.tenseNote] : [])), ...tree.notes];
   const made: Plain = { text: upper(text) + (/\?\s*$/.test(english) ? '?' : /!\s*$/.test(english) ? '!' : '.'), gloss: said.map((ws) => write(g, ws, 'gloss')).join(' '), missing: uniq(missing), ...(notes.length ? { notes } : {}) };
   asWritten.set(made, text);
+  wordsSaid.set(made, all);
   return made;
 }
 /** an answer's text without the capital a sentence starts with */
 const asWritten = new WeakMap<Plain, string>();
+/** the words of an answer with the part of the tree each comes from: the key for testing the reader */
+export const wordsSaid = new WeakMap<Plain, Said[]>();
 const lowerStart = (r: Plain) => { const t = asWritten.get(r); return t ? t + r.text.slice(-1) : r.text[0].toLowerCase() + r.text.slice(1); };
