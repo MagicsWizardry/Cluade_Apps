@@ -10,13 +10,19 @@
 const READ = 'export function readEnglish(';
 const BUILD = 'export function englishToConlang(';
 const PLAIN = 'function englishToConlangPlain(lang: LanguageDoc, english: string, opts: BuildOptions): {';
+/** where the old engine decides that an adjective is what's said of its noun, and not beside it */
+const SAID_OF = '      if (mw && !mw.participleOf && !isPronoun(mw) && !isArticle(syn, mw) && !attributive ';
+/** … and what counts for how many: "two ran", not "the two ran" */
+const COUNTS = '    if (/^(one|two|three|four|five|six|seven|eight|nine|ten|both)$/i.test(g)) return g;';
 const INSIDE = ['function lexicon(', 'function featuresFromEnglish(', 'const LEFT_TIRED = ', 'function fillLeftOut(', 'function gapNotesFor(', 'function nounNumber(', 'const AUX = ', 'const PREPS = ', 'const PRON: '];
 
 export function hookReader(code) {
-  const lost = [...[READ, BUILD, PLAIN].filter((x) => code.split(x).length !== 2), ...INSIDE.filter((x) => !code.includes(`\n${x}`))];
+  const lost = [...[READ, BUILD, PLAIN, SAID_OF, COUNTS].filter((x) => code.split(x).length !== 2), ...INSIDE.filter((x) => !code.includes(`\n${x}`))];
   if (lost.length) throw new Error(`sentence-lab: omnes-res/src/engine/translate.ts no longer has “${lost.join('”, “')}”. See sentence-lab/tools/hook.mjs.`);
-  return `${code.replace(READ, 'function readEnglishOld(').replace(BUILD, 'function englishToConlangOld(').replace(PLAIN, PLAIN.replace('Plain', 'PlainOld'))}
+  return `${code.replace(READ, 'function readEnglishOld(').replace(BUILD, 'function englishToConlangOld(').replace(PLAIN, PLAIN.replace('Plain', 'PlainOld')).replace(SAID_OF, `      if (englishWording.describes?.(lang, r, m.from, l.from)) continue;\n${SAID_OF}`).replace(COUNTS, `    if (englishWording.counts?.(g)) return g;\n${COUNTS}`)}
 export { lexicon as englishLexicon, featuresFromEnglish, LEFT_TIRED, fillLeftOut, gapNotesFor, nounNumber, AUX, PREPS, PRON, englishToConlangPlainOld };
+/** whether an adjective goes with its noun, where the old engine would say it of the noun */
+export const englishWording: { describes?: (lang: LanguageDoc, r: CheckResult, adjective: number, noun: number) => boolean; counts?: (gloss: string) => boolean } = {};
 type Built = ReturnType<typeof englishToConlangOld>;
 type Plain = ReturnType<typeof englishToConlangPlainOld>;
 export const englishReader: {

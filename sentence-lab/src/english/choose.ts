@@ -65,10 +65,18 @@ const tellRoles = (j: Judged): Judged => (whole(j) && j.roleDifferences
   ? { ...j, built: { ...j.built, notes: [...(j.built.notes ?? []), `Read back, it may say something else: ${[...j.roleDifferences.lost.map((r) => `“${sayRole(r)}” is gone`), ...j.roleDifferences.added.map((r) => `“${sayRole(r)}” is new`)].join('; ')}.`] } }
   : j);
 
+/** "twenty-two", said by one word: the old builder lists its two halves as missing all the same. */
+function halvesSaid(j: Judged, typed: string): Judged {
+  const { built } = j, low = (x: string) => x.toLowerCase();
+  const said = (low(typed).match(/[\p{L}]+(?:-[\p{L}]+)+/gu) ?? []).filter((x) => built.readBack && low(built.readBack).includes(x)).flatMap((x) => x.split('-'));
+  const missing = built.missing.filter((m) => !said.includes(m));
+  return missing.length === built.missing.length ? j : { ...j, built: { ...built, missing } };
+}
+
 /** `always`: build with both, also when nothing is wrong with the old answer */
 export function buildBoth(lang: LanguageDoc, langNew: LanguageDoc, typed: string, english: English, before?: string, always = false): Both {
   const said = rolesOf(parseEnglish(english, typed));
-  const old = judge(english, typed, buildOld(lang, typed, before), said);
+  const old = halvesSaid(judge(english, typed, buildOld(lang, typed, before), said), typed);
   if (right(old) && !always) return { old, pick: 'old' };
   const plain = judge(english, typed, buildNew(langNew, typed, english, before), said);
   const fresh = tellRoles(plain);

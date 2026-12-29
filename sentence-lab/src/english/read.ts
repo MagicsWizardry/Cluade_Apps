@@ -7,6 +7,7 @@
  * The shapes made here (what counts as `rel`, what goes into a verb's `text`) are the ones `englishToConlangPlain` in
  * omnes-res/src/engine/translate.ts expects.
  */
+import { isSeveral } from '../numbers';
 import {
   absoluteCase, asksHow, fixedValues, genderOf, isTimeWord, LEFT_TIRED, englishBases, englishLexicon, featuresFromEnglish, isCopula, knowsWhat, linkingOf, notForTranslation,
   participleDef, participleWording, primaryGloss, posBundles, pronounPos, resolveSyntax, SAYS, SEES_DOING, sentenceContext, valueMeans, verbFeatures, wordKind,
@@ -1303,7 +1304,7 @@ export function readTree(lang: LanguageDoc, typed: string, english: English, lim
     } else if (nouns.length) {
       n.wordIds = idsOf(fitting.length ? fitting : nouns);
       // the dictionary has this form as one of them, and nothing here says otherwise: "Athens", "her hedgehog"
-      if (!fitting.length && n.plural && nouns.some((l) => l.words.join(' ') === low) && !K.some((k) => /^(these|those|many|few|several|two|three|four|five|six|seven|eight|nine|ten)$/.test(k.low)) && !kids(T[t.head]).concat(T[t.head]).some((k) => /^(are|were)$/.test(k.low))) n.plural = false;
+      if (!fitting.length && n.plural && nouns.some((l) => l.words.join(' ') === low) && !K.some((k) => /^(these|those|many|few|several)$/.test(k.low) || isSeveral(spelled(k))) && !kids(T[t.head]).concat(T[t.head]).some((k) => /^(are|were)$/.test(k.low))) n.plural = false;
       if (!/^N/.test(t.tag) || nouns.every((l) => l.plural)) n.plural = nouns.every((l) => l.plural) || n.plural;
       n.text = low;
     } else if (adjs.length && /^(more|most)$/.test(low) && !adjs.some((l) => !l.comparative && !l.superlative) && !(low === 'most' && D.superlative)) {
@@ -1318,9 +1319,9 @@ export function readTree(lang: LanguageDoc, typed: string, english: English, lim
       if (/^(more|most)$/.test(low)) adjs.sort((a, b) => Number(!!(a.comparative || a.superlative)) - Number(!!(b.comparative || b.superlative)));
       n.wordIds = [adjs[0].wordId!];
       n.pronWord = { wordId: adjs[0].wordId!, kind: 'indefinite' };
-      n.plural = /^(many|few|several|most|more|others|both|two|three|four|five|six|seven|eight|nine|ten)$/.test(low) || /^NNP?S$/.test(t.tag) || (K.some((k) => k.low === 'the') && low !== 'other' && !(rel === 'subject' && v?.tag === 'VBZ'));
+      n.plural = /^(many|few|several|most|more|others|both)$/.test(low) || isSeveral(spelled(t)) || /^NNP?S$/.test(t.tag) || (K.some((k) => k.low === 'the') && low !== 'other' && !(rel === 'subject' && v?.tag === 'VBZ'));
       if (adjs[0].superlative) n.supIds = [adjs[0].wordId!];
-      if (/^(many|few|others?|most|more|both|several)$/.test(low)) n.gen = 'm';
+      if (/^(many|few|others?|most|more|both|several)$/.test(low) || isSeveral(spelled(t))) n.gen = 'm';
       if (adjs[0].words[0] !== low) say(c, low);
     } else if (lexOf(t).some((l) => l.kind === 'other' && l.wordId) && !/^N/.test(t.tag)) {
       const l = lexOf(t).find((x) => x.kind === 'other')!;

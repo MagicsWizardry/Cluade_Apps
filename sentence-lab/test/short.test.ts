@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { word } from '../../omnes-res/src/engine/telesbig.fixture';
 import type { LanguageDoc } from '../src/engine';
 import { englishFrom } from '../src/english/load-node';
 import { better, type Judged } from '../src/english/choose';
@@ -39,5 +40,19 @@ describe('which answer is taken', () => {
     expect(better(j(0, 3), j(2, 1))).toBe(true);
     expect(better(j(0, 3), j(0, 1))).toBe(false);
     expect(better(j(1, 3), j(2, 1))).toBe(false);
+  });
+});
+
+describe('number words', () => {
+  const N = madeUp((l) => { for (const [x, g] of [['duin', 'two'], ['vidu', 'twenty-two'], ['trik', 'thirty'], ['hund', 'three hundred']]) l.words.push(word(x, x, 'a', g, { classId: 'adj1' } as never)); });
+  it.each([
+    ['Two ran.', 'Two ran.'], ['Twenty-two ran.', 'Twenty-two ran.'], ['Thirty came to the house.', 'Thirty came to the house.'], ['I saw three hundred.', 'I saw three hundred.'], ['I saw twenty-two.', 'I saw twenty-two.'],
+    ['Twenty-two houses are good.', 'The twenty-two houses are good.'], ['Two houses are good.', 'The two houses are good.'],
+    ['The houses are twenty-two.', 'The houses are twenty-two.'], ['The boys are two and good.', 'The boys are two and good.'],
+  ])('%s', (s, said) => {
+    for (const mode of ['new', 'both'] as const) {
+      const b = lab(N, mode, english).englishToConlang(s);
+      expect([b.readBack, b.missing], mode).toEqual([said, []]);
+    }
   });
 });

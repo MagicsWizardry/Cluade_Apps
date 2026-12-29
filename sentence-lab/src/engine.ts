@@ -64,6 +64,8 @@ interface Hooked {
   AUX: Set<string>;
   PREPS: string[];
   PRON: Record<string, unknown>;
+  /** `describes`: whether an adjective goes with its noun, where the old engine would say it of the noun */
+  englishWording: { describes?: (lang: LanguageDoc, r: syntax.CheckResult, adjective: number, noun: number) => boolean; counts?: (gloss: string) => boolean };
   readEnglish(lang: LanguageDoc, typed: string): EnglishClauseReading[];
   englishReader: {
     /** reads English in place of the old reader; nothing given back: the old one reads it */
@@ -77,7 +79,14 @@ interface Hooked {
 }
 const hooked = translate as unknown as Hooked;
 if (!hooked.englishReader) throw new Error('sentence-lab: the old engine was loaded without tools/hook.mjs.');
-export const { englishLexicon, featuresFromEnglish, englishReader, LEFT_TIRED, fillLeftOut, gapNotesFor, nounNumber, AUX, PREPS, PRON } = hooked;
+export const { englishLexicon, featuresFromEnglish, englishReader, LEFT_TIRED, fillLeftOut, gapNotesFor, nounNumber, AUX, PREPS, PRON, englishWording } = hooked;
+
+/** Runs something with these choices of wording in `renderEnglish` (none: the old engine's own). */
+export function withWording<R>(by: Hooked['englishWording'], run: () => R): R {
+  const { describes, counts } = englishWording;
+  Object.assign(englishWording, { describes: undefined, counts: undefined }, by);
+  try { return run(); } finally { Object.assign(englishWording, { describes, counts }); }
+}
 /** How the reader in use reads it. */
 export const readEnglish = (lang: LanguageDoc, english: string): EnglishClauseReading[] => hooked.readEnglish(lang, english);
 

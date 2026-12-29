@@ -40,7 +40,7 @@ export function account(g: Grammar, english: string, E: EnglishClauseReading[], 
   // "so that" said by one word: its "so" isn't left over
   const inPhrase = new Set<number>();
   for (const w of usedWords) for (const m of w.meanings) {
-    const ws = low(m.gloss).split(/\s+/);
+    const ws = low(m.gloss).split(/[\s-]+/);
     if (ws.length > 1) words.forEach((_, k) => { if (ws.every((x, d) => words[k + d] === x)) ws.forEach((_x, d) => inPhrase.add(k + d)); });
   }
 

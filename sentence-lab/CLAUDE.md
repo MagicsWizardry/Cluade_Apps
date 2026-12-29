@@ -61,6 +61,8 @@ engine's tests give the same text as before.
 
 A wrong reading: `readingsOf` gives the trees with their costs. If the right one is among them, a cost in `chart.ts` is off; if not, a way to put two pieces together is missing there. Then run `test:old` and the prose again: most changes of a cost help one sentence and hurt two.
 
+**Number words** are known by their English (`src/numbers.ts`), any of them. Standing alone they are plural ("twenty-two ran"), and beside another description they go with the noun ("the twenty-two houses are good"): `wording.ts` tells the old engine so.
+
 **The switch.** `translate.ts` and `syntax.ts` have no way in for another reader or builder, so `tools/hook.mjs` renames a few functions while the files are *loaded*. If a file changes so that this no longer fits, loading stops with an error that names what's missing.
 
 **Two counts.** `whole`: `compareEnglish` finds no difference. `right`: whole, and who does what is the same (`roles.ts`). `right` parses both English sentences with this same parser, so it can't see a mistake the parser makes in both. The old engine's tests are the check that doesn't depend on it.
