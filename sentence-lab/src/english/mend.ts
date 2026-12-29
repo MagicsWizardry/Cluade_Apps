@@ -167,6 +167,11 @@ export function mend(T: Node[], ask: Ask, question: boolean): void {
       const o = kid(T[t.head], /^(dobj|attr)$/);
       if (o && left(o) === 2) { t.dep = 'advmod'; t.tag = 'RB'; o.dep = 'nsubj'; }
     }
+    // "The song sounded sad", with "sounded" taken for a thing
+    if (t.head === t.i && isNoun(t) && /ed$/.test(t.low) && ask.is(t.i, 'verb') && !ask.is(t.i, 'noun') && !subject(t)) {
+      const s = kids(t).find((k) => k.i < t.i && isNoun(k) && right(k) === t.i - 1 && det(k));
+      if (s) { t.tag = 'VBD'; s.dep = 'nsubj'; for (const k of kids(t)) if (k.i < s.i && k.dep === 'det') k.head = s.i; }
+    }
     // "A cloud formed on the hill"
     if (t.head === t.i && isNoun(t) && T[T.length - 1]?.text === '.') {
       const v = kid(t, /^acl$/);
@@ -180,7 +185,7 @@ export function mend(T: Node[], ask: Ask, question: boolean): void {
     // "She did not sing, nor did the boy"
     if (/^(do|does|did)$/.test(t.low) && t.dep === 'conj' && /^(nor|neither|so)$/.test(T[t.i - 1]?.low ?? '') && !subject(t)) { const o = kid(t, /^dobj$/); if (o && kids(t).every((k) => k === o || k.i < t.i || punct(k))) o.dep = 'nsubj'; }
     // "pushed the door open"
-    if (t.tag === 'JJ' && !/^(much|enough)$/.test(t.low) && /^(advmod|advcl)$/.test(t.dep) && isVerb(T[t.head]) && !kids(t).some((k) => /^(mark|nsubj|aux)/.test(k.dep))) { const o = kid(T[t.head], /^dobj$/); if (o && right(o) === left(t) - 1) t.dep = 'oprd'; }
+    if (t.tag === 'JJ' && !/^(much|enough)$/.test(t.low) && /^(advmod|advcl|ccomp|xcomp)$/.test(t.dep) && isVerb(T[t.head]) && !kids(t).some((k) => /^(mark|nsubj|aux)/.test(k.dep))) { const o = kid(T[t.head], /^dobj$/); if (o && right(o) === left(t) - 1) t.dep = 'oprd'; }
     // "This is a house, is it?"
     if (question && t.i >= 3 && /^(i|you|he|she|it|we|they)$/.test(t.low) && T.slice(t.i + 1).every((x) => punct(x) || x.low === 'not')) {
       let a = t.i - 1;
@@ -374,7 +379,7 @@ export function mend(T: Node[], ask: Ask, question: boolean): void {
     if (!r) continue;
     const z = T.filter((x) => x !== r && under(x, r) && !punct(x)).pop();
     if (!z || isVerb(z) || !ask.is(z.i, 'verb') || ask.is(z.i, 'noun') || ING.test(z.low) || det(z) || CC.test(T[z.i - 1].low)) continue;
-    for (const k of kids(z)) if (/^(am|is|are|was|were)$/.test(r.low)) { if (k.tag === 'VBG' && k.i < z.i) { const { head } = r; for (const x of kids(r)) if (x !== z) x.head = k.i; k.head = head; k.dep = 'relcl'; r.head = k.i; r.dep = 'aux'; } else if (k.i < z.i) { k.head = r.i; k.dep = k.tag[0] === 'J' ? 'acomp' : 'attr'; } }
+    for (const k of kids(z)) if (/^(am|is|are|was|were)$/.test(r.low)) { if (k.tag === 'VBG' && k.i < z.i) { const { head } = r; for (const x of kids(r)) if (x !== z) x.head = k.i; k.head = head; k.dep = 'relcl'; r.head = k.i; r.dep = 'aux'; } else if (k.i < z.i) { k.head = r.i; k.dep = k.tag[0] === 'J' ? 'acomp' : 'attr'; } } else if (k.tag === 'JJ' && k.dep === 'amod' && k.i < z.i) { k.head = r.i; k.dep = 'acomp'; }
     z.tag = /s$/.test(z.low) ? 'VBZ' : 'VBP';
     makeRoot(z, t);
     hang(t, z, 'nsubj');

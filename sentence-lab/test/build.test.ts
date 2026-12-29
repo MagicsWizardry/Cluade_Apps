@@ -72,7 +72,7 @@ describe('nothing disappears without a word', () => {
   });
   it('the reading faults of the first count', () => {
     const list: [string, string, string[]][] = [
-      ['The boy looked good.', 'Kor lookat.', ['good']], ['Thank you two.', 'Esn thks.', ['two']], ['As soon as the boy ran, the girl sang.', 'Kand kor gerat, tir kakat.', ['as soon as']],
+      ['The boy looked good.', 'Kor bono lookat.', []], ['Thank you two.', 'Esn thks.', ['two']], ['As soon as the boy ran, the girl sang.', 'Kand kor gerat, tir kakat.', ['as soon as']],
       ['Singing, the boy ran.', 'Ankako, kor gerat.', []], ['Never has the boy run.', 'Kor saep gert.', ['has']], ['The boy is good and sings.', 'Kor bono rit, ato kakt.', []],
       ['The girl would run to the house and sing.', 'Tir domm stu gerabit, ato kakabit.', []], ['The king, said the boy, comes.', 'Mon tort, kor dikat.', []], ['For the king is good.', 'Mon bono rit.', ['for']],
     ];
@@ -93,7 +93,7 @@ describe('nothing disappears without a word', () => {
       ['Singing for the first time, the boy fell.', 'Ankako, kor falat.', ['time', 'first']],
       ['The king praised you two.', 'Mon esn duoom larat.', []],
       ['The boy became nothing more than a good king.', 'Kor nihil multoshi mon bono kwam bekat.', []],
-      ['The boy ran without the girl and the river went cold.', 'Kor tire sin gerat, ato riv gonat.', ['cold']],
+      ['The boy ran without the girl and the river went cold.', 'Kor tire sin gerat, ato riv kalda gonat.', []],
       ['The gift the girl had shown him was good.', 'Dono, werus tir isdat mostravt, bono riet.', []],
       ['Behind the house stood the king.', 'Mon dome hint staat.', []],
       ['Behind him stood a king.', 'Mon isins hint staat.', []],
@@ -101,7 +101,7 @@ describe('nothing disappears without a word', () => {
       ['The boy ran as quickly as he could.', 'Kor kosto gerat, dum is gerre tarat.', []],
       ['This day the boy ran.', 'Kor dagm erus gerat.', []],
       ['The girls ran, one after another.', 'Tires gerant.', ['one', 'after', 'another']],
-      ['The boy looked good.', 'Kor lukat.', ['good']],
+      ['The boy looked good.', 'Kor bono lukat.', []],
       ['The boy was good, his house cold.', 'Kor bono riet, dom isp kalda.', []],
       ['The boy sat, singing and helping the girl.', 'Ankako ato tirm anskeno, kor.', ['sat']],
       ['The boy saw a man singing when the girl ran.', 'Kor manm ankakom puat, kand tir gerat.', []],
@@ -141,6 +141,26 @@ describe('nothing disappears without a word', () => {
       ["The boy is cold, isn't he?", 'Kor kaldo rit?', ['is', 'not', 'he']],
     ];
     for (const [s, text, missing] of list) expect.soft([s, ...says(s, L)]).toEqual([s, text, missing]);
+  });
+});
+
+describe('a describing word after other verbs', () => {
+  const verbs = (linking?: 'none') => madeUp((l) => {
+    const go = l.words.find((w) => w.lemma === 'gon')!, praise = l.words.find((w) => w.lemma === 'fin')!;
+    for (const [of, id, gloss] of [[go, 'luk', 'look'], [praise, 'pus', 'push'], [praise, 'pint', 'paint'], [go, 'son', 'sound']] as const) l.words.push({ ...structuredClone(of), id, lemma: id, meanings: [{ ...of.meanings[0], gloss }], ...(linking ? { linking } : {}) });
+  });
+  it('is said of the subject or the object', () => {
+    const list: [string, string, string[]][] = [
+      ['The boy looked good.', 'Kor bono lukat.', []], ['The girl who looked good sang.', 'Tir, werou bona lukat, kakat.', []],
+      ['The boy pushed the house cold.', 'Kor domm kaldam pusat.', []], ['The house was painted cold.', 'Dom kalda pintatur.', []], ['The house sounded cold.', 'Dom kalda sonat.', []],
+      // any other verb
+      ['The boy praised the king good.', 'Kor monm larat.', ['good']],
+    ];
+    for (const [s, text, missing] of list) expect.soft([s, ...says(s, verbs())]).toEqual([s, text, missing]);
+  });
+  it("the word's own setting wins", () => {
+    expect(says('The boy looked good.', verbs('none'))).toEqual(['Kor lukat.', ['good']]);
+    expect(says('The boy pushed the house cold.', verbs('none'))).toEqual(['Kor domm pusat.', ['cold']]);
   });
 });
 

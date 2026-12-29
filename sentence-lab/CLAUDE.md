@@ -26,7 +26,7 @@ and `context.ts` there. Nothing uses it yet but its own page and the score comma
 4. `best.ts`: with such signs, it parses again with that ruled out, up to three times, then tries a comma where the first clause may end. The reading with the least trouble stays.
 5. `choose.ts` builds the old way and the new way, reads both back, and keeps the old answer unless the new one is better. Where the new reader or builder stops with an error, the old one does that sentence, and a note says so.
 
-Whether a verb says something of its subject ("became old") is the word's own `linking` setting in Omnes Res, with defaults by meaning there. "Look", "go" and "sound" have none, so "good" in "The boy looked good" is listed. Don't add defaults here: that's the owner's choice.
+Whether a verb says something of its subject ("became old") is the word's own `linking` setting in Omnes Res, with defaults by meaning there. Only with a describing word, `linkOf` in `read.ts` adds the owner's choice: look, go, sound, feel and taste describe their subject ("looked good"), think, want, paint, push and hold their object ("pushed the door open"). For any other verb the describing word is listed. Don't add to these without asking.
 
 What a participle or "-ing" word has with it ("wanting to see the queen", "thinking that she ran", "being old") is its `under`, and is said beside it. Only "when", "because" and the like, at the end of the sentence, go after the whole clause (`beside`). What has no place there is listed (`hanging`).
 

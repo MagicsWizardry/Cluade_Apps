@@ -425,7 +425,8 @@ export function treeFromEnglish(lang: LanguageDoc, E: Clause[], english: string,
       if (p && be) { c.word = be.id; c.want = F.closest(be, { tense: 'present', aspect: 'simple', mood: 'imperative', voice: 'active', person: 2, plural: false }); c.kids.push(node('predicate', p.id)); used.push(verb.id); }
     }
     if (ec.predicate) { const p = predicate(ec.predicate, ec, 'predicate'); if (p) c.kids.push(p); }
-    if (ec.objectPredicate) { const p = predicate(ec.objectPredicate, ec, 'objectComplement'); if (p) c.kids.push(p); }
+    // ("was painted red": said of the subject, as "is red")
+    if (ec.objectPredicate) { const p = predicate(ec.objectPredicate, ec, want.voice === 'passive' && !ec.nouns.some((n) => n.rel === 'object') ? 'predicate' : 'objectComplement'); if (p) c.kids.push(p); }
 
     nouns(ec, c, verb, want.voice === 'passive');
     // what's said of a subject that isn't there still agrees with it

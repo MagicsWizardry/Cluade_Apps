@@ -29,6 +29,14 @@ export interface TreeReading {
 
 /** what a verb said as a participle or a noun has with it: "wanting to see the queen", "thinking that she ran", "being good" */
 export interface Under { infinitive?: EnglishInfinitive; clauses?: EnglishClauseReading[]; predicate?: EnglishClauseReading['predicate'] }
+/** Verbs that also say what somebody or something is, but only with a describing word: "looked good", "pushed the door open" (the owner's choice). */
+const LOOKS = /^(to )?(look|go|sound|feel|taste)$/i;
+const PUSHES = /^(to )?(think|want|paint|push|hold)$/i;
+/** the word's own setting first, then the defaults of Omnes Res, then these */
+const linkOf = (w: Word): 'subject' | 'object' | undefined => {
+  const means = (re: RegExp) => w.meanings.some((m) => re.test(m.gloss.trim()));
+  return linkingOf(w) ?? (w.linking ? undefined : means(LOOKS) ? 'subject' : means(PUSHES) ? 'object' : undefined);
+};
 /** all of it in words, for what can't be said */
 export function saidIn(u: Under): string[] {
   const of = (c: { nouns: EnglishNoun[]; predicate?: EnglishClauseReading['predicate']; infinitive?: EnglishInfinitive }): string[] => [...c.nouns.map((n) => n.text), ...(c.predicate ? [c.predicate.text] : []), ...(c.infinitive ? [c.infinitive.text, ...of(c.infinitive)] : [])];
@@ -550,6 +558,11 @@ export function readTree(lang: LanguageDoc, typed: string, english: English, lim
           if (k.low === 'more' && !lexOf(k).some((l) => l.kind === 'other') && some(k, 'adj')) { noun(c, c.nouns, k, k.i < v.i && !subjectOf(v) ? 'subject' : 'object', io); return; }
           // "ran home", where "home" is only a thing
           if (k.low === 'home' && !lexOf(k).some((l) => l.kind === 'other') && some(k, 'noun')) { noun(c, c.nouns, k, beMain ? 'at' : 'to', io); return; }
+          // "sounded sad", with "sad" taken for an adverb
+          if (k.tag === 'JJ' && k.i > v.i && w && !beMain && !c.predicate && !c.objectPredicate && some(k, 'adj') && !lexOf(k).some((l) => l.kind === 'other')) {
+            if (linkOf(w) === 'subject') { c.predicate = adjective(c, k); return; }
+            if (linkOf(w) === 'object' && c.verb?.features.voice === 'passive') { c.objectPredicate = adjective(c, k); return; }
+          }
           if (adverb(c, k)) return;
           // "The girl came first": she is the first
           if (/^(first|second|third|last|alone)$/.test(k.low) && some(k, 'adj') && k.i > v.i && !kids(k).length && !beMain && subjectOf(v) && c.verb?.features.voice !== 'passive' && !c.predicate && !kid(v, 'dobj', 'acomp', 'attr', 'oprd')) { c.predicate = adjective(c, k); firstOf = true; return; }
@@ -887,7 +900,7 @@ export function readTree(lang: LanguageDoc, typed: string, english: English, lim
       // come out as "the good boy looked"
       if (!beMain && c.verb && w && !isCopula(w)) {
         const passive = c.verb.features.voice === 'passive';
-        const link = linkingOf(w);
+        const link = linkOf(w);
         // ("kept silent": with nobody it was done to)
         const ofSubject = link === 'subject' || (link === 'object' && !passive && !c.nouns.some((n) => n.rel === 'object'));
         if (c.predicate?.kind === 'adj' && !ofSubject && !firstOf && !says(LEFT_TIRED) && !(passive && link === 'object')) { c.unknown.push(c.predicate.text); c.predicate = undefined; }
