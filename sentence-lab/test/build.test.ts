@@ -1,0 +1,99 @@
+import { describe, expect, it } from 'vitest';
+import { buildClauseOld, type ClauseSpec, type LanguageDoc } from '../src/engine';
+import { BUILT_OLD, buildNew, buildWith, FELL_BACK, right, buildBoth } from '../src/english/choose';
+import { englishFrom } from '../src/english/load-node';
+import type { English } from '../src/english/model';
+import { grammarOf } from '../src/grammar/rules';
+import { buildClause } from '../src/grammar/from-spec';
+import { madeUp } from './lang';
+
+const english = englishFrom(new URL('../model', import.meta.url).pathname);
+const T = madeUp();
+const says = (s: string, l: LanguageDoc = T) => { const b = buildWith({ reader: 'new', builder: 'new' }, l, s, english); return [b.text, b.missing]; };
+const withSettings = (change: (s: NonNullable<LanguageDoc['grammar']['syntax']>) => void) => madeUp((l) => change(l.grammar.syntax!));
+
+describe('the rules, made from the settings', () => {
+  it('has one for each thing a word can be to another, with its form and side', () => {
+    const g = grammarOf(T);
+    expect(g.rule('object')!.mark).toEqual(T.grammar.syntax!.roleMarking.object);
+    expect([g.rule('describes')!.agrees, g.rule('describes')!.side]).toEqual([true, T.grammar.syntax!.adjective]);
+    expect(g.placeWord('under')?.by?.word ?? g.placeWord('to')?.by?.word).toBeTruthy();
+  });
+  it('is made anew when the settings change', () => {
+    const L = madeUp();
+    expect(says('The boy sees the girl.', L)[0]).toBe('Kor tirm put.');
+    L.grammar.syntax!.wordOrder = 'VSO';
+    expect(says('The boy sees the girl.', L)[0]).toBe('Put kor tirm.');
+  });
+});
+
+describe('buildClause: the same input and answer as the old one', () => {
+  const id = (lemma: string, l = T) => l.words.find((w) => w.lemma === lemma)!.id;
+  const good = T.words.find((w) => w.meanings.some((m) => m.gloss === 'good'))!.id;
+  const specs: ClauseSpec[] = [
+    { verb: { wordId: id('pu') }, subject: { wordId: id('kor') }, object: { wordId: id('mon'), modifiers: [{ wordId: good }] } },
+    { verb: { wordId: id('pu') }, subject: { wordId: id('kor'), and: [{ wordId: id('mon') }] }, object: { wordId: id('dom'), possessor: { wordId: id('mon') } }, negative: true },
+    { verb: { wordId: id('ger') }, subject: { wordId: id('mon'), beside: { wordId: id('kor') } }, adverbs: [{ wordId: id('kosto') }], mood: 'question' },
+    { verb: { wordId: id('pu') }, subject: { wordId: id('mon') }, object: { wordId: id('dom') }, mood: 'command' },
+  ];
+  for (const order of ['SOV', 'SVO', 'VSO', 'OVS'] as const) it(order, () => {
+    for (const s of specs) {
+      const old = buildClauseOld(T, { ...s, order });
+      // (the old one leaves a comma before the end mark: "kor,?")
+      expect(buildClause(T, { ...s, order })).toEqual({ ...old, text: old.text.replace(/,([.!?])$/, '$1') });
+    }
+  });
+});
+
+describe('what the old builder left out', () => {
+  it('a phrase beside a clause with a verb', () => expect(says('The boy ran, and a king.')[0]).toMatch(/^Kor .*mon/));
+  it('who is called, wherever it is', () => expect(says('And you, boy, run!')).toEqual(['Ato es, kor, ger!', []]));
+  it('whose, for a noun beside another', () => expect(says('The good king, his father, ran.')).toEqual(['Mon bono, pater isp, gerat.', []]));
+  it('an absolute phrase that comes last, and who did it', () => expect(says('The boy ran after the city had been taken by the king.')).toEqual(['Tolare mone kapandae, kor gerat.', []]));
+  it('what is said of a subject named before agrees with it', () => expect(says('The girl ran and is good.')[0]).toBe('Tir gerat, ato bona rit.'));
+  it('a verb left out after "but"', () => expect(says('The boy runs and the girl must not.')).toEqual(['Kor gert, ato tir le.', ['must']]));
+});
+
+describe('places', () => {
+  it('a relative clause is part of its noun, whatever the word order', () => {
+    expect(says('The boy sees the king the girl loves and runs.')[0]).toBe('Kor monm, werus tir mort ato gert, put.');
+    expect(says('He who sings is good.', withSettings((s) => { s.wordOrder = 'VSO'; }))[0]).toBe('Rit bono, wero kakt.');
+  });
+  it('a clause for a subject stands before the verb where that comes second', () => expect(says('He who sings is good.', withSettings((s) => { s.verbSecond = true; }))[0]).toBe('Wero kakt, rit bono.'));
+  it('a small word goes with its question word', () => expect(says('To whom did the boy give the sword?', withSettings((s) => { s.wordOrder = 'SVO'; s.adposition = 'pre'; }))[0]).toMatch(/^Stu openus /));
+  it('one word joins a whole list', () => expect(says('Neither the boy, the mother nor the father runs.')[0]).toBe('Leste kor leste mater leste pater gert.'));
+});
+
+describe('nothing disappears without a word', () => {
+  it('what has no word is listed', () => {
+    expect(says('As he ran, he sang.', madeUp((l) => { l.words = l.words.filter((w) => w.lemma !== 'dum' && w.lemma !== 'kand' && w.lemma !== 'whil'); }))[1]).toContain('as');
+    // (and what is only asked isn't told as if it were so)
+    expect(says('The boy knows why the girl ran.', madeUp((l) => { l.words = l.words.filter((w) => !w.meanings.some((m) => /know/.test(m.gloss))); }))).toEqual(['', ['knows']]);
+  });
+  it('the reading faults of the first count', () => {
+    const list: [string, string, string[]][] = [
+      ['The boy looked good.', 'Kor lookat.', ['good']], ['Thank you two.', 'Esn thks.', ['two']], ['As soon as the boy ran, the girl sang.', 'Kand kor gerat, tir kakat.', ['as soon as']],
+      ['Singing, the boy ran.', 'Ankako, kor gerat.', []], ['Never has the boy run.', 'Kor saep gert.', ['has']], ['The boy is good and sings.', 'Kor bono rit, ato kakt.', []],
+      ['The girl would run to the house and sing.', 'Tir domm stu gerabit, ato kakabit.', []], ['The king, said the boy, comes.', 'Mon tort, kor dikat.', []], ['For the king is good.', 'Mon bono rit.', ['for']],
+    ];
+    const L = madeUp((l) => { const v = l.words.find((w) => w.lemma === 'gon')!; const look = structuredClone(v), thank = structuredClone(l.words.find((w) => w.lemma === 'fin')!); l.words.push({ ...look, id: 'look', lemma: 'look', meanings: [{ ...look.meanings[0], gloss: 'look' }] }, { ...thank, id: 'thk', lemma: 'thk', meanings: [{ ...thank.meanings[0], gloss: 'thank' }] }); });
+    for (const [s, text, missing] of list) expect([s, ...says(s, L)]).toEqual([s, text, missing]);
+  });
+});
+
+describe('when something stops', () => {
+  it('the old reader takes over, and a note says so', () => {
+    const b = buildNew(madeUp(), 'The boy sees the girl.', undefined as unknown as English);
+    expect([b.text, b.notes]).toEqual(['Kor tirm put.', [FELL_BACK]]);
+  });
+  it('and so does the old builder', () => {
+    const L = madeUp();
+    // (settings only the new one asks for a second time)
+    let n = 0;
+    const real = L.grammar.syntax!;
+    Object.defineProperty(L.grammar, 'syntax', { get: () => { if (new Error().stack!.includes('grammarOf') && ++n) throw new Error('stopped'); return real; }, enumerable: true });
+    const b = buildWith({ reader: 'old', builder: 'new' }, L, 'The boy sees the girl.', english);
+    expect([b.text, b.notes]).toEqual(['Kor tirm put.', [BUILT_OLD]]);
+  });
+  it('a right old answer stays', () => { const b = buildBoth(T, madeUp(), 'The girl ran and is good.', english, undefined, true); expect([right(b.old), b.pick]).toEqual([true, 'old']); });
+});

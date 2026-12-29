@@ -1,4 +1,4 @@
-// The old engine's own tests, with the new reader in it: LAB_MODE=both (the default) or new.
+// The old engine's own tests, with the new reader and builder in it: LAB_MODE=both (the default), new, reader or builder.
 //   npm ci --prefix ../omnes-res && npm run test:old
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';

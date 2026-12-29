@@ -30,7 +30,7 @@ jobs:
       - run: npm run build
         working-directory: sentence-lab
 
-  # The old engine's own tests, with the new reader in it: beside the old one, and alone
+  # The old engine's own tests, with the new reader and builder in it: beside the old way, and alone
   old:
     runs-on: ubuntu-latest
     strategy:

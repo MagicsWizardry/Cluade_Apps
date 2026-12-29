@@ -1,25 +1,28 @@
 /**
  * Gives the old engine a switch for its English reader, while it is being loaded. No file of omnes-res/ is changed.
  *
- * `readEnglish` is called inside translate.ts, and `englishToConlang` by context.ts, where nothing outside can reach.
- * So both are renamed on their way in, and new ones of the same name ask `englishReader` first. What the old reader calls
- * itself stays with the old reader.
+ * `readEnglish` and `englishToConlangPlain` (one sentence, without its quotation marks) are called inside translate.ts, and
+ * `englishToConlang` by context.ts, where nothing outside can reach. So all three are renamed on their way in, and new ones
+ * of the same name ask `englishReader` first. What the old reader calls itself stays with the old reader.
  *
  * If translate.ts changes so much that this no longer fits, loading stops with an error that says so.
  */
 const READ = 'export function readEnglish(';
 const BUILD = 'export function englishToConlang(';
-const INSIDE = ['function lexicon(', 'function featuresFromEnglish(', 'const LEFT_TIRED = '];
+const PLAIN = 'function englishToConlangPlain(lang: LanguageDoc, english: string, opts: BuildOptions): {';
+const INSIDE = ['function lexicon(', 'function featuresFromEnglish(', 'const LEFT_TIRED = ', 'function fillLeftOut(', 'function gapNotesFor(', 'function nounNumber(', 'const AUX = ', 'const PREPS = ', 'const PRON: '];
 
 export function hookReader(code) {
-  const lost = [...[READ, BUILD].filter((x) => code.split(x).length !== 2), ...INSIDE.filter((x) => !code.includes(`\n${x}`))];
+  const lost = [...[READ, BUILD, PLAIN].filter((x) => code.split(x).length !== 2), ...INSIDE.filter((x) => !code.includes(`\n${x}`))];
   if (lost.length) throw new Error(`sentence-lab: omnes-res/src/engine/translate.ts no longer has “${lost.join('”, “')}”. See sentence-lab/tools/hook.mjs.`);
-  return `${code.replace(READ, 'function readEnglishOld(').replace(BUILD, 'function englishToConlangOld(')}
-export { lexicon as englishLexicon, featuresFromEnglish, LEFT_TIRED };
+  return `${code.replace(READ, 'function readEnglishOld(').replace(BUILD, 'function englishToConlangOld(').replace(PLAIN, PLAIN.replace('Plain', 'PlainOld'))}
+export { lexicon as englishLexicon, featuresFromEnglish, LEFT_TIRED, fillLeftOut, gapNotesFor, nounNumber, AUX, PREPS, PRON, englishToConlangPlainOld };
 type Built = ReturnType<typeof englishToConlangOld>;
+type Plain = ReturnType<typeof englishToConlangPlainOld>;
 export const englishReader: {
   read?: (lang: LanguageDoc, english: string) => EnglishClauseReading[] | undefined;
   build?: (lang: LanguageDoc, english: string, before?: string) => Built;
+  say?: (lang: LanguageDoc, english: string, opts: BuildOptions) => Plain | undefined;
   busy: boolean;
 } = { busy: false };
 export function readEnglish(lang: LanguageDoc, typed: string, afterVerb = false, inRelative = false): EnglishClauseReading[] {
@@ -31,6 +34,9 @@ export function readEnglish(lang: LanguageDoc, typed: string, afterVerb = false,
   englishReader.read = undefined;
   try { return readEnglishOld(lang, typed, afterVerb, inRelative); } finally { englishReader.read = was; }
 }
+function englishToConlangPlain(lang: LanguageDoc, english: string, opts: BuildOptions): Plain {
+  return englishReader.say?.(lang, english, opts) ?? englishToConlangPlainOld(lang, english, opts);
+}
 export function englishToConlang(lang: LanguageDoc, typed: string, before?: string): Built {
   if (!englishReader.build || englishReader.busy) return englishToConlangOld(lang, typed, before);
   englishReader.busy = true;
@@ -39,13 +45,27 @@ export function englishToConlang(lang: LanguageDoc, typed: string, before?: stri
 `;
 }
 
-const TRANSLATE = /omnes-res[\\/]src[\\/]engine[\\/]translate\.ts$/;
+const CLAUSE = 'export function buildClause(';
+
+/** The same for `buildClause` in syntax.ts: `clauseBuilder.build` stands in for it. */
+export function hookClause(code) {
+  if (code.split(CLAUSE).length !== 2) throw new Error(`sentence-lab: omnes-res/src/engine/syntax.ts no longer has “${CLAUSE}”. See sentence-lab/tools/hook.mjs.`);
+  return `${code.replace(CLAUSE, 'export function buildClauseOld(')}
+export const clauseBuilder: { build?: typeof buildClauseOld } = {};
+export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
+  return (clauseBuilder.build ?? buildClauseOld)(lang, spec);
+}
+`;
+}
+
+const TRANSLATE = /omnes-res[\\/]src[\\/]engine[\\/](translate|syntax)\.ts$/;
+const hook = (path, code) => (/translate\.ts$/.test(path) ? hookReader : hookClause)(code);
 
 /** for Vite and Vitest */
-export const vitePlugin = () => ({ name: 'english-reader-switch', enforce: 'pre', transform: (code, id) => (TRANSLATE.test(id.split('?')[0]) ? { code: hookReader(code), map: null } : undefined) });
+export const vitePlugin = () => ({ name: 'english-reader-switch', enforce: 'pre', transform: (code, id) => (TRANSLATE.test(id.split('?')[0]) ? { code: hook(id.split('?')[0], code), map: null } : undefined) });
 
 /** for esbuild */
 export const esbuildPlugin = (readFile) => ({
   name: 'english-reader-switch',
-  setup: (b) => b.onLoad({ filter: TRANSLATE }, async (a) => ({ contents: hookReader(await readFile(a.path, 'utf8')), loader: 'ts' })),
+  setup: (b) => b.onLoad({ filter: TRANSLATE }, async (a) => ({ contents: hook(a.path, await readFile(a.path, 'utf8')), loader: 'ts' })),
 });

@@ -1,7 +1,8 @@
 /**
- * English → the language, with both readers. In stage 1 the old answer stays unless the new one is better.
+ * English → the language, the old way and the new one. The old answer stays unless the new one is better.
  */
-import { englishToConlang, withReader, type EnglishDifferences, type LanguageDoc } from '../engine';
+import { englishToConlang, withReader, withSayer, type EnglishDifferences, type LanguageDoc } from '../engine';
+import { buildPlain } from '../grammar/build';
 import { readBest } from './best';
 import type { English } from './model';
 import { compareRoles, parseEnglish, rolesOf, sayRole, type RoleDifferences } from './roles';
@@ -17,24 +18,32 @@ export interface Judged {
 }
 export interface Both { old: Judged; new?: Judged; pick: 'old' | 'new' }
 
-/** What went wrong inside the new reader, by answer: for these the old one read the English. */
+/** Which reader and which builder: the old ones are 1.22.0's. */
+export interface Way { reader: 'old' | 'new'; builder: 'old' | 'new' }
+export const NEW: Way = { reader: 'new', builder: 'new' };
+
+/** What went wrong inside the new reader or builder, by answer: there the old one did it. */
 const failures = new WeakMap<Built, string>();
 export const failed = (b: Built): string | undefined => failures.get(b);
 export const FELL_BACK = 'The new reader stopped on this sentence, so the old one read it.';
+export const BUILT_OLD = 'The new builder stopped on this sentence, so the old one built it.';
 
-/** The old engine, with the new reader in place of the old one. If that one fails, the old one reads it, and a note says so. */
-export function buildNew(lang: LanguageDoc, typed: string, english: English, before?: string): Built {
+/** `englishToConlang` with this reader and builder. Where a new one fails, the old one does it, and a note says so. */
+export function buildWith(way: Way, lang: LanguageDoc, typed: string, english: English, before?: string): Built {
   let error: string | undefined;
-  const run = (read: boolean) => withReader(read ? (l, s) => {
-    try { return readBest(l, s, english).clauses; } catch (e) { error ??= (e as Error).stack ?? String(e); return undefined; }
-  } : undefined, () => englishToConlang(lang, typed, before));
+  const notes = new Set<string>();
+  const caught = (e: unknown, note: string) => { error ??= (e as Error).stack ?? String(e); notes.add(note); return undefined; };
+  const run = (w: Way) => withReader(w.reader === 'new' ? (l, s) => { try { return readBest(l, s, english).clauses; } catch (e) { return caught(e, FELL_BACK); } } : undefined,
+    () => withSayer(w.builder === 'new' ? (l, s, o) => { try { return buildPlain(l, s, o); } catch (e) { return caught(e, BUILT_OLD); } } : undefined,
+      () => englishToConlang(lang, typed, before)));
   let built: Built;
-  // (what it made can also be something the old builder can't take)
-  try { built = run(true); } catch (e) { error = (e as Error).stack ?? String(e); built = run(false); }
-  if (error) { built = { ...built, notes: [...(built.notes ?? []), FELL_BACK] }; failures.set(built, error); }
+  // (what the new reader made can also be something the old builder can't take)
+  try { built = run(way); } catch (e) { caught(e, FELL_BACK); built = run({ ...way, reader: 'old' }); }
+  if (error) { built = { ...built, notes: [...(built.notes ?? []), ...notes] }; failures.set(built, error); }
   return built;
 }
-export const buildOld = (lang: LanguageDoc, typed: string, before?: string): Built => withReader(undefined, () => englishToConlang(lang, typed, before));
+export const buildNew = (lang: LanguageDoc, typed: string, english: English, before?: string): Built => buildWith(NEW, lang, typed, english, before);
+export const buildOld = (lang: LanguageDoc, typed: string, before?: string): Built => withReader(undefined, () => withSayer(undefined, () => englishToConlang(lang, typed, before)));
 
 const count = (d?: EnglishDifferences) => (d ? d.lost.length + d.changed.length + d.added.length : 0);
 

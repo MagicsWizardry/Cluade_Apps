@@ -4,8 +4,8 @@ Reads and builds sentences beside Omnes Res (`../omnes-res`), and is meant to ta
 and `context.ts` there. Nothing uses it yet but its own page and the score command.
 
 **Stages.** The owner approves each before it starts, and wants a report after it.
-1. An English reader on a parsed tree, its result passed to the old builder. *Built; waiting for the owner's scores.*
-2. One set of grammar rules, used for reading and for building. In three parts: building, reading, saying it in English.
+1. An English reader on a parsed tree, its result passed to the old builder. *Built and counted.*
+2. One set of grammar rules, used for reading and for building. In three parts, each with its own report: building (*built; waiting for the owner's scores*), reading, saying it in English.
 3. The switch in Omnes Res, with a setting to go back.
 
 ## Rules
@@ -24,11 +24,22 @@ and `context.ts` there. Nothing uses it yet but its own page and the score comma
 2. `mend.ts` puts right the slips the parser makes again and again, in the tree.
 3. `read.ts` goes over the tree with the dictionary, and makes the `EnglishClauseReading[]` the old builder takes. It also collects signs that the tree is wrong: `left` (known words nothing was made of) and `odd` (a verb with an object it can't take, a word that isn't the kind it was taken for, two subjects).
 4. `best.ts`: with such signs, it parses again with that ruled out, up to three times, then tries a comma where the first clause may end. The reading with the least trouble stays.
-5. `choose.ts` builds with both readers, reads both back, and keeps the old answer unless the new one is better.
+5. `choose.ts` builds the old way and the new way, reads both back, and keeps the old answer unless the new one is better. Where the new reader or builder stops with an error, the old one does that sentence, and a note says so.
 
 A wrong reading: first see whether the tree is wrong (→ `mend.ts`, only for something that holds for any language) or what was made of it (→ `read.ts`).
 
-**The switch.** `translate.ts` has no way in for another reader, so `tools/hook.mjs` renames two functions while the file is *loaded*. If the file changes so that this no longer fits, loading stops with an error that names what's missing.
+## How the language is built
+
+1. `src/grammar/rules.ts` makes one list of rules from the language's settings: what a word can be to another, the form it then has, the small word that goes with it, the side it stands on. Nothing about building is decided anywhere else from the settings, except which verb form says what (`forms.ts`). Reading (the next part) is to use the same list, looked up by the form found.
+2. `from-english.ts` turns a reading (from either reader) into a tree (`tree.ts`). A node holds what is meant (`want`: plural, past) and what it is to its head (`rel`); the values it gets from its place are the rule's. Every part of the reading becomes a node or goes to `lose(…)`. Keep it so: no `return` that does neither.
+3. `say.ts` says the tree: forms, agreement, order. A relative clause is part of its noun's words (`aside`), so it can't end up beside another noun.
+4. `account.ts` goes over the English once more and lists words that nothing used: those the reader passed over.
+5. `build.ts` puts it together; it stands in for `englishToConlangPlain` (one sentence, without quotation marks). Quotation marks, colons and reading back are still the old engine's.
+
+`from-spec.ts` is `buildClause` with the same input and answer as the old one. With the new builder, all 868 of the old
+engine's tests give the same text as before.
+
+**The switch.** `translate.ts` and `syntax.ts` have no way in for another reader or builder, so `tools/hook.mjs` renames four functions while the files are *loaded*. If a file changes so that this no longer fits, loading stops with an error that names what's missing.
 
 **Two counts.** `whole`: `compareEnglish` finds no difference. `right`: whole, and who does what is the same (`roles.ts`). `right` parses both English sentences with this same parser, so it can't see a mistake the parser makes in both. The old engine's tests are the check that doesn't depend on it.
 
@@ -40,11 +51,12 @@ A wrong reading: first see whether the tree is wrong (→ `mend.ts`, only for so
     npm run dev          the page: old and new side by side
     npm test             own tests
     npm run build        typecheck, the page (dist/page), the score command (dist/score.mjs)
-    npm run test:old     the old engine's tests with the new reader in it (first: npm ci --prefix ../omnes-res)
-                         LAB_MODE=both (default) or new
+    npm run test:old     the old engine's tests with the new parts in it (first: npm ci --prefix ../omnes-res)
+                         LAB_MODE=both (default), new, reader or builder
     node dist/score.mjs <language file> <sentences> --out r.json [--language name] [--passage] [--part 1/4]
 
-`LAB_MODE=both` must pass every test. `new` passes them all at the end of stage 1; keep it there, since that shows a fault
-which the old answer would hide.
+The modes, everywhere: `old` is 1.22.0; `reader` has only the new reader, `builder` only the new builder; `new` has both of
+them; `both` is the old answer unless the one of `new` is better, and is what this is meant to be used as. `LAB_MODE=both` must
+pass every test. So does `new`; keep it there, since that shows a fault which the old answer would hide.
 
 Decided against for now: Link Grammar as a second parser. Most sentences still wrong are read without a sign of trouble, and get lost in building or in reading back.

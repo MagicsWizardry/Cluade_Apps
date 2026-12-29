@@ -15,6 +15,6 @@ it('the score command: a language file and sentences in, counts out', { timeout:
     execFileSync('node', ['tools/build-score.mjs'], { cwd: root });
     execFileSync('node', ['dist/score.mjs', join(dir, 'l.json'), join(dir, 's.txt'), '--out', join(dir, 'o.json')], { cwd: root });
     const r = JSON.parse(readFileSync(join(dir, 'o.json'), 'utf8'));
-    expect([r.totals.sentences, r.totals.old.whole, r.totals.new.whole, r.totals.both.whole, r.totals.both.right]).toEqual([2, 1, 2, 2, 2]);
+    expect([r.totals.sentences, r.totals.old.whole, r.totals.new.whole, r.totals.both.whole, r.totals.both.right, r.totals.reader.whole, r.totals.builder.whole]).toEqual([2, 1, 2, 2, 2, 2, 1]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
