@@ -137,8 +137,12 @@ describe('nothing disappears without a word', () => {
       // no place: listed
       ['The boy whom the girl said she loved ran.', 'Kor, werus as morat, gerat.', ['the', 'girl', 'said']],
       ['The boy spoke as though he were the king.', 'Kor lokatur, sid is mon riabit.', ['as though']],
-      ['The boy ran, not without the king.', 'Kor gerat.', ['the', 'not', 'without', 'king']],
-      ["The boy is cold, isn't he?", 'Kor kaldo rit?', ['is', 'not', 'he']],
+      ['The boy ran, not without the king.', 'Kor gerat.', ['without the king', 'not']],
+      ["The boy is cold, isn't he?", 'Kor kaldo rit, is rit le?', []],
+      ['The boy sang, not for the king but for the girl.', 'Kor le mond fer tird kakat.', []],
+      ['The boy sang, not to the king but to the girl.', 'Kor le mond fer tird kakat.', []],
+      ['The girl was not seen, not by the king.', 'Tir puatur le, mone puatur le.', []],
+      ['The boy saw a man as good as the house of the king.', 'Kor manm bonom dom monp dum puat.', []],
     ];
     for (const [s, text, missing] of list) expect.soft([s, ...says(s, L)]).toEqual([s, text, missing]);
   });

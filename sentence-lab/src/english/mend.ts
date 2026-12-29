@@ -186,19 +186,6 @@ export function mend(T: Node[], ask: Ask, question: boolean): void {
     if (/^(do|does|did)$/.test(t.low) && t.dep === 'conj' && /^(nor|neither|so)$/.test(T[t.i - 1]?.low ?? '') && !subject(t)) { const o = kid(t, /^dobj$/); if (o && kids(t).every((k) => k === o || k.i < t.i || punct(k))) o.dep = 'nsubj'; }
     // "pushed the door open"
     if (t.tag === 'JJ' && !/^(much|enough)$/.test(t.low) && /^(advmod|advcl|ccomp|xcomp)$/.test(t.dep) && isVerb(T[t.head]) && !kids(t).some((k) => /^(mark|nsubj|aux)/.test(k.dep))) { const o = kid(T[t.head], /^dobj$/); if (o && right(o) === left(t) - 1) t.dep = 'oprd'; }
-    // "This is a house, is it?"
-    if (question && t.i >= 3 && /^(i|you|he|she|it|we|they)$/.test(t.low) && T.slice(t.i + 1).every((x) => punct(x) || x.low === 'not')) {
-      let a = t.i - 1;
-      if (/^(not|n't)$/.test(T[a].low)) a--;
-      const h = T[a];
-      const v = kid(h, /^ccomp$/) ?? T[h.head];
-      if (h.tag !== 'VB' && /^(is|are|am|was|were|do|does|did|has|have|had|can|could|will|would|shall|should|must)$/.test(h.low) && COMMA.test(T[a - 1]?.text ?? '') && v !== h && v.i < a && (isVerb(v) || BE.test(v.low)) && subject(v) && subject(v)!.i < v.i) {
-        if (h.head === h.i || v.head === h.i) { const { head, dep } = h; if (head === h.i) makeRoot(v, h); else { v.head = head; v.dep = dep; } }
-        for (const k of kids(h)) if (k !== v && k.i < a) k.head = v.i;
-        h.head = v.i; h.dep = 'listed';
-        for (let i = a + 1; i < T.length && !punct(T[i]); i++) { T[i].head = h.i; T[i].dep = 'dep'; }
-      }
-    }
     // "He was old, not good", with "old" hung on "good"
     if (t.low === 'not' && COMMA.test(T[t.i - 1]?.text ?? '') && t.i >= 2) {
       const g = T[t.head], o = T[t.i - 2];
@@ -218,7 +205,9 @@ export function mend(T: Node[], ask: Ask, question: boolean): void {
         if (isVerb(h) && h !== x) {
           const before = T[t.i - 2];
           let role = 'none';
-          if (x.low === 'without' || inside.some((y) => y.low === 'but') || kids(h).some((k) => k.low === 'to' && k.dep === 'aux')) role = 'none';
+          if (kids(h).some((k) => k.low === 'to' && k.dep === 'aux')) role = 'none';
+          // "not for the king but for the girl": the two of them, as in "not the king but the girl"
+          else if (inside.some((y) => y.low === 'but')) role = /^(IN|TO)$/.test(x.tag) ? 'pair' : 'none';
           else if (/^(IN|TO)$/.test(x.tag)) role = beside === h || (beside.dep === 'prep' && beside.head === h.i) || kids(h).some((k) => k.dep === 'prep' && k.i < t.i && k.low === x.low) ? 'prep' : 'none';
           else {
             // (beside whichever ends just before it)

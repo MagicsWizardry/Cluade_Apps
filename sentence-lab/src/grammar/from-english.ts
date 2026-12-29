@@ -8,7 +8,7 @@ import {
   posCategories, primaryGloss, spell, takesQuestion, unrealForms, usableFirst, verbFeatures,
   type EnglishClauseReading as Clause, type EnglishInfinitive, type EnglishNoun, type EnglishParticipial, type ID, type LanguageDoc, type VerbFeatures, type Word,
 } from '../engine';
-import { saidIn, type Contrast, type Paired, type Under, type WithUnder } from '../english/read';
+import { saidIn, type Contrast, type Paired, type PlacePair, type Under, type WithUnder } from '../english/read';
 import { formsOf, has, type Features } from './forms';
 import { grammarOf, type Grammar, type Rule } from './rules';
 import { kid, node, walk, type Bundle, type JoinAs, type Node, type Rel } from './tree';
@@ -449,6 +449,8 @@ export function treeFromEnglish(lang: LanguageDoc, E: Clause[], english: string,
       say.agrees = node('subject', s.word, s.want);
       if (s.kids.length) s.word = undefined; else { unsaid.add(s); c.kids.splice(c.kids.indexOf(s), 1); }
     }
+    // ("…, not without fear", with no word for "without": "he ran, he did not run" would be told of something else)
+    if ((ec as Contrast).contrast && !c.kids.some((k) => k.rel !== 'subject') && (shared || !kid(c, 'subject'))) { lose('not'); return undefined; }
     // the verb said once for both: "the boy runs to the house, the girl to the river"
     if (ec.leftOut && !opts.full && (syn.copulaDrop ?? 'never') === 'never' && (!say.negative || ec.onlyHelper)) { say.silent = ec.leftOut === 'verb' ? 'all' : 'helper'; if (c.word) used.push(c.word); }
     return c;
@@ -552,7 +554,7 @@ export function treeFromEnglish(lang: LanguageDoc, E: Clause[], english: string,
       listOf.set(n, p);
       const put = (rel: Rel, more: Partial<Node> = {}) => { c.kids.push(Object.assign(p, { rel, ...more })); };
       const role = roleOf.get(n) ?? ({ subjectComplement: 'predicate', objectComplement: 'objectComplement', indirect: 'indirect' } as Record<string, Rel>)[n.rel];
-      if (role) { if (n.rel === 'to' && n.placeJoin) return place(n, p, c, { rel: 'oblique', to: 'any', mark: marking.indirect }); return put(role); }
+      if (role) { if (n.rel === 'to' && (n.placeJoin || (n as PlacePair).notHere)) return place(n, p, c, { rel: 'oblique', to: 'any', mark: marking.indirect }); return put(role); }
       if (n === howMuch) return put('oblique', { mark: marking.object ?? {} });
       if (n.rel === 'subject') { const other = kid(c, 'subject'); if (other) Object.assign(other, { rel: 'called', mark: marking.subject ?? {} }); return put('subject'); }
       if (n.rel === 'object') return put('object');
@@ -568,7 +570,7 @@ export function treeFromEnglish(lang: LanguageDoc, E: Clause[], english: string,
         if (r.by) return put('place', { by: r.by });
         return put('agent');
       }
-      if (n.ofAdj && owners && !g.placeWord('of')) return put('oblique', { mark: marking.possessor });
+      if (n.ofAdj && owners && !g.placeWord('of')) return place(n, p, c, { rel: 'oblique', to: 'any', mark: marking.possessor });
       const r = where(n);
       if (r) place(n, p, c, r); else lose(n.text);
     });
@@ -596,6 +598,7 @@ export function treeFromEnglish(lang: LanguageDoc, E: Clause[], english: string,
   /** a place, after the one before it and "and" when they're joined */
   function place(n: EnglishNoun, p: Node, c: Node, r: Rule): void {
     at(p, r);
+    if ((n as PlacePair).notHere) { p.opens = g.opener('but', 'not')?.id; if (!p.opens) lose('not'); }
     const j = n.placeJoin ? joinOr(n.placeJoin) : undefined;
     if (j) {
       p.join = j.id;

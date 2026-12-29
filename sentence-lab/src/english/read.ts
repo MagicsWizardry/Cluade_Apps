@@ -42,6 +42,8 @@ export function saidIn(u: Under): string[] {
   const of = (c: { nouns: EnglishNoun[]; predicate?: EnglishClauseReading['predicate']; infinitive?: EnglishInfinitive }): string[] => [...c.nouns.map((n) => n.text), ...(c.predicate ? [c.predicate.text] : []), ...(c.infinitive ? [c.infinitive.text, ...of(c.infinitive)] : [])];
   return [...of({ nouns: [], predicate: u.predicate, infinitive: u.infinitive }), ...(u.clauses ?? []).flatMap((c) => [...(c.joiner && c.joiner !== 'that' ? [c.joiner] : []), ...of(c), ...(c.verb ? [c.verb.text] : []), ...c.unknown])];
 }
+/** the first place of "not for the king but for the girl" */
+export type PlacePair = EnglishNoun & { notHere?: boolean };
 export type WithUnder = { under?: Under };
 /** "a horse, not a house": what isn't so, said with the verb of the clause before */
 export type Contrast = EnglishClauseReading & { contrast?: boolean };
@@ -671,7 +673,15 @@ export function readTree(lang: LanguageDoc, typed: string, english: English, lim
       const as = k.role ?? 'object';
       not.dep = 'skipped';
       use(not.i);
-      if (!c.verb || c.verb.negative || as === 'none') { c.unknown.push('not'); listAll(c, k); return; }
+      if (as === 'pair') {
+        const n0 = c.nouns.length;
+        place(c, c.nouns, k, io);
+        const [n, second] = c.nouns.slice(n0).filter((x) => x === c.nouns[n0] || x.placeJoin || x.joined);
+        if (k.low === 'of' && beMain && c.predicate?.kind === 'adj') for (const x of c.nouns.slice(n0)) if (x === n || x.placeJoin) x.ofAdj = true;
+        if (!n || !second) c.unknown.push('not'); else if (second.joined) n.pairOpen = 'not'; else (n as PlacePair).notHere = true;
+        return;
+      }
+      if (!c.verb || as === 'none') { c.unknown.push('not'); listAll(c, k); return; }
       const h: Contrast = { nouns: [], unknown: [], contrast: true, verb: { ...c.verb, features: { ...c.verb.features }, negative: true } };
       if (as === 'prep') place(h, h.nouns, k, io);
       else if (beMain && as === 'object') {
@@ -1361,7 +1371,7 @@ export function readTree(lang: LanguageDoc, typed: string, english: English, lim
         if (used.has(x.i) || isPunct(x)) continue;
         if (x.dep === 'conj' || x.dep === 'amod') { const cc = ccFor(k, x); if (cc) use(cc.i); if (x.low !== 'more') describe(x, (/^(and|or|but)$/.test(cc?.low ?? '') ? cc!.low : 'and') as 'and'); }
         else if (x.low === 'no' && D.no) { mods.push(D.no.id); use(x.i); }
-        else if (x.low === 'as' && kids(t).concat(kids(k)).some((y) => y.low === 'as' && y.i > k.i)) use(x.i);
+        else if (x.low === 'as' && x.i < k.i && kids(t).concat(kids(k)).some((y) => y.low === 'as' && y.i > k.i)) use(x.i);
         else if (/^(advmod|npadvmod|neg)$/.test(x.dep)) { if (!adverb(c, x)) lost(c, x); }
         else if (x.dep === 'prep') after.push(x);
       }
