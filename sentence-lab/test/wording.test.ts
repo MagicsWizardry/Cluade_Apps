@@ -67,3 +67,22 @@ describe('one word for "like" and "as"', () => {
     expect(issues(having(['as'], ['like']), 'Kor man bono quas kakt.', 'The boy sings like a good man.')).toHaveLength(1);
   });
 });
+
+describe('a past that is "saw" and "has seen" too', () => {
+  const both = lab(madeUp((l) => {
+    const past = l.grammar.categories.flatMap((c) => c.values).find((v) => /^(PST|PAST)$/i.test(v.abbr))!;
+    past.english = { means: 'past', also: ['perfect'] };
+    // (it has a perfect without a form of its own)
+    for (const c of l.grammar.categories) c.values = c.values.filter((v) => v.abbr !== 'PRF');
+  }), 'both', english);
+  it.each([
+    'He never saw the king.', 'He has never seen the king.', 'The boy who never saw the king ran.', 'The king was never seen.',
+    'He never saw the king but he has never seen the girl.', 'He has never seen the king but he never saw the girl.',
+  ])('%s', (s) => expect(both.englishToConlang(s).readBack).toBe(s));
+  it('is "has never seen" with only the language given, and either can be picked', () => {
+    const text = both.englishToConlang('He never saw the king.').text;
+    const verb = text.replace('.', '').split(' ').indexOf('puat');
+    const read = (n?: number) => both.renderEnglish(both.checkSentence(text, n === undefined ? {} : { [-(verb + 1)]: n }));
+    expect([undefined, 1000, 2000].map(read)).toEqual(['He has never seen the king.', 'He has never seen the king.', 'He never saw the king.']);
+  });
+});

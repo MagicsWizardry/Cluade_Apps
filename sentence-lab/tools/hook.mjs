@@ -35,6 +35,11 @@ const ASKS = [
   ["      if (ss.length === 2) return;\n    }\n", "$    if (englishWording.likeOrAs?.(lang, r, i)) { if (englishWording.saysAs?.(english)) out[-(i + 1)] = ss[1].pick; return; }\n"],
   ["(t.sense ?? 0) >= placeOf(lang, r, k)!.sense ?", "(t.sense ?? 0) >= placeOf(lang, r, k)!.sense && !(t.role === 'adposition' && t.sense === 2) ?"],
   ["        if (en.rel !== rn.rel && !(rn.rel === 'other' || en.rel === 'of' || rn.rel === 'of')) {", "        if (en.rel !== rn.rel && !(rn.rel === 'other' || en.rel === 'of' || rn.rel === 'of') && !englishWording.alike?.(lang, r, rn.tok, en.rel, rn.rel, english)) {"],
+  // "never saw", where the form is "has seen" too: the plain one has a pick of its own, and the typed English picks it
+  ["  return list!.map((m, k) => {\n", "  const senses = list!.map((m, k) => {\n"],
+  ["    return { text, pick: (t.reading ?? 0) + 1000 * k, chosen: (t.sense ?? 0) === k };\n  });\n", "$  return (verb && !need && englishWording.plainPast?.(lang, r, i, senses)) || senses;\n"],
+  ["      const v = all.find((c) => c.verb?.wordIds.includes(t.wordId!))?.verb?.features;", "      const v = (englishWording.sameVerb?.(r, i, all, E) ?? all.find((c) => c.verb?.wordIds.includes(t.wordId!)))?.verb?.features;"],
+  ["      if (best > 0) out[-(i + 1)] = ss[best].pick;", "      if (best > 0 || (!ss[best].chosen && ss[best].pick >= 1000)) out[-(i + 1)] = ss[best].pick;"],
 ];
 const WITH = 'export function renderWith(';
 const INSIDE = ['function lexicon(', 'function featuresFromEnglish(', 'const LEFT_TIRED = ', 'function fillLeftOut(', 'function gapNotesFor(', 'function nounNumber(', 'const AUX = ', 'const PREPS = ', 'const PRON: ', 'const TO_VERB = '];
@@ -56,6 +61,8 @@ export const englishWording: {
   saysAs?: (english: string) => boolean;
   alike?: (lang: LanguageDoc, r: CheckResult, noun: number, typed: string, read: string, english: string) => boolean;
   keepsTime?: (lang: LanguageDoc, verb: number) => boolean;
+  plainPast?: (lang: LanguageDoc, r: CheckResult, verb: number, senses: { text: string; pick: number; chosen: boolean }[]) => { text: string; pick: number; chosen: boolean }[] | undefined;
+  sameVerb?: (r: CheckResult, verb: number, all: EnglishClauseReading[], main: EnglishClauseReading[]) => EnglishClauseReading | undefined;
   fits?: (lang: LanguageDoc, r: CheckResult, token: number, fit: { text: string; reading: number }[], english: string) => { text: string; reading: number }[];
   finish?: (lang: LanguageDoc, text: string) => string;
 } = {};

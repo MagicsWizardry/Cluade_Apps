@@ -69,6 +69,8 @@ To add one: find the line that guesses, add it to `ASKS`, answer it in `wording.
 
 **One word for "like" and "as".** With both among its meanings it says "like", or "as" when the typed English does (`likeOrAs`). Picks on it: 0 "like", 2 "as"; 1 always meant "goes with the noun before it" and still does. The English check doesn't take the two for different when the word means both, the language has one word for them, or it's "as good as" (`alike`).
 
+**"Never saw".** A form that is "saw" and "has seen" reads "has never seen" beside never / already / just, as before, but the typed English decides when there is some (`plainPast`; the owner's choice). The plain past is picked by a number past the last meaning (2000 with two), since 0 also means "nothing picked".
+
 **Number words** are known by their English (`src/numbers.ts`), any of them. Standing alone they are plural ("twenty-two ran"), and beside another description they go with the noun ("the twenty-two houses are good"): `wording.ts` tells the old engine so.
 
 **The switch.** `translate.ts` and `syntax.ts` have no way in for another reader or builder, so `tools/hook.mjs` renames a few functions while the files are *loaded*. If a file changes so that this no longer fits, loading stops with an error that names what's missing.

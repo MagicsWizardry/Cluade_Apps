@@ -73,6 +73,10 @@ export interface Wording {
   saysAs?: (english: string) => boolean;
   /** "like" typed and "as" read, or the other way round, are no difference */
   alike?: (lang: LanguageDoc, r: syntax.CheckResult, noun: number, typed: string, read: string, english: string) => boolean;
+  /** what a verb form can mean beside "never", with a pick of its own for the plain one ("never saw", not "has never seen") */
+  plainPast?: (lang: LanguageDoc, r: syntax.CheckResult, verb: number, senses: { text: string; pick: number; chosen: boolean }[]) => { text: string; pick: number; chosen: boolean }[] | undefined;
+  /** the typed clause of a verb that is there more than once */
+  sameVerb?: (r: syntax.CheckResult, verb: number, all: EnglishClauseReading[], main: EnglishClauseReading[]) => EnglishClauseReading | undefined;
   /** a verb that keeps its time beside "never" */
   keepsTime?: (lang: LanguageDoc, verb: number) => boolean;
   /** the whole sentence */

@@ -3,7 +3,7 @@
  * to guess from the ties between words, it now asks here first, and the answer comes from the tree
  * (the places are listed in tools/hook.mjs).
  */
-import { formEnglish, isCopula, linkingOf, plainEnglish, primaryGloss, pronounPos, resolveSyntax, sentenceContext, wordKind, type CheckedClause, type CheckResult, type LanguageDoc, type Word, type Wording } from '../engine';
+import { formEnglish, isCopula, linkingOf, plainEnglish, primaryGloss, pronounPos, resolveSyntax, sentenceContext, valueMeansAll, wordKind, type CheckedClause, type CheckResult, type EnglishClauseReading, type LanguageDoc, type Word, type Wording } from '../engine';
 import type { Rel } from '../grammar/tree';
 import { isNumber } from '../numbers';
 import { LOOKS } from './chart';
@@ -76,10 +76,31 @@ function asksWould(lang: LanguageDoc, c: CheckedClause): boolean {
   return c.kind === 'question' && c.parent !== undefined && !lang.words.some((w) => w.complement?.type === 'question' && Object.keys(w.complement.needs ?? {}).length);
 }
 
+const MODAL = /^(to )?(can|be able to|must|may|should|ought to|have to)$/i;
 /** "He could never see her", not "can never": a verb like "can" has no "has seen" to say. */
 function keepsTime(lang: LanguageDoc, verb: number): boolean {
   const w = sentenceContext(lang).byId.get(now?.r.tokens[verb]?.wordId ?? '');
-  return !!w && /^(to )?(can|be able to|must|may|should|ought to|have to)$/i.test(primaryGloss(w).trim());
+  return !!w && MODAL.test(primaryGloss(w).trim());
+}
+
+/**
+ * A form that is "saw" and "has seen" reads "has seen" beside these words. The plain one gets a number past the last meaning,
+ * which the old engine reads as the first: 0 can't say it, that is also "nothing picked".
+ */
+function plainPast(lang: LanguageDoc, r: CheckResult, verb: number, senses: { text: string; pick: number; chosen: boolean }[]): typeof senses | undefined {
+  const { byId } = sentenceContext(lang), t = r.tokens[verb], w = byId.get(t.wordId ?? '');
+  const lists = Object.entries(t.bundle ?? {}).flatMap(([cid, vid]) => { const c = lang.grammar.categories.find((x) => x.id === cid); return c ? [valueMeansAll(c, vid)] : []; });
+  const perfect = lists.map((x) => x.indexOf('perfect')).find((k) => k > 0), past = Math.max(...lists.map((x) => x.length));
+  if (perfect === undefined || !senses[perfect] || !w || MODAL.test(primaryGloss(w).trim())) return undefined;
+  if (!r.clauses.some((c) => c.toks.includes(verb) && c.toks.some((k) => { const x = byId.get(r.tokens[k].wordId ?? ''); return !!x && /^(already|just|never|ever|yet)$/i.test(primaryGloss(x).trim()); }))) return undefined;
+  return senses.map((x, k) => (k === 0 ? { ...x, pick: (t.reading ?? 0) + 1000 * past, chosen: (t.sense ?? 0) >= past } : k === perfect ? { ...x, chosen: !t.sense || t.sense === k } : x));
+}
+
+/** "He never saw the king, but he has never seen the girl": the second "see" is the second one typed. */
+function sameVerb(r: CheckResult, verb: number, all: EnglishClauseReading[], main: EnglishClauseReading[]): EnglishClauseReading | undefined {
+  const id = r.tokens[verb].wordId!;
+  const here = r.tokens.flatMap((t, i) => (t.role === 'verb' && t.wordId === id ? [i] : [])), typed = all.filter((c) => c.verb?.wordIds.includes(id));
+  return all.length === main.length && here.length === typed.length ? typed[here.indexOf(verb)] : undefined;
 }
 
 /** "I know that you are good": the "I" is said already, so the other form is "you". */
@@ -134,4 +155,4 @@ function finish(_lang: LanguageDoc, text: string): string {
   return s;
 }
 
-export const WORDING: Wording = { start, describes, said, counts: isNumber, beside, asksWould, keepsTime, fits, likeOrAs, saysAs, alike, finish };
+export const WORDING: Wording = { start, describes, said, counts: isNumber, beside, asksWould, keepsTime, plainPast, sameVerb, fits, likeOrAs, saysAs, alike, finish };
