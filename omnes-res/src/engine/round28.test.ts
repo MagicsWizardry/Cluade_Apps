@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { bigTeles, word } from './telesbig.fixture';
 import { checkPassage, checkSentence, englishSenses, englishToConlang, renderEnglish } from './index';
+import { bundleKey } from './morphology';
+import { latinCases } from './reallangs.fixture';
 
 /** the stand-in language with the words these sentences need */
 function lang(change: (T: ReturnType<typeof bigTeles>) => void = () => {}) {
@@ -96,5 +98,46 @@ describe('1.23.0: read', () => {
     expect(menu('Openo kor bono rit?', 2)).toEqual(['Which boy is good?', 'Who is the good boy?']);
     expect(menu('Kor tirm kakre hapo rit.', 3)).toEqual(['The boy is happy that the girl sings.', 'The boy is happy to sing the girl.']);
     expect(menu('Kor tirm pure hapo rit.', 3)).toEqual(['The boy is happy to see the girl.', 'The boy is happy that the girl sees.']);
+  });
+});
+
+/** forms that are two things at once: "venit" (comes, came), "donam" (will praise, that I praise), "donare" (to praise, be praised!) */
+const C = (() => {
+  const T = latinCases();
+  T.grammar.categories.find((c) => c.id === 'tense')!.values.push({ id: 'fut', name: 'Future', abbr: 'FUT' });
+  T.grammar.categories.find((c) => c.id === 'tense')!.values.find((v) => v.id === 'perf')!.english = { means: 'past' };
+  T.grammar.categories.find((c) => c.id === 'mood')!.values.push({ id: 'imp', name: 'Imperative', abbr: 'IMP' });
+  const f = (mood: string, tense: string, voice: string, person?: string, number = 'sg') => bundleKey({ mood, tense, voice, ...(person ? { person, number } : {}) });
+  const like = (id: string) => T.words.find((w) => w.id === id)!;
+  like('venio').overrides![f('ind', 'perf', 'act', '3')] = 'venit';
+  T.words.push(
+    { ...like('video'), id: 'dono', lemma: 'donat', meanings: [{ gloss: 'praise' }], overrides: { [f('ind', 'prs', 'act', '3')]: 'donat', [f('ind', 'impf', 'act', '3')]: 'donabat', [f('ind', 'fut', 'act', '1')]: 'donam', [f('sbj', 'prs', 'act', '1')]: 'donam', [f('inf', 'prs', 'act')]: 'donare', [f('imp', 'prs', 'pas', '2')]: 'donare' } },
+    { ...like('cum_c'), id: 'uta', lemma: 'uta', meanings: [{ gloss: 'as', clauseNeeds: { mood: ['ind'] } }, { gloss: 'so that', clauseNeeds: { mood: ['sbj'] } }] },
+    { ...like('quam'), id: 'quam_h', meanings: [{ gloss: 'how' }] },
+  );
+  T.grammar.syntax!.connectorWordIds!.push('uta', 'quam_h');
+  return T;
+})();
+
+describe('1.23.0: forms that are two things at once', () => {
+  it.each([
+    ['Puer venit uta puellam donam.', 'The boy comes, so that I praise the girl.'],
+    ['Cum rege puer venit et cantat.', 'The boy comes with the king and sings.'],
+    ['Cum puer venit, rex puellam donabat.', 'When the boy came, the king was praising the girl.'],
+    ['Rex puellam donabat cum puer venit.', 'The king was praising the girl, when the boy came.'],
+    ['Cum puer venit, puella cantat.', 'When the boy comes, the girl sings.'],
+    ['Puer altior est quam rex cantat.', 'The boy is higher than the king sings.'],
+    ['Puer altior est quam puella.', 'The boy is higher than the girl.'],
+    ['Rex dicit quam puella cantat.', 'The king says, how the girl sings.'],
+    ['Puellam donare.', 'To praise the girl.'],
+    ['Milites puellam donare.', 'The soldiers to praise the girl.'],
+    ['Donare a puella.', 'Be praised by the girl.'],
+    ['Donare!', 'Be praised!'],
+  ])('%s', (s, e) => expect(read(s, C)).toBe(e));
+  it('a word picked in the menu stays', () => {
+    const s = 'Cum puer venit, rex puellam donabat.';
+    const now = checkSentence(C, s).tokens[2].reading;
+    const other = now ? 0 : 1;
+    expect(renderEnglish(C, checkSentence(C, s, { [-3]: other }))).toBe('When the boy comes, the king was praising the girl.');
   });
 });

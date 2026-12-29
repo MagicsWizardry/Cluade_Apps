@@ -2493,6 +2493,8 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
       // "Rogat ut scribam" (asks that I write): after asking or ordering, "so that" rather than "as"
       if (cc.askedFor && ok && !/\bthat\b/i.test(ok.m.gloss) && ruled.some(({ m }) => /\bthat\b/i.test(m.gloss))) penalty += 0.4;
       if (ok) {
+        // "ut … moriar" (I will die, or that I die): with a form that can be both, "so that" and its mood
+        if (ruled.length && !/\bthat\b/i.test(ok.m.gloss) && ruled.some(({ m }) => /\bthat\b/i.test(m.gloss)) && bundleWants(lang, vb.bundle, ['future', 'futurePerfect'])) penalty += 0.7;
         if (ruled.length) meanings.set(joiner.tok, ok.i);
       } else if (ruled.length) {
         const allowed = [...new Set(ruled.flatMap(({ m }) => Object.entries(m.clauseNeeds!).flatMap(([c, vs]) => vs.map((v) => caseName(lang, { [c]: v })))))];
@@ -2598,7 +2600,11 @@ function evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: LemmaContext, ch:
   // "Veni, vidi, vici.": with no "!", a form that is also a statement is read as one
   if (v && !cc.exclaim && bundleWants(lang, v.bundle, ['imperative'])) penalty += 0.4;
   // "Milites currere" (the soldiers to run): not "be run, soldiers"
-  if (v && !cc.exclaim && !v.word.deponent && bundleWants(lang, v.bundle, ['imperative']) && bundleWants(lang, v.bundle, ['passive'])) penalty += 2;
+  // ("Laudare a puella": with the one who does it named, the passive is as likely as it was)
+  if (v && !cc.exclaim && !v.word.deponent && bundleWants(lang, v.bundle, ['imperative']) && bundleWants(lang, v.bundle, ['passive'])) {
+    const by = once(ctx, 'agent', () => passiveAgent(lang, syn))?.wordId;
+    penalty += ch.some((c) => c.kind === 'adposition' && (c.word.id === by || c.word.meanings.some((m) => /^by$/i.test(m.gloss.trim())))) ? 2 : 5;
+  }
   // "dass das Kind liest": a relative word outside a relative clause (not starting the sentence, as in "Qui cantat, …")
   // is the rarer reading: here it's the article
   if (!cc.relative) for (const c of ch.filter((x) => x.word.special === 'relative')) if (c.tok > 0 || ch.some((x) => x.tok === c.tok + 1 && (x.kind === 'noun' || x.kind === 'adjective'))) penalty += 2.5;
@@ -2850,7 +2856,7 @@ export function checkSentence(lang: LanguageDoc, text: string, choices: Record<n
     .filter((i) => i >= 0)
     .slice(0, 3);
   const settled = (r: CheckResult, plain: Set<number>) => {
-    const out = settleReading(lang, text, initialChangeNotes(lang, r), choices, {}, plain);
+    const out = settleReading(lang, text, initialChangeNotes(lang, joinedForms(lang, toks, r, choices)), choices, {}, plain);
     asWords.set(out, plain);
     return out;
   };
@@ -2890,7 +2896,13 @@ export function checkSentence(lang: LanguageDoc, text: string, choices: Record<n
     if (t.role === 'joiner' || t.kind !== 'verb' || !t.bundle || !matches(t.bundle, infB0) || !p || !/^\s*,/.test(p.trail)) return false;
     return toks[i].readings.some((e) => { const w = ctx0.byId.get(e.wordId); return !!w && syn.connectorWordIds.includes(w.id) && !coordinates(w); });
   });
-  const cost = (r: CheckResult) => (commaInf(r) ? 0.8 : 0) + r.issues.reduce((t, x) => t + WEIGHT[x.severity], 0) + 1.5 * verbless(r) + (onlySubordinate(r) ? 2 : 0) + (leadingAnd(r) ? 0.6 : 0) + (ifAnd(r) || andAnd(r) ? 1 : 0);
+  // "cum paupertate": right before a word that can only be in a case it governs, it's "with", not "when"
+  const governs = (r: CheckResult) => syn.adposition !== 'post' && both.some((i) => {
+    if (r.tokens[i].role !== 'joiner' || /[.,;:!?]/.test(toks[i].trail) || !toks[i + 1]?.readings.length) return false;
+    const gov = toks[i].readings.flatMap((e) => { const w = ctx0.byId.get(e.wordId); return w && wordKind(syn, w) === 'adposition' ? governedCases(w).map((c) => c.bundle) : []; }).filter((b) => Object.keys(b).length);
+    return gov.length > 0 && toks[i + 1].readings.every((e) => { const w = ctx0.byId.get(e.wordId); return !!w && ['noun', 'adjective'].includes(wordKind(syn, w)) && !!e.bundle && gov.some((g) => matches(e.bundle!, g)); });
+  });
+  const cost = (r: CheckResult) => (governs(r) ? 0.5 : 0) + (commaInf(r) ? 0.8 : 0) + r.issues.reduce((t, x) => t + WEIGHT[x.severity], 0) + 1.5 * verbless(r) + (onlySubordinate(r) ? 2 : 0) + (leadingAnd(r) ? 0.6 : 0) + (ifAnd(r) || andAnd(r) ? 1 : 0);
   let best: CheckResult | undefined;
   let bestCost = Infinity;
   let bestPlain = new Set<number>();
@@ -2908,6 +2920,39 @@ export function checkSentence(lang: LanguageDoc, text: string, choices: Record<n
 }
 
 /** which joining words a sentence was read with as ordinary words, to read it again the same way */
+/**
+ * Two things a clause can only tell by the one it's joined to: "Cum puer venit, rex cantabat" (a form that is present and
+ * past alike, after "when" beside a past verb: past), and "melius cantat quam pugnat" (a word that is "how" and also the
+ * word for "than", after a comparative: "than").
+ */
+function joinedForms(lang: LanguageDoc, toks: ReturnType<typeof glossText>, r: CheckResult, choices: Record<number, number>): CheckResult {
+  const syn = resolveSyntax(lang), ctx = sentenceContext(lang);
+  const past = ['past', 'imperfect', 'pluperfect'];
+  const tokens = [...r.tokens];
+  const swap = (i: number, k: number) => {
+    const e = toks[i].readings[k], gl = glossLines(lang, toks[i], e, ctx.byId.get(e.wordId)!);
+    tokens[i] = { ...tokens[i], wordId: e.wordId, bundle: e.bundle ?? undefined, reading: k, gloss: gl.gloss, morphs: gl.morphs };
+  };
+  r.clauses.forEach((c, ci) => {
+    const j = c.joiner, vt = c.toks.find((k) => tokens[k].role === 'verb');
+    if (j === undefined || vt === undefined || c.kind) return;
+    const jw = ctx.byId.get(tokens[j].wordId ?? '');
+    const than = syn.comparison?.marking === 'word' ? syn.comparison.wordId : undefined;
+    if (than && jw && jw.id !== than && choices[-(j + 1)] === undefined && jw.meanings.some((m) => /^how$/i.test(m.gloss.trim()))) {
+      const k = toks[j].readings.findIndex((e) => e.wordId === than);
+      const deg = Object.entries(syn.comparison?.degree ?? {});
+      const more = (r.clauses[ci - 1]?.toks ?? []).some((x) => { const w = ctx.byId.get(tokens[x].wordId ?? ''); return (deg.length > 0 && deg.every(([a, b]) => tokens[x].bundle?.[a] === b)) || w?.adverbOf?.degree === 'comparative' || !!w?.meanings.some((m) => /^(more|less)$/i.test(m.gloss.trim())); });
+      if (k >= 0 && more) swap(j, k);
+    }
+    if (choices[-(vt + 1)] === undefined && jw?.meanings.some((m) => /^(when|after|as soon as|before|until)$/i.test(m.gloss.trim())) && bundleWants(lang, tokens[vt].bundle ?? {}, ['present'])) {
+      const main = r.clauses.some((d) => d !== c && !d.kind && (d.joiner === undefined || coordinates(ctx.byId.get(tokens[d.joiner].wordId ?? '')!)) && d.toks.some((x) => tokens[x].role === 'verb' && bundleWants(lang, tokens[x].bundle ?? {}, past)));
+      const b = tokens[vt].bundle ?? {};
+      const k = main ? toks[vt].readings.findIndex((e) => e.wordId === tokens[vt].wordId && !!e.bundle && bundleWants(lang, e.bundle, past) && Object.entries(e.bundle).filter(([a, x]) => b[a] !== x).length === 1) : -1;
+      if (k >= 0) swap(vt, k);
+    }
+  });
+  return tokens.some((t, i) => t !== r.tokens[i]) ? { ...r, tokens, gloss: tokens.filter((x) => x.text).map((x) => x.gloss ?? x.text).join(' ') } : r;
+}
 const asWords = new WeakMap<CheckResult, Set<number>>();
 /** A checked sentence, its open words and clauses chosen by what is said around it (context.ts). */
 export function settleReading(lang: LanguageDoc, text: string, r: CheckResult, choices: Record<number, number>, said: Said, plain = asWords.get(r) ?? new Set<number>()): CheckResult {
@@ -4155,8 +4200,10 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
           // a present main verb telling a story (the historic present: "maturat … cum … esset") may take the past sequence
           const tc = lang.grammar.categories.find((c) => c.id === T);
           const historic = !!tc && valueMeans(tc, mt!) === 'present' && rule.pairs.some((r) => r.sub.includes(st)) && sv.tok < mv.tok;
+          // "ut … ceperit": the same form is right after the joining word's other meaning, so it's no more than a note
+          const either = !!j && toks[sv.tok].readings.some((e) => e.wordId === sv.word.id && !!e.bundle && Object.entries(e.bundle).some(([c, x]) => sv.bundle[c] !== x) && j.word.meanings.some((m) => !!m.clauseNeeds && Object.entries(m.clauseNeeds).some(([c, vs]) => !!vs?.length && !vs.includes(sv.bundle[c]) && vs.includes(e.bundle![c]))));
           issues.push({
-            severity: historic ? 'note' : 'error',
+            severity: historic || either ? 'note' : 'error',
             token: sv.tok,
             kind: 'grammar',
             message: `After a main verb in the ${valueName(T, mt!)}, ${own && j ? `a “${j.text}” clause uses` : 'this clause uses'} the ${allowed.map((v) => valueName(T, v)).join(' or the ')}.`,
