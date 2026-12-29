@@ -28,12 +28,16 @@ const TAGS: Partial<Record<Lex['kind'], ReadonlySet<string>>> = {
 
 function limitsFrom(r: TreeReading, before: Ruled): Ruled | undefined {
   const next: Ruled = { kinds: new Map(before.kinds), noObject: new Set(before.noObject), arcs: new Set(before.arcs) };
-  for (const { word, why } of r.odd) {
+  for (const { word, why, not } of r.odd) {
+    // the main verb, then: it hangs on nothing, and this isn't its subject
+    if (why === 'main') next.arcs.add(`*>${word}`).add(`${word}>${not}`);
     if (why === 'object') next.noObject.add(word);
     if (why === 'role') next.arcs.add(`${r.words[word].head}>${word}`);
     // (told by the dictionary alone only where it has the word as one thing)
     const kinds = r.kinds[word].filter((k) => TAGS[k]);
     if (why === 'kind' && kinds.length === 1 && r.kinds[word].length === 1) next.kinds.set(word, kinds[0]);
+    // (one thing or another, and not what it was taken for: "Fear took the boy")
+    else if (why === 'kind' && kinds.length > 1) { const other = kinds.find((k) => !TAGS[k]!.has(r.words[word].tag)); if (other) next.kinds.set(word, other); }
   }
   return size(next) > size(before) ? next : undefined;
 }
@@ -44,7 +48,7 @@ const asLimits = ({ kinds, noObject, arcs }: Ruled): Limits => ({
   arc: (head, child, dep) => {
     const d = dep.split('||')[0];
     if (noObject.has(head) && (d === 'dobj' || d === 'dative')) return false;
-    if (arcs.has(`${head}>${child}`)) return false;
+    if (arcs.has(`${head}>${child}`) || (head !== child && arcs.has(`*>${child}`))) return false;
     const h = kinds.get(head), c = kinds.get(child);
     return !(h && NOT_UNDER[h]?.has(d)) && !(c && NOT_AS[c]?.has(d));
   },
@@ -61,5 +65,21 @@ export function readBest(lang: LanguageDoc, typed: string, english: English): Tr
     last = readTree(lang, typed, english, asLimits(ruled));
     if (trouble(last) < trouble(best)) best = last;
   }
+  // "As the boy ran the house behind him fell": where the first clause ends, nothing said so
+  if (trouble(best) > 0 && OPENS.test(typed) && !/[,;]/.test(typed)) {
+    const ws = typed.trim().split(/\s+/);
+    let tries = 0;
+    for (let k = 3; k < ws.length - 1 && tries < 4 && trouble(best) > 0; k++) {
+      if (!STARTS.test(ws[k]) || NO_END.test(ws[k - 1])) continue;
+      tries++;
+      const r = readTree(lang, [...ws.slice(0, k - 1), `${ws[k - 1]},`, ...ws.slice(k)].join(' '), english);
+      if (r.clauses.length > 1 && trouble(r) < trouble(best)) best = r;
+    }
+  }
   return best;
 }
+const OPENS = /^\W*(as|when|while|if|after|before|because|since|though|although|until|once|where|unless|whenever) /i;
+/** what a clause's subject starts with */
+const STARTS = /^(the|a|an|this|that|these|those|my|your|his|her|its|our|their|i|you|he|she|it|we|they|no|every|all|some|[A-Z]\w+)$/;
+/** … and what no clause ends with */
+const NO_END = /^(the|a|an|my|your|his|its|our|their|of|to|in|on|at|by|for|with|from|into|and|or|but|that|as|when|if|is|was|are|were|i|he|she|we|they)$/i;

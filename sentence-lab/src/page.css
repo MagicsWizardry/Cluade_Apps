@@ -1,0 +1,26 @@
+:root { color-scheme: light dark; --bg: #f7f7f5; --card: #fff; --ink: #1d2126; --soft: #5b636e; --line: #d9dbdd; --good: #1c6b46; --bad: #a03a22; --mark: #e7f0ea; }
+@media (prefers-color-scheme: dark) { :root { --bg: #15181b; --card: #1e2226; --ink: #e8eaec; --soft: #a2abb5; --line: #363c43; --good: #7fcba4; --bad: #f0a08a; --mark: #22342b; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
+header, main { max-width: 1100px; margin: 0 auto; padding: 0 16px; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; padding-top: 20px; }
+h1 { font-size: 22px; margin: 0; }
+#state { margin: 0; color: var(--soft); font-size: 14px; }
+.top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; margin: 16px 0 10px; }
+fieldset { border: 0; margin: 0; padding: 0; display: flex; gap: 16px; }
+input, select, textarea { font: inherit; color: inherit; }
+textarea { width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); resize: vertical; }
+:focus-visible { outline: 2px solid var(--good); outline-offset: 2px; }
+.sentence { margin: 22px 0; }
+.sentence h2 { font-size: 16px; margin: 0 0 8px; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+@media (max-width: 720px) { .pair { grid-template-columns: 1fr; } }
+.answer { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; min-width: 0; overflow-wrap: anywhere; }
+.answer.used { background: var(--mark); }
+.answer h3 { margin: 0 0 6px; font-size: 14px; font-weight: 600; color: var(--soft); }
+.built { font-size: 19px; margin: 0 0 4px; }
+.gloss { color: var(--soft); font-size: 14px; margin: 0 0 8px; }
+.answer p { margin: 4px 0; }
+.answer ul { margin: 6px 0 0; padding-left: 18px; font-size: 14px; }
+.good { color: var(--good); } .bad { color: var(--bad); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

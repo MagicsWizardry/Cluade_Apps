@@ -8,7 +8,8 @@
     "build": "tsc --noEmit -p . && vite build && node tools/build-score.mjs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p .",
-    "score": "node tools/build-score.mjs && node dist/score.mjs"
+    "score": "node tools/build-score.mjs && node dist/score.mjs",
+    "test:old": "vitest run --config tools/old-tests.config.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

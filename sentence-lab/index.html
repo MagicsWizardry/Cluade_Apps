@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sentence lab</title>
+<link rel="stylesheet" href="./src/page.css">
+</head>
+<body>
+<header>
+  <h1>Sentence lab</h1>
+  <p id="state" role="status">Loading the English reader…</p>
+</header>
+<main>
+  <section class="top">
+    <label class="file">Language file <input id="file" type="file" accept=".json,application/json"></label>
+    <select id="language" aria-label="Language" hidden></select>
+    <fieldset>
+      <legend class="sr">What you're typing</legend>
+      <label><input type="radio" name="from" value="english" checked> English</label>
+      <label><input type="radio" name="from" value="language"> <span id="lname">The language</span></label>
+    </fieldset>
+  </section>
+  <label class="sr" for="text">Text</label>
+  <textarea id="text" rows="3" placeholder="Type a sentence, or several"></textarea>
+  <div id="answers"></div>
+</main>
+<script type="module" src="./src/page.ts"></script>
+</body>
+</html>

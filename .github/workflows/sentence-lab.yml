@@ -1,0 +1,50 @@
+name: Sentence lab tests
+
+# Tests for sentence-lab/. It builds and publishes nothing.
+on:
+  push:
+    branches: [main, 'claude/**']
+    paths:
+      - 'sentence-lab/**'
+      - '.github/workflows/sentence-lab.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sentence-lab-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  own:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --prefix sentence-lab
+      - run: npm test
+        working-directory: sentence-lab
+      - run: npm run build
+        working-directory: sentence-lab
+
+  # The old engine's own tests, with the new reader in it: beside the old one, and alone
+  old:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [both, new]
+        part: [1/2, 2/2]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --prefix omnes-res && npm ci --prefix sentence-lab
+      - run: npm run test:old -- --shard ${{ matrix.part }}
+        working-directory: sentence-lab
+        env:
+          LAB_MODE: ${{ matrix.mode }}

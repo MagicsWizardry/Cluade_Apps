@@ -6,11 +6,14 @@ import type { ResolvedSyntax } from '../../omnes-res/src/engine/syntax';
 
 export type { LanguageDoc, Word, ID } from '../../omnes-res/src/engine/types';
 export type { EnglishClauseReading, EnglishNoun, EnglishInfinitive, EnglishParticipial, EnglishDifferences, VerbFeatures } from '../../omnes-res/src/engine/translate';
-export { englishToConlang, compareEnglish, renderEnglish, settleWithEnglish, plainEnglish } from '../../omnes-res/src/engine/translate';
+export { englishToConlang, compareEnglish, verbFeatures, renderEnglish, settleWithEnglish, plainEnglish } from '../../omnes-res/src/engine/translate';
 export { checkSentence, type CheckResult } from '../../omnes-res/src/engine/syntax';
-export { resolveSyntax, wordKind, isCopula, linkingOf, knowsWhat, asksHow, isTimeWord, pronounPos, SEES_DOING, SAYS, takesQuestion } from '../../omnes-res/src/engine/syntax';
+export { absoluteCase, resolveSyntax, wordKind, isCopula, linkingOf, knowsWhat, asksHow, isTimeWord, pronounPos, SEES_DOING, SAYS, takesQuestion } from '../../omnes-res/src/engine/syntax';
+export { checkPassage, buildPassage, sentenceSpans, type PassageSentence } from '../../omnes-res/src/engine/checktext';
+export { genderOf, valueMeans } from '../../omnes-res/src/engine/casemeaning';
+export { migrate } from '../../omnes-res/src/engine/defaults';
 export { notForTranslation } from '../../omnes-res/src/engine/tags';
-export { sentenceContext, participleDef, primaryGloss } from '../../omnes-res/src/engine/morphology';
+export { fixedValues, sentenceContext, participleDef, posBundles, primaryGloss } from '../../omnes-res/src/engine/morphology';
 export { participleWording } from '../../omnes-res/src/engine/english';
 export { englishBases } from '../../omnes-res/src/engine/vocab';
 
@@ -52,3 +55,10 @@ export function withReader<R>(read: Hooked['englishReader']['read'], run: () => 
 
 /** How the old reader reads it. */
 export const readEnglishOld = (lang: LanguageDoc, english: string): EnglishClauseReading[] => withReader(undefined, () => hooked.readEnglish(lang, english));
+
+/** Runs something with this in place of `englishToConlang`, also where the old engine calls it itself (`buildPassage`). */
+export function withBuilder<R>(build: Hooked['englishReader']['build'], run: () => R): R {
+  const was = englishReader.build;
+  englishReader.build = build;
+  try { return run(); } finally { englishReader.build = was; }
+}
