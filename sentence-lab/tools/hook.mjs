@@ -9,13 +9,13 @@
  */
 const READ = 'export function readEnglish(';
 const BUILD = 'export function englishToConlang(';
-const INSIDE = ['lexicon', 'featuresFromEnglish'];
+const INSIDE = ['function lexicon(', 'function featuresFromEnglish(', 'const LEFT_TIRED = '];
 
 export function hookReader(code) {
-  const lost = [...[READ, BUILD].filter((x) => code.split(x).length !== 2), ...INSIDE.map((f) => `function ${f}(`).filter((x) => !code.includes(`\n${x}`))];
+  const lost = [...[READ, BUILD].filter((x) => code.split(x).length !== 2), ...INSIDE.filter((x) => !code.includes(`\n${x}`))];
   if (lost.length) throw new Error(`sentence-lab: omnes-res/src/engine/translate.ts no longer has “${lost.join('”, “')}”. See sentence-lab/tools/hook.mjs.`);
   return `${code.replace(READ, 'function readEnglishOld(').replace(BUILD, 'function englishToConlangOld(')}
-export { lexicon as englishLexicon, featuresFromEnglish };
+export { lexicon as englishLexicon, featuresFromEnglish, LEFT_TIRED };
 type Built = ReturnType<typeof englishToConlangOld>;
 export const englishReader: {
   read?: (lang: LanguageDoc, english: string) => EnglishClauseReading[] | undefined;

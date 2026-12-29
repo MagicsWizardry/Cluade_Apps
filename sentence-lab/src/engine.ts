@@ -33,6 +33,8 @@ export interface Lex {
 interface Hooked {
   englishLexicon(lang: LanguageDoc, syn: ResolvedSyntax): Lex[];
   featuresFromEnglish(aux: string[], form: Lex['form']): Partial<VerbFeatures>;
+  /** the verbs that take a describing word of their subject: "stood silent" */
+  LEFT_TIRED: RegExp;
   readEnglish(lang: LanguageDoc, typed: string): EnglishClauseReading[];
   englishReader: {
     /** reads English in place of the old reader; nothing given back: the old one reads it */
@@ -44,7 +46,7 @@ interface Hooked {
 }
 const hooked = translate as unknown as Hooked;
 if (!hooked.englishReader) throw new Error('sentence-lab: the old engine was loaded without tools/hook.mjs.');
-export const { englishLexicon, featuresFromEnglish, englishReader } = hooked;
+export const { englishLexicon, featuresFromEnglish, englishReader, LEFT_TIRED } = hooked;
 
 /** Runs something with this English reader in place of the old one (none: the old one). */
 export function withReader<R>(read: Hooked['englishReader']['read'], run: () => R): R {
