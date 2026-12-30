@@ -100,6 +100,13 @@ describe('phrases with "like", "as" and "unlike"', () => {
     expect(say('Kor bono tir quas rit.', { [-2]: 1000 })).toBe('The good boy is like the girl.');
     for (const s of ['The good boy is like the girl.', 'The boy is as good as the girl.', 'The good boy is as good as the girl.', 'The good boy is like the good girl.']) expect(T.englishToConlang(s).readBack).toBe(s);
   });
+  it.each([
+    ['Kor, tir zil, gerat.', 'The boy ran unlike the girl.'],
+    ['Kor, mon quas, gerat.', 'The boy ran like the king.'],
+    ['Kor gerat, tir zil, werusu mon puat.', 'The boy ran unlike the girl whom the king saw.'],
+    ['Kor, tir zil, werusu mon puat, gerat.', 'The boy ran unlike the girl whom the king saw.'],
+    ['Kor bono, tir zil, werusu mon puat, gerat.', 'The good boy ran unlike the girl whom the king saw.'],
+  ])('between commas: %s', (s, english) => { expect(say(s)).toBe(english); expect(T.checkSentence(s).issues).toEqual([]); });
 });
 
 describe('who does what, where one form is "me" and "you"', () => {

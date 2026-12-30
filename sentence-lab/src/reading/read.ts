@@ -202,9 +202,12 @@ function better(s: Seen, best: Reading): boolean {
   if (was === ties(mine)) {
     // the same, but for a form that fits worse: "the fox was looked at him"
     treeOf.set(old, best);
+    // (tied the same way, but its English drops a word: "the man, a girl, ran" for "unlike the girl")
+    const drops = leaves(old);
+    if (drops && best.cost < 0.5 + long && leaves(mine) < drops) return true;
     return errors(mine) <= errors(old) && old.tokens.some((t, i) => t.text && !old.links.some((l) => l.type === 'and' && (l.from === i || l.to === i)) && t.reading !== mine.tokens[i].reading && t.wordId && betterForm(s, t, mine.tokens[i]));
   }
-  if (!(best.cost < 0.5 + long || (against >= 0.75 && best.cost < Math.min(2.5, against < 3 ? against + 0.25 + long : against * 0.5 + 0.25)) || (best.cost < 1.2 && best.said < 0.3 && !errors(old) && leaves(old) > leaves(mine)))) return false;
+  if (!(best.cost < 0.5 + long || (against >= 0.75 && best.cost < Math.min(2.5, against < 3 ? against + 0.25 + long : against * 0.5 + 0.25)) || (best.cost < 1.2 && (best.said < 0.3 || best.base < 0.5) && !errors(old) && leaves(old) > leaves(mine)))) return false;
   if (against >= 0.3) return true;
   // the old one has nothing against it: where the new list has it too, and hardly behind, it stays
   const at = s.all.find((r) => r !== best && ties(answerOf(s.g, s.w, r, [r], old, s.choices, s.quotes)) === was);

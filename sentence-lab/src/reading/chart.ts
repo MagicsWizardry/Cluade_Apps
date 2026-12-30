@@ -68,6 +68,9 @@ const ASIDE = new Set<PartRel>(['relative', 'sub', 'asked', 'participial', 'abso
 export const LOOKS = /^(to )?(look|go|sound|feel|taste)$/i;
 const COMPARES = /^(like|as|than|more|other|same|different|better|worse|less)$/i;
 const SHARES = -0.2;
+/** small words whose phrase is often set off by commas: "the man, unlike the girl, ran" */
+const SET_OFF = /^(like|as|unlike|such as|except( for)?|besides|instead of)$/i;
+const setOff = (p: Part) => p.as === 'place' && !!p.by?.word.meanings.some((m) => SET_OFF.test(m.gloss.trim()));
 const TAKES_OF = /^(aware|unaware|full|empty|fond|afraid|proud|worthy|unworthy|capable|guilty|innocent|tired|sure|certain|ignorant|mindful|jealous|ashamed)$/i;
 const DEGREE = /^(very|so|too|more|most|less|least|quite|rather|as|how|much|far|almost|nearly|even|only|just|not|also|still)$/i;
 
@@ -257,7 +260,7 @@ export class Chart {
     if (cost >= NEVER) return;
     const gap = this.w.gap[right ? head.to : kid.to];
     const inner = right ? head.asideR || kid.asideL : kid.asideR || head.asideL;
-    const aside = ASIDE.has(rel);
+    const like = rel === 'place' && gap === 1 && setOff(kid), aside = ASIDE.has(rel) || like;
     let at = 0;
     if (gap === 2) at = rel === 'next' ? 0 : rel === 'sub' || rel === 'called' ? 0.5 : 3;
     else if (gap === 1) at = aside || inner ? 0 : rel === 'joined' && !kid.join ? 0.1 : rel === 'joined' ? 0.15 : 0.5;
@@ -668,6 +671,8 @@ export class Chart {
     // (what has its joining word or its small word is done; "both the boy" still takes "and the girl")
     if (h.by) {
       if (h.as === 'place' && k.as === 'place' && right && !h.join && k.join?.length === 1 && coordinates(k.join[0].word)) return this.put(out, h, k, 'joined', true, 0);
+      // "in the house, which …", where the small word stands between the two
+      if (right && k.as === 'clause' && k.who && !k.join && !h.bare && h.by.at > h.c.at) return this.put(out, h, k, 'relative', true, this.whose(h, k));
       // "murae yer tolarup" (than the wall of the city)
       if (right && k.as === 'thing' && !k.join && this.g.syn.adposition === 'post') { const own = this.g.rule('owner')!.mark; if (own && Object.keys(own).length && this.fits(k.c.b, own) === 0) this.put(out, h, k, 'owner', true, h.as === 'standard' ? 0 : this.side.genitive + 0.1); }
       if (h.as === 'place' && k.as === 'not' && !right) this.put(out, h, k, 'not', false, 0.35, { opens: k.c });
