@@ -189,21 +189,27 @@ export function readBoth(lang: LanguageDoc, text: string, choices: Record<number
   const before = plain.ambiguities.find((a) => a.clause === 0), options = before?.options ?? [{ summary: 'as before' }];
   if (!best) return thanHeHas(s, old);
   // (the new one can be picked by its number all the same)
-  if (!picked.some(([k, v]) => Number(k) === 0 && v === options.length) && !better(s, best)) { const out = thanHeHas(s, old); if (!picked.length) others.set(out, options.length); return out; }
+  if (!picked.some(([k, v]) => Number(k) === 0 && v === options.length) && !better(s, best)) { const out = thanHeHas(s, old); if (!picked.length) others.set(out, { pick: options.length, read: () => asNew(s, old, choices) ?? old }); return out; }
   if (picked.some(([k, v]) => Number(k) > 0 || v < options.length)) return old;
-  const out = warned(s, settle(lang, answer(s, best), choices, {})!);
-  // (the English is still made by the old engine, which can't say all of the new readings: nothing may get lost)
-  const lost = (r: CheckResult) => leftOutWords(lang, r, renderEnglish(lang, r)).length;
-  if (lost(out) > lost(old)) return old;
+  const out = asNew(s, old, choices);
+  if (!out) return old;
   const summary = describe(s, best);
   const ambiguities = [{ clause: 0, options: [...options, { summary: options.some((o) => o.summary === summary) ? `“${renderEnglish(lang, out)}”` : summary }], chosen: options.length }];
   const mine = same({ ...out, ambiguities }, out);
-  if (!picked.length) others.set(mine, before?.chosen ?? 0);
+  if (!picked.length) others.set(mine, { pick: before?.chosen ?? 0, read: () => old });
   return mine;
 }
 /** The pick for the clause that gives the other of the two answers, the old one or the new one. */
-const others = new WeakMap<CheckResult, number>();
-export const otherPick = (r: CheckResult): number | undefined => others.get(r);
+const others = new WeakMap<CheckResult, { pick: number; read: () => CheckResult }>();
+/** … with what it reads as (worked out from what is known already: reading it again takes long) */
+export const otherPick = (r: CheckResult) => others.get(r);
+
+/** The new reading as an answer; nothing when its English, still made by the old engine, would lose a word that the old one says. */
+function asNew(s: Seen, old: CheckResult, choices: Record<number, number>): CheckResult | undefined {
+  const { lang } = s, out = warned(s, settle(lang, answer(s, s.all[0]), choices, {})!);
+  const lost = (r: CheckResult) => leftOutWords(lang, r, renderEnglish(lang, r)).length;
+  return lost(out) > lost(old) ? undefined : out;
+}
 
 /** Read as done by somebody where the old one has it done to them, or a pronoun for somebody else. */
 function betterForm(s: Seen, a: CheckedToken, b: CheckedToken): boolean {

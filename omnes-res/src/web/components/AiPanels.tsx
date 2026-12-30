@@ -1,9 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { AlertTriangle, BadgeCheck, Bot, CheckCircle2, Send, Undo2 } from 'lucide-react';
-import { checkCorpusText, corpusLines, grammarHash, type LanguageDoc, type SentenceIssue, type SentenceType, type Text } from '../../engine';
-import { api, ApiError } from '../api';
-import { toast, update, useEngineLang } from '../store';
+import { useMemo } from 'react';
+import { AlertTriangle, BadgeCheck, CheckCircle2, Undo2 } from 'lucide-react';
+import { checkCorpusText, corpusLines, grammarHash, type SentenceIssue, type SentenceType, type Text } from '../../engine';
+import { update, useEngineLang } from '../store';
 import { usePassage } from './EnglishAssist';
 import { useDebounced } from './ui';
 
@@ -163,103 +161,6 @@ export function CorpusControls({ text, edit }: { text: Text; edit: Edit }) {
         <p className="hint">The grammar changed since approval and {check!.staleLines.length} line(s) now read differently. Check them, then approve again.</p>
       )}
       {!approved && <p className="hint">Approved texts (with their translation) become training data for a model, and examples it sees when helping you.</p>}
-    </div>
-  );
-}
-
-/** Ask the configured model (LM Studio, Claude…) for a translation; it uses the dictionary and grammar tools. */
-export function AskModel({ text, edit, lang }: { text: Text; edit: Edit; lang: LanguageDoc }) {
-  const [model, setModel] = useState<{ baseUrl: string; model: string } | null | undefined>(undefined);
-  const [prompt, setPrompt] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [res, setRes] = useState<{ reply: string; trace: { tool: string; args: unknown; result: string; ok: boolean }[] } | null>(null);
-  const [err, setErr] = useState('');
-  useEffect(() => {
-    api.aiModel().then((m) => setModel(m.baseUrl && m.model ? m : null), () => setModel(null));
-  }, []);
-  const lines = res ? res.reply.split('\n').filter((l) => l.trim().startsWith('»')).map((l) => l.replace(/^\s*»\s*/, '').trim()) : [];
-  const ask = async (content: string) => {
-    if (!content.trim()) return;
-    setBusy(true);
-    setErr('');
-    setRes(null);
-    try {
-      setRes(await api.aiChat(lang.id, [{ role: 'user', content }]));
-    } catch (e) {
-      setErr(e instanceof ApiError ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <div className="card stack">
-      <div className="row">
-        <Bot style={{ width: 17, color: 'var(--text-3)' }} />
-        <h3>Ask a model</h3>
-      </div>
-      {model === undefined ? null : model === null ? (
-        <p className="hint">
-          Connect a model (LM Studio on your PC, or any OpenAI-compatible service) under <Link to={`/l/${lang.id}/ai`}>AI &amp; corpus</Link>. It looks words up and builds and checks sentences
-          with your grammar, so it never makes up forms.
-        </p>
-      ) : (
-        <>
-          <div className="row">
-            <button className="btn sm" disabled={busy || !text.translation.trim()} onClick={() => ask(`Translate into ${lang.name}:\n${text.translation}`)}>
-              Translate the English
-            </button>
-            <button className="btn sm" disabled={busy || !text.body.trim()} onClick={() => ask(`Check this ${lang.name} text, fix any grammar mistakes, and translate it into English:\n${text.body}`)}>
-              Check my text
-            </button>
-          </div>
-          <div className="row nowrap">
-            <input className="input sm grow" value={prompt} onChange={(e) => setPrompt(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && ask(prompt)} placeholder={`Or ask anything, e.g. “How do I say ‘the singers will see the temple’?”`} />
-            <button className="btn sm primary icon" aria-label="Send" disabled={busy || !prompt.trim()} onClick={() => ask(prompt)}>
-              <Send />
-            </button>
-          </div>
-          {busy && <p className="hint">Thinking with {model.model}… local models can take a minute.</p>}
-          {err && <p className="err">{err}</p>}
-          {res && (
-            <div className="stack tight">
-              <div style={{ whiteSpace: 'pre-wrap' }} className="small">
-                {res.reply}
-              </div>
-              {lines.length > 0 && (
-                <div className="row">
-                  <button
-                    className="btn sm"
-                    onClick={() => {
-                      edit((t) => {
-                        t.body = (t.body.trim() ? t.body.trimEnd() + '\n' : '') + lines.join(' ');
-                        t.source = t.source === 'author' && t.body !== lines.join(' ') ? t.source : 'ai';
-                      });
-                      toast('Added to your text — check it before approving');
-                    }}
-                  >
-                    Add {lines.length === 1 ? 'the sentence' : `${lines.length} sentences`} to my text
-                  </button>
-                </div>
-              )}
-              {res.trace.length > 0 && (
-                <details>
-                  <summary className="hint" style={{ cursor: 'pointer' }}>
-                    {res.trace.length} tool {res.trace.length === 1 ? 'call' : 'calls'}
-                  </summary>
-                  <div className="stack tight" style={{ marginTop: 6 }}>
-                    {res.trace.map((t, i) => (
-                      <div key={i} className="hint mono" style={{ whiteSpace: 'pre-wrap', fontSize: '0.75rem' }}>
-                        {t.ok ? '✓' : '✗'} {t.tool} {JSON.stringify(t.args)}
-                        {'\n'}→ {t.result.slice(0, 400)}
-                      </div>
-                    ))}
-                  </div>
-                </details>
-              )}
-            </div>
-          )}
-        </>
-      )}
     </div>
   );
 }

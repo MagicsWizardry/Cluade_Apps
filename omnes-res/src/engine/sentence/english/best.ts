@@ -54,6 +54,11 @@ const asLimits = ({ kinds, noObject, arcs }: Ruled): Limits => ({
   },
 });
 
+/** The same sentence with these words taken for what the dictionary has them as. */
+export const readWithKinds = (lang: LanguageDoc, typed: string, english: English, kinds: Map<number, Lex['kind']>): TreeReading =>
+  readTree(lang, typed, english, asLimits({ kinds, noObject: new Set(), arcs: new Set() }));
+export const kindOfTag = (tag: string): Lex['kind'] | undefined => (Object.keys(TAGS) as Lex['kind'][]).find((k) => TAGS[k]!.has(tag));
+
 export function readBest(lang: LanguageDoc, typed: string, english: English): TreeReading {
   let best = readTree(lang, typed, english);
   let last = best;

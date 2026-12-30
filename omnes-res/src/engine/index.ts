@@ -30,4 +30,5 @@ export * from './merge';
 export {
   alternativeEnglish, buildPassage, checkCorpusText, checkEnglish, checkPassage, checkSentence, checkText, corpusLines, englishSenses, englishToConlang, leftOutWords, readsNew, renderEnglish, setEnglish,
   settleWithEnglish, trainingExport,
+  englishWordTypes, fittingConstructions, grammarOutline, looksLikeLanguage, type Construction, type WordType,
 } from './sentence';

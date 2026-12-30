@@ -113,6 +113,12 @@ A joining word that means "like" or "as" says the one that was typed (`joins`, `
 
 A warning on a right sentence is worse than none: `itIs` in `answer.ts` ("it is said that he is old": "it" can't be meant wrongly), `thanHeHas`, `apart` and `alone` in `read.ts` ("more than the king", "gave her what she wanted", "the good") each take one kind away.
 
+## What the helper knows by itself
+
+`advice.ts` is behind "Ask a model" on the Translation page. `wordTypes` names each English word from the tree (`tree` of a `TreeReading`, after `mend.ts`), and lets the dictionary overrule the parser. `constructionsFor` goes through `SPECS`: each has the English it fits (`fits`), the setting it needs (`missing`), and sentences to build an example from (`say`). An example is shown only if it reads back as its English with no warning and really has the construction (`has`). To add one, add a line to `SPECS`; nothing in it may name a word or an ending of one language. `englishWordTypes` works with the setting on Old too; examples are built the way the language is read.
+
+What the model is told is put together in `src/server/helper.ts` (`helperPrompt`: what goes first when it doesn't fit), and `src/server/model.ts` talks to it: Ollama through `/api/chat`, because `/v1` can't set the room and cuts a longer conversation without a word.
+
 ## Tests
 
     npm test             everything, the old engine's tests with the old way

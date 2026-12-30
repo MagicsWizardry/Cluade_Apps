@@ -13,6 +13,7 @@ import * as training from '../training';
 import * as translate from '../translate';
 import type { LanguageDoc } from '../types';
 import type { English } from './english/model';
+import { constructionsFor, wordTypes, type Construction, type WordType } from './advice';
 import { inMode } from './lab';
 
 let english: English | undefined;
@@ -51,3 +52,12 @@ export const englishSenses = either(translate.englishSenses);
 export const corpusLines = either(corpus.corpusLines);
 export const checkCorpusText = either(corpus.checkCorpusText);
 export const trainingExport = either(training.trainingExport);
+
+/** What each English word is and does in its sentence, whichever way the language is read; nothing until the parser is loaded. */
+export const englishWordTypes = (lang: LanguageDoc, english: string): WordType[] => { const e = ready(); return e ? wordTypes(lang, english, e) : []; };
+/** The constructions of the language's grammar that fit this English, each with an example built and read back. */
+export function fittingConstructions(lang: LanguageDoc, english: string): Construction[] {
+  const e = ready();
+  return e ? either((l) => constructionsFor(l, english, e))(lang) : [];
+}
+export { grammarOutline, looksLikeLanguage, type Construction, type WordType } from './advice';

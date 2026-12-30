@@ -409,15 +409,15 @@ const OLLAMA = 'http://localhost:11434/v1';
  * and answers on the Translation page. The engine calls it, so the address must be one the engine can reach.
  */
 function LocalAiCard() {
-  const [model, setModel] = useState<{ baseUrl: string; model: string; hasKey: boolean; categorize: boolean } | null>(null);
+  const [model, setModel] = useState<{ baseUrl: string; model: string; hasKey: boolean; categorize: boolean; room: number } | null>(null);
   const [models, setModels] = useState<string[]>([]);
   const [key, setKey] = useState('');
   const [test, setTest] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    api.aiModel().then(setModel, () => setModel({ baseUrl: '', model: '', hasKey: false, categorize: false }));
+    api.aiModel().then(setModel, () => setModel({ baseUrl: '', model: '', hasKey: false, categorize: false, room: 16000 }));
   }, []);
-  const saveModel = async (m: { baseUrl?: string; model?: string; apiKey?: string | null; categorize?: boolean }) => {
+  const saveModel = async (m: { baseUrl?: string; model?: string; apiKey?: string | null; categorize?: boolean; room?: number }) => {
     await api.setAiModel(m);
     modelSettingChanged();
     setModel(await api.aiModel());
@@ -487,6 +487,15 @@ function LocalAiCard() {
           Find models
         </button>
       </div>
+      <Field label="Room for the model" hint="How much it can hold at once: your text, the grammar, the conversation and its answer. More needs more memory on the graphics card; if answers get slow, choose less. Only Ollama lets the app set it; others are taken to have room for 8,000.">
+        <select className="input sm" aria-label="Room for the model" value={model.room} onChange={(e) => saveModel({ room: Number(e.target.value) })}>
+          {[8000, 16000, 32000].map((n) => (
+            <option key={n} value={n}>
+              {n.toLocaleString('en')} tokens{n === 16000 ? ' (usual)' : ''}
+            </option>
+          ))}
+        </select>
+      </Field>
       <label className="check">
         <input type="checkbox" checked={model.categorize} onChange={(e) => saveModel({ categorize: e.target.checked })} /> Use it to fill in word categories
       </label>
@@ -499,7 +508,7 @@ function LocalAiCard() {
             setTest(null);
             try {
               const r = await api.aiTest();
-              setTest(r.ok ? { ok: true, text: `Connected: ${r.model} answered in ${((r.ms ?? 0) / 1000).toFixed(1)} s.` } : { ok: false, text: r.error ?? 'No answer' });
+              setTest(r.ok ? { ok: true, text: `Connected: ${r.model} answered in ${((r.ms ?? 0) / 1000).toFixed(1)} s. ${r.ollama ? `Room set to ${(r.room ?? 0).toLocaleString('en')} tokens.` : 'Not Ollama: its room can’t be set from here, so the app keeps to 8,000 tokens.'}` } : { ok: false, text: r.error ?? 'No answer' });
             } catch (e) {
               setTest({ ok: false, text: e instanceof ApiError ? e.message : String(e) });
             } finally {

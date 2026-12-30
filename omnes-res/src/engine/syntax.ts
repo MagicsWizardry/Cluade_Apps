@@ -4269,16 +4269,21 @@ function checkSentenceWith(lang: LanguageDoc, text: string, choices: Record<numb
 // --------------------------------------------------------------- summaries
 
 /** A compact description of the language for a model's context window. */
-export function grammarSummary(lang: LanguageDoc, opts: { maxWords?: number } = {}): string {
+export function grammarSummary(lang: LanguageDoc, opts: { maxWords?: number; only?: Set<ID> } = {}): string {
+  // (`only`: the full rules, but of lists of words just these; no title, spelling, vocabulary or texts)
+  const { only } = opts;
+  const wanted = (w: Word) => !only || only.has(w.id);
   const syn = resolveSyntax(lang);
   const ctx = sentenceContext(lang);
   const g = lang.grammar;
   const lines: string[] = [];
-  lines.push(`# ${lang.name}${lang.autonym ? ` (${lang.autonym})` : ''}`);
-  if (lang.description) lines.push(lang.description);
-  lines.push('', '## Spelling', 'Letters → sounds (IPA): ' + lang.orthography.entries.map((e) => `${e.spelling}=${e.ipa}`).join(', '));
+  if (!only) lines.push(`# ${lang.name}${lang.autonym ? ` (${lang.autonym})` : ''}`);
+  if (!only && lang.description) lines.push(lang.description);
+  if (!only) lines.push('', '## Spelling', 'Letters → sounds (IPA): ' + lang.orthography.entries.map((e) => `${e.spelling}=${e.ipa}`).join(', '));
   lines.push('', '## Parts of speech and their categories');
+  const kinds = only && new Set(lang.words.filter(wanted).map((w) => w.posId));
   for (const p of g.partsOfSpeech) {
+    if (kinds && !kinds.has(p.id)) continue;
     const cats = posCategories(lang, p);
     lines.push(`- ${p.name} (${p.abbr})${cats.length ? ': ' + cats.map((c) => `${c.name} [${c.values.map((v) => `${v.name}=${v.abbr}`).join(', ')}]`).join('; ') : ': does not inflect'}`);
     for (const so of p.switchOffs ?? []) {
@@ -4310,7 +4315,7 @@ export function grammarSummary(lang: LanguageDoc, opts: { maxWords?: number } = 
   const how = (w: 'clause' | 'adjective' | 'genitive') => ({ always: 'always', usually: 'usually', free: 'freely, any order' })[orderRule(syn, w).strength];
   lines.push(`- Word order: ${syn.wordOrder} (${how('clause')}). Adjectives come ${syn.adjective} the noun (${how('adjective')}). Possessors come ${syn.genitive} the noun (${how('genitive')}).`);
   if (syn.roleMarking.subject || syn.roleMarking.object) lines.push('- Roles come from case and agreement, not position: words that agree may stand apart.');
-  const frames = lang.words.filter((w) => w.caseFrame && Object.keys(w.caseFrame).length);
+  const frames = lang.words.filter((w) => wanted(w) && w.caseFrame && Object.keys(w.caseFrame).length);
   if (frames.length)
     lines.push(
       `- Verbs with their own cases: ${frames
@@ -4322,7 +4327,7 @@ export function grammarSummary(lang: LanguageDoc, opts: { maxWords?: number } = 
   if (marks.length) lines.push(`- Case by role: ${marks.join('; ')}.`);
   if (syn.verbAgreesWith.length) lines.push(`- The verb agrees with its subject in: ${syn.verbAgreesWith.map((c) => g.categories.find((x) => x.id === c)?.name ?? c).join(', ')}.`);
   const sp = (w: Word) => spell(effectiveLemma(w, ctx), lang.orthography);
-  const preps = lang.words.filter((w) => wordKind(syn, w) === 'adposition');
+  const preps = lang.words.filter((w) => wanted(w) && wordKind(syn, w) === 'adposition');
   if (preps.length)
     lines.push(
       `- ${syn.adposition === 'post' ? 'Postpositions come after' : 'Prepositions come before'} their noun, which takes the case of the meaning: ${preps
@@ -4333,7 +4338,7 @@ export function grammarSummary(lang: LanguageDoc, opts: { maxWords?: number } = 
         })
         .join(', ')}.`,
     );
-  const ruled = lang.words.filter((w) => syn.connectorWordIds.includes(w.id) && w.meanings.some((m) => m.clauseNeeds && Object.values(m.clauseNeeds).some((vs) => vs?.length)));
+  const ruled = lang.words.filter((w) => wanted(w) && syn.connectorWordIds.includes(w.id) && w.meanings.some((m) => m.clauseNeeds && Object.values(m.clauseNeeds).some((vs) => vs?.length)));
   if (ruled.length)
     lines.push(
       `- Joining words ${syn.joinerPosition === 'end' ? 'end' : 'start'} the clause they introduce. Its verb must be: ${ruled
@@ -4351,7 +4356,7 @@ export function grammarSummary(lang: LanguageDoc, opts: { maxWords?: number } = 
   }
   const tenses = (t: { tense: ID; pairs: { main: ID[]; sub: ID[] }[] }) =>
     t.pairs.map((p) => `after ${p.main.map((v) => caseName(lang, { [t.tense]: v })).join('/')} → ${p.sub.map((v) => caseName(lang, { [t.tense]: v })).join('/')}`).join('; ');
-  for (const w of lang.words.filter((x) => syn.connectorWordIds.includes(x.id)))
+  for (const w of lang.words.filter((x) => wanted(x) && syn.connectorWordIds.includes(x.id)))
     for (const m of w.meanings) if (m.tensePairs?.pairs.length) lines.push(`- “${sp(w)}” (${m.gloss}) clauses: ${tenses(m.tensePairs)}.`);
   if (syn.sequence?.pairs.length) {
     const when = Object.entries(syn.sequence.when ?? {}).filter(([, vs]) => vs?.length);
@@ -4366,25 +4371,26 @@ export function grammarSummary(lang: LanguageDoc, opts: { maxWords?: number } = 
     }
   const verbal = g.partsOfSpeech.flatMap((p) => (p.participles ?? []).filter((d) => d.kind && d.kind !== 'participle'));
   if (verbal.length) lines.push(`- Verbal forms: ${verbal.map((d) => `${d.name} (${d.abbr}${d.cases?.length ? `, only ${d.cases.map((c) => lang.grammar.categories.flatMap((x) => x.values).find((v) => v.id === c)?.name ?? c).join('/')}` : ''})`).join(', ')}. A gerundive with the helper means “has to be …”.`);
-  const dep = lang.words.filter((w) => w.deponent);
+  const dep = lang.words.filter((w) => wanted(w) && w.deponent);
   if (dep.length) lines.push(`- Deponent verbs (passive endings, active meaning): ${dep.slice(0, 20).map((w) => `${sp(w)} (${primaryGloss(w)})`).join(', ')}.`);
-  const imp = lang.words.filter((w) => w.impersonal);
+  const imp = lang.words.filter((w) => wanted(w) && w.impersonal);
   if (imp.length) lines.push(`- Impersonal verbs (3rd singular only, no subject${syn.impersonalCase ? `; the person affected in the ${caseName(lang, syn.impersonalCase)}` : ''}): ${imp.slice(0, 20).map((w) => `${sp(w)} (${primaryGloss(w)})`).join(', ')}.`);
   if (syn.obligationAgentCase) lines.push(`- Obligation: gerundive + helper; who has to do it is in the ${caseName(lang, syn.obligationAgentCase)}.`);
   const absC = absoluteCase(lang, syn);
   if (absC)
     lines.push(`- Absolute phrases: a noun and a participle agreeing with it, both in the ${caseName(lang, absC)}, set off from the clause (“the city having been taken, …”).`);
-  const cl = lang.words.filter((w) => w.clitic);
+  const cl = lang.words.filter((w) => wanted(w) && w.clitic);
   if (cl.length) lines.push(`- Clitics, written joined to their neighbour: ${cl.map((w) => `-${sp(w)} (${primaryGloss(w)}, on the word ${w.clitic})`).join(', ')}.`);
   const rels = lang.words.filter((w) => w.special === 'relative');
   if (rels.length) lines.push(`- Relative pronouns (${rels.map(sp).join(', ')}) start a clause after their noun; they agree with that noun in gender and number but take their case from their role in their own clause.`);
-  const clauseVerbs = lang.words.filter((w) => w.complement);
+  const clauseVerbs = lang.words.filter((w) => wanted(w) && w.complement);
   const fname = { accInf: 'a clause with its subject in the accusative and its verb in the infinitive', question: 'an indirect question', infinitive: 'an infinitive' } as const;
   if (clauseVerbs.length) lines.push(`- Verbs that take a clause: ${clauseVerbs.map((w) => `${sp(w)} (${primaryGloss(w)}): ${fname[w.complement!.type]}`).join('; ')}.`);
   if (syn.question?.particleWordId) lines.push(`- Questions use the particle “${spell(ctx.byId.get(syn.question.particleWordId)?.lemma ?? '', lang.orthography)}” at the ${syn.question.position ?? 'end'}.`);
   if (syn.negation?.particleWordId) lines.push(`- Negation uses “${spell(ctx.byId.get(syn.negation.particleWordId)?.lemma ?? '', lang.orthography)}” ${syn.negation.position === 'after-verb' ? 'after' : 'before'} the verb.`);
   if (syn.negation?.commandWordId)
     lines.push(`- Commands and wishes use “${spell(ctx.byId.get(syn.negation.commandWordId)?.lemma ?? '', lang.orthography)}” for “not”, ${(syn.negation.commandPosition ?? syn.negation.position) === 'after-verb' ? 'after' : 'before'} the verb.`);
+  if (only) return lines.join('\n').trim();
   if (lang.ai?.styleNotes) lines.push('', '## Style', lang.ai.styleNotes);
   const max = opts.maxWords ?? 400;
   lines.push('', `## Vocabulary${lang.words.length > max ? ` (first ${max} of ${lang.words.length}; use the lookup tool for more)` : ''}`);

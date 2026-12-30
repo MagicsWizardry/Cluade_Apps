@@ -2,7 +2,7 @@
  * Phase 2: tools for AI models. The same tools are offered three ways:
  *  - a plain HTTP API under /api/ai/... (cookie login or an API token)
  *  - an MCP endpoint at /mcp (streamable HTTP, JSON responses), for LM Studio, Claude and others
- *  - a chat proxy (/api/ai/chat) that runs a tool loop against any OpenAI-compatible model
+ *  - a chat proxy (/api/ai/chat) for "Ask a model" (helper.ts), against Ollama or any OpenAI-compatible model (model.ts)
  * The model picks words and structure; the engine makes and checks every form.
  */
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -10,6 +10,8 @@ import type { DatabaseSync } from 'node:sqlite';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { VERSION } from '../version';
 import { connectedApps, initOAuthTables, oauthCaller, oauthTokenValid, revokeApp } from './oauth';
+import { buildFrom, checkReply, checkSentences, forAnswer, grammarAbout, HELPER_TOOLS, helperPrompt, tokensIn, type PageText, type Said } from './helper';
+import { askModel, DEFAULT_ROOM, isOllama, listModels, ModelError, roomOf, ROOMS, toolMessage, type Answer, type ModelSettings } from './model';
 import { makeWriteTools, WriteError, type WriteCtx } from './writetools';
 import {
   kindName,
@@ -178,8 +180,7 @@ const phraseSchema = {
   required: ['word'],
 };
 
-export function makeTools(db: DatabaseSync): ToolDef[] {
-  const L = loader(db);
+export function makeTools(db: DatabaseSync, L = loader(db)): ToolDef[] {
   const phrase = (lang: LanguageDoc, p: any, posHint?: string): PhraseSpec | undefined => {
     if (!p) return undefined;
     if (typeof p === 'string') p = { word: p };
@@ -355,13 +356,17 @@ const asText = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v, nu
 
 // ------------------------------------------------------------------ routes
 
+const GONE = '(left out: no more room)';
+const LOOKED_UP = 'some of what the model looked up';
+
 const INSTRUCTIONS =
   'Tools for writing in constructed languages made with Omnes Res. Start with language_overview. Choose words with lookup, build clauses with build_sentence (it applies word order, case and agreement), and run check_sentence on anything you write before showing it. Never invent words: if a word is missing, say so and suggest an English gloss the author could add. ' +
   'Changing things (only when the author asks, and only if their key allows changes): get_grammar shows the grammar as stored; update_grammar, add_word, edit_word, delete_word and convert_infixes change it. Run them with dry_run first for anything bigger than one word and show the author what would change. Each change is kept in History so it can be undone.';
 
 export function registerAi(app: FastifyInstance, db: DatabaseSync, opts: { cookieAuthed: (req: FastifyRequest) => boolean; resourceMetadataUrl?: (req: FastifyRequest) => string }) {
   initAiTables(db);
-  const tools = makeTools(db);
+  const langs = loader(db);
+  const tools = makeTools(db, langs);
   const allowed = (req: FastifyRequest) => opts.cookieAuthed(req) || tokenValid(db, req);
 
   // ---- tokens (browser only)
@@ -452,13 +457,13 @@ export function registerAi(app: FastifyInstance, db: DatabaseSync, opts: { cooki
   app.delete('/mcp', async (_req, reply) => reply.code(200).send());
 
   // ---- model settings and chat proxy
-  const getModel = () => {
+  const getModel = (): ModelSettings => {
     const row = db.prepare("SELECT value FROM meta WHERE key = 'ai_model'").get() as { value: string } | undefined;
-    return row ? (JSON.parse(row.value) as { baseUrl: string; model: string; apiKey?: string; categorize?: boolean }) : { baseUrl: '', model: '' };
+    return row ? (JSON.parse(row.value) as ModelSettings) : { baseUrl: '', model: '' };
   };
   app.get('/api/ai/model', async () => {
     const m = getModel();
-    return { baseUrl: m.baseUrl, model: m.model, hasKey: !!m.apiKey, categorize: !!m.categorize };
+    return { baseUrl: m.baseUrl, model: m.model, hasKey: !!m.apiKey, categorize: !!m.categorize, room: m.room ?? DEFAULT_ROOM };
   });
   // One tiny question, to say plainly whether the model works and what to do if not.
   app.post('/api/ai/test', async () => {
@@ -466,40 +471,31 @@ export function registerAi(app: FastifyInstance, db: DatabaseSync, opts: { cooki
     if (!m.baseUrl) return { ok: false, error: 'Fill in the address first (for Ollama on this PC: http://localhost:11434/v1).' };
     if (!m.model) return { ok: false, error: 'Choose a model first: press “Find models”, or type its name (e.g. llama3.2:3b).' };
     const t0 = Date.now();
-    let res: Response;
+    let reply: string;
     try {
-      res = await fetch(`${m.baseUrl}/chat/completions`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...(m.apiKey ? { Authorization: `Bearer ${m.apiKey}` } : {}) },
-        body: JSON.stringify({ model: m.model, messages: [{ role: 'user', content: 'Reply with the single word: ready' }], temperature: 0, max_tokens: 5 }),
-        signal: AbortSignal.timeout(120_000),
-      });
+      reply = (await askModel(m, { messages: [{ role: 'user', content: 'Reply with the single word: ready' }], temperature: 0, longest: 5, timeout: 120_000 })).content;
     } catch (e) {
-      const msg = String((e as Error & { cause?: { code?: string } }).cause?.code ?? (e as Error).message);
-      if (/ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|fetch failed/i.test(msg))
+      if (!(e instanceof ModelError)) throw e;
+      const msg = e.message;
+      if (!e.reached && /ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|fetch failed/i.test(msg))
         return { ok: false, error: `Nothing answers at ${m.baseUrl}. Is Ollama running? (Start it from the Start menu; on another PC it must listen on the network: OLLAMA_HOST=0.0.0.0.)` };
-      if (/timeout|abort/i.test(msg)) return { ok: false, error: `${m.baseUrl} took over 2 minutes to answer. The model may still be loading; try again in a minute.` };
-      return { ok: false, error: `Couldn’t reach ${m.baseUrl}: ${msg}` };
+      if (!e.reached && /timeout|abort/i.test(msg)) return { ok: false, error: `${m.baseUrl} took over 2 minutes to answer. The model may still be loading; try again in a minute.` };
+      if (!e.reached) return { ok: false, error: `Couldn’t reach ${m.baseUrl}: ${msg}` };
+      if (e.status === 404 && /model/i.test(e.body)) return { ok: false, error: `The model “${m.model}” isn’t downloaded. In a terminal, run: ollama pull ${m.model}` };
+      if (msg === 'not JSON') return { ok: false, error: `${m.baseUrl} answered, but not like an OpenAI-compatible server. For Ollama the address ends in /v1.` };
+      return { ok: false, error: msg };
     }
-    const body = await res.text();
-    if (res.status === 404 && /model/i.test(body)) return { ok: false, error: `The model “${m.model}” isn’t downloaded. In a terminal, run: ollama pull ${m.model}` };
-    if (!res.ok) return { ok: false, error: `The model answered ${res.status}: ${body.slice(0, 300)}` };
-    let reply = '';
-    try {
-      reply = (JSON.parse(body) as any).choices?.[0]?.message?.content ?? '';
-    } catch {
-      return { ok: false, error: `${m.baseUrl} answered, but not like an OpenAI-compatible server. For Ollama the address ends in /v1.` };
-    }
-    return { ok: true, model: m.model, ms: Date.now() - t0, reply: reply.trim().slice(0, 40) };
+    return { ok: true, model: m.model, ms: Date.now() - t0, reply: reply.trim().slice(0, 40), room: await roomOf(m), ollama: await isOllama(m) };
   });
   app.put('/api/ai/model', async (req) => {
-    const b = (req.body ?? {}) as { baseUrl?: string; model?: string; apiKey?: string | null; categorize?: boolean };
+    const b = (req.body ?? {}) as { baseUrl?: string; model?: string; apiKey?: string | null; categorize?: boolean; room?: number };
     const cur = getModel();
     const next = {
       baseUrl: String(b.baseUrl ?? cur.baseUrl).trim().replace(/\/+$/, ''),
       model: String(b.model ?? cur.model).trim(),
       apiKey: b.apiKey === null ? undefined : b.apiKey ? String(b.apiKey) : cur.apiKey,
       categorize: b.categorize ?? cur.categorize,
+      room: ROOMS.includes(Number(b.room)) ? Number(b.room) : cur.room,
     };
     db.prepare("INSERT INTO meta (key, value) VALUES ('ai_model', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(next));
     return { ok: true };
@@ -508,69 +504,63 @@ export function registerAi(app: FastifyInstance, db: DatabaseSync, opts: { cooki
     const m = getModel();
     if (!m.baseUrl) return reply.code(400).send({ error: 'Set the model address first' });
     try {
-      const r = await fetch(`${m.baseUrl}/models`, { headers: m.apiKey ? { Authorization: `Bearer ${m.apiKey}` } : {}, signal: AbortSignal.timeout(8000) });
-      const j = (await r.json()) as { data?: { id: string }[] };
-      return (j.data ?? []).map((x) => x.id);
+      return await listModels(m);
     } catch (e) {
       return reply.code(502).send({ error: `Couldn’t reach ${m.baseUrl}: ${(e as Error).message}` });
     }
   });
 
+  // The helper on the Translation page: it gets both text boxes with what the app worked out, as much as there is room for.
   app.post('/api/ai/chat', async (req, reply) => {
-    const { language, messages } = (req.body ?? {}) as { language?: string; messages?: { role: string; content: string }[] };
+    const { language, messages, text } = (req.body ?? {}) as { language?: string; messages?: Said[]; text?: PageText };
     const m = getModel();
     if (!m.baseUrl || !m.model) return reply.code(400).send({ error: 'Choose a model under AI & corpus first' });
-    const oaTools = tools
-      .filter((t) => t.name !== 'list_languages' && !t.write)
-      .map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.inputSchema } }));
-    let overview = '';
+    const asked = (messages ?? []).filter((x) => (x.role === 'user' || x.role === 'assistant') && typeof x.content === 'string' && x.content.trim()).map(({ role, content }) => ({ role, content }));
+    if (asked[asked.length - 1]?.role !== 'user') return reply.code(400).send({ error: 'Nothing was asked' });
+    let lang: LanguageDoc;
     try {
-      overview = grammarSummary(loader(db).load(language), { maxWords: 250 });
+      lang = langs.load(language);
     } catch (e) {
       return reply.code(400).send({ error: (e as Error).message });
     }
-    const convo: any[] = [
-      {
-        role: 'system',
-        content: `${INSTRUCTIONS}\nThe language is ${language ? `“${language}”` : 'the only one on the server'}; pass it as "language" to every tool.\nWhen you give a translation, put each sentence of the language on its own line starting with "» ", followed by a line with the English.\n\n${overview}`,
-      },
-      ...(messages ?? []),
-    ];
+    const room = await roomOf(m), ollama = await isOllama(m);
+    const prompt = helperPrompt(lang, text ?? {}, asked, room);
+    const leftOut = [...prompt.leftOut];
+    const convo: Record<string, unknown>[] = prompt.messages.map((x) => ({ ...x }));
     const trace: { tool: string; args: unknown; result: string; ok: boolean }[] = [];
-    for (let round = 0; round < 10; round++) {
-      let res: Response;
+    const run = (name: string, args: any): { ok: boolean; result: unknown } => {
+      if (name === 'build') return { ok: true, result: buildFrom(lang, String(args?.english ?? '')) };
+      if (name === 'grammar') return { ok: true, result: grammarAbout(lang, String(args?.about ?? '')) };
+      if (name === 'check') return { ok: true, result: checkSentences(lang, String(args?.text ?? ''), String(args?.english ?? '')) };
+      return runTool(tools, name, { ...args, language: lang.id, ...(name === 'lookup' ? { limit: 6 } : {}) });
+    };
+    const used = () => tokensIn(JSON.stringify(HELPER_TOOLS)) + convo.reduce((n, x) => n + tokensIn(JSON.stringify(x)), 0);
+    const full = () => used() > room - forAnswer(room);
+    for (let round = 0; ; round++) {
+      // what was looked up first goes first; the text and the question stay
+      for (const x of convo) if (full() && x.role === 'tool' && x.content !== GONE) { x.content = GONE; if (!leftOut.includes(LOOKED_UP)) leftOut.push(LOOKED_UP); }
+      const last = round >= 8 || full();
+      let a: Answer;
       try {
-        res = await fetch(`${m.baseUrl}/chat/completions`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...(m.apiKey ? { Authorization: `Bearer ${m.apiKey}` } : {}) },
-          body: JSON.stringify({ model: m.model, messages: convo, tools: oaTools, temperature: 0.4 }),
-          signal: AbortSignal.timeout(180_000),
-        });
+        a = await askModel(m, { messages: last && round ? [...convo, { role: 'user', content: 'Answer now with what you have, without tools.' }] : convo, tools: last ? undefined : HELPER_TOOLS, temperature: 0.3, ...(ollama ? { longest: forAnswer(room) } : {}) });
       } catch (e) {
-        return reply.code(502).send({ error: `Couldn’t reach the model at ${m.baseUrl}: ${(e as Error).message}`, trace });
+        if (!(e instanceof ModelError)) throw e;
+        return reply.code(502).send({ error: e.reached ? (e.message === 'not JSON' ? `${m.baseUrl} answered, but not like a model server.` : e.message) : `Couldn’t reach the model at ${m.baseUrl}: ${e.message}`, trace });
       }
-      if (!res.ok) return reply.code(502).send({ error: `The model answered ${res.status}: ${(await res.text()).slice(0, 400)}`, trace });
-      const j = (await res.json()) as any;
-      const msg = j.choices?.[0]?.message;
-      if (!msg) return reply.code(502).send({ error: 'The model sent no answer', trace });
-      convo.push(msg);
-      const calls = msg.tool_calls ?? [];
-      if (!calls.length) return { reply: msg.content ?? '', trace };
-      for (const c of calls) {
-        let args: unknown = {};
-        try {
-          args = JSON.parse(c.function?.arguments || '{}');
-        } catch {
-          /* keep {} */
-        }
-        if (args && typeof args === 'object' && !(args as any).language && language) (args as any).language = language;
-        const r = runTool(tools, c.function?.name, args);
-        const text = asText(r.result);
-        trace.push({ tool: c.function?.name, args, result: text.slice(0, 2000), ok: r.ok });
-        convo.push({ role: 'tool', tool_call_id: c.id, content: text });
+      if (last || !a.calls.length) {
+        const answer = a.content || 'The model gave no answer. Ask again, or try a simpler question.';
+        return { reply: answer, trace, checked: checkReply(lang, answer), leftOut, room, cut: a.cut };
+      }
+      convo.push(a.message);
+      for (const c of a.calls) {
+        const r = run(c.name, c.args);
+        const longest = Math.round(room * 0.4); // (letters: about an eighth of the room)
+        const whole = typeof r.result === 'string' ? r.result : JSON.stringify(r.result);
+        const content = whole.length > longest ? `${whole.slice(0, longest)} … (cut: ask for something narrower)` : whole;
+        trace.push({ tool: c.name, args: c.args, result: whole.slice(0, 2000), ok: r.ok });
+        convo.push(toolMessage(c, content));
       }
     }
-    return { reply: 'The model kept calling tools without answering. Try a simpler request.', trace };
   });
 
   // Suggest noun kinds / verb requirements. Nothing is saved here; the page shows them for review.
@@ -595,19 +585,13 @@ export function registerAi(app: FastifyInstance, db: DatabaseSync, opts: { cooki
       'Words:',
       ...list.map((w) => `${w.id}: ${w.pos} "${w.gloss}"${w.pos === 'verb' && w.transitive === false ? ' (no object)' : ''}`),
     ].join('\n');
-    let res: Response;
+    let content: string;
     try {
-      res = await fetch(`${m.baseUrl}/chat/completions`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...(m.apiKey ? { Authorization: `Bearer ${m.apiKey}` } : {}) },
-        body: JSON.stringify({ model: m.model, messages: [{ role: 'user', content: prompt }], temperature: 0.1 }),
-        signal: AbortSignal.timeout(180_000),
-      });
+      content = (await askModel(m, { messages: [{ role: 'user', content: prompt }], temperature: 0.1 })).content;
     } catch (e) {
-      return reply.code(502).send({ error: `Couldn’t reach the model at ${m.baseUrl}: ${(e as Error).message}` });
+      if (!(e instanceof ModelError)) throw e;
+      return reply.code(502).send({ error: e.reached ? e.message : `Couldn’t reach the model at ${m.baseUrl}: ${e.message}` });
     }
-    if (!res.ok) return reply.code(502).send({ error: `The model answered ${res.status}: ${(await res.text()).slice(0, 400)}` });
-    const content: string = ((await res.json()) as any).choices?.[0]?.message?.content ?? '';
     const json = content.slice(content.indexOf('{'), content.lastIndexOf('}') + 1);
     let parsed: Record<string, { kinds?: unknown; subject?: unknown; object?: unknown; takesObject?: unknown }>;
     try {

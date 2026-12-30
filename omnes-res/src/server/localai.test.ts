@@ -75,7 +75,7 @@ describe('local AI', () => {
     const r = await test();
     expect(r).toMatchObject({ ok: true, model: 'llama3.2:3b', reply: 'ready' });
     expect((await app.inject({ method: 'GET', url: '/api/ai/models' })).json()).toEqual(['llama3.2:3b']);
-    expect((await app.inject({ method: 'GET', url: '/api/ai/model' })).json()).toEqual({ baseUrl: fakeUrl, model: 'llama3.2:3b', hasKey: false, categorize: true });
+    expect((await app.inject({ method: 'GET', url: '/api/ai/model' })).json()).toEqual({ baseUrl: fakeUrl, model: 'llama3.2:3b', hasKey: false, categorize: true, room: 16000 });
     await put({ model: 'llama3.2:3b' });
     expect((await app.inject({ method: 'GET', url: '/api/ai/model' })).json().categorize).toBe(true);
   });

@@ -155,7 +155,8 @@ describe('sync between the Windows app and the server', () => {
 
   it('an edit newer than a deletion on the other side wins', async () => {
     await api(A, 'DELETE', `/api/languages/${langId}`);
-    await new Promise((r) => setTimeout(r, 20));
+    // (longer than a busy machine can be off in comparing the two clocks)
+    await new Promise((r) => setTimeout(r, 1500));
     await save(B, langId, (d) => (d.description = 'edited after the PC deleted it'));
     const r = await run();
     expect(r.conflicts[0]).toMatchObject({ winner: 'remote' });

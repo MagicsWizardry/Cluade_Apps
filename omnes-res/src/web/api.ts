@@ -1,4 +1,4 @@
-import type { LanguageDoc, LanguageSummary, Project } from '../engine';
+import type { LanguageDoc, LanguageSummary, Project, Text as PageText } from '../engine';
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public data?: any) {
@@ -34,6 +34,18 @@ export interface Session {
 }
 export type ProjectWithLangs = Project & { languages: LanguageSummary[] };
 
+/** What a model answered on the Translation page, and what the app found in it. */
+export interface ModelReply {
+  reply: string;
+  trace: { tool: string; args: unknown; result: string; ok: boolean }[];
+  /** the answer's sentences in the language, each checked */
+  checked: { text: string; english?: string; reads: string; ok: boolean; problems: { severity: 'error' | 'warning' | 'note'; message: string; suggestion?: string }[] }[];
+  /** what didn't fit in the model's room */
+  leftOut: string[];
+  room: number;
+  cut: boolean;
+}
+
 export const api = {
   session: () => req<Session>('GET', '/api/session'),
   login: (password: string) => req<{ ok: true }>('POST', '/api/login', { password }),
@@ -68,17 +80,17 @@ export const api = {
   setTokenWrite: (id: string, canWrite: boolean) => req('PUT', `/api/tokens/${encodeURIComponent(id)}`, { canWrite }),
   createToken: (name: string) => req<{ id: string; token: string }>('POST', '/api/tokens', { name }),
   deleteToken: (id: string) => req('DELETE', `/api/tokens/${id}`),
-  aiModel: () => req<{ baseUrl: string; model: string; hasKey: boolean; categorize: boolean }>('GET', '/api/ai/model'),
-  setAiModel: (m: { baseUrl?: string; model?: string; apiKey?: string | null; categorize?: boolean }) => req('PUT', '/api/ai/model', m),
-  aiTest: () => req<{ ok: boolean; error?: string; model?: string; ms?: number; reply?: string }>('POST', '/api/ai/test'),
+  aiModel: () => req<{ baseUrl: string; model: string; hasKey: boolean; categorize: boolean; room: number }>('GET', '/api/ai/model'),
+  setAiModel: (m: { baseUrl?: string; model?: string; apiKey?: string | null; categorize?: boolean; room?: number }) => req('PUT', '/api/ai/model', m),
+  aiTest: () => req<{ ok: boolean; error?: string; model?: string; ms?: number; reply?: string; room?: number; ollama?: boolean }>('POST', '/api/ai/test'),
   aiModels: () => req<string[]>('GET', '/api/ai/models'),
   suggestKinds: (body: { words: { id: string; gloss: string; pos: 'noun' | 'verb'; transitive?: boolean }[]; kinds: { id: string; name: string }[]; groups: { id: string; name: string }[] }) =>
     req<{ suggestions: Record<string, { kinds?: string[]; subject?: string[]; object?: string[]; takesObject?: boolean }> }>('POST', '/api/ai/suggest-kinds', body),
   backups: () => req<BackupInfo>('GET', '/api/backups'),
   setBackupSettings: (s: Partial<BackupSettings>) => req<BackupSettings>('PUT', '/api/backups/settings', s),
   runBackup: () => req<BackupStatus>('POST', '/api/backups/run', {}),
-  aiChat: (language: string, messages: { role: 'user' | 'assistant'; content: string }[]) =>
-    req<{ reply: string; trace: { tool: string; args: unknown; result: string; ok: boolean }[] }>('POST', '/api/ai/chat', { language, messages }),
+  aiChat: (language: string, messages: { role: 'user' | 'assistant'; content: string }[], text?: { body: string; translation: string; picks?: PageText['parseChoices']; intended?: string[] }) =>
+    req<ModelReply>('POST', '/api/ai/chat', { language, messages, text }),
   import: (data: unknown, projectId?: string) =>
     req<{ projectId: string; languageIds: string[] }>('POST', `/api/import${projectId ? `?projectId=${projectId}` : ''}`, data),
   exportUrl: (projectId: string, opts: { audio?: boolean; language?: string } = {}) =>

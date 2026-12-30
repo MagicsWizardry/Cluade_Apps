@@ -14,7 +14,7 @@ import {
   type EnglishClauseReading, type EnglishInfinitive, type EnglishNoun, type EnglishParticipial, type ID, type LanguageDoc, type Lex, type Word,
 } from '../engine';
 import type { English, Limits, ParsedWord } from './model';
-import { mend } from './mend';
+import { mend, type Node } from './mend';
 import { thanks } from './opening';
 import { tokenize } from './tokenize';
 
@@ -25,6 +25,8 @@ export interface TreeReading {
   /** other signs that the tree is wrong */
   odd: { word: number; why: 'object' | 'kind' | 'role' | 'main'; not?: number }[];
   words: ParsedWord[];
+  /** the same, with the parser's slips put right */
+  tree?: Node[];
   /** what the dictionary has each word as */
   kinds: Lex['kind'][][];
 }
@@ -1596,5 +1598,5 @@ export function readTree(lang: LanguageDoc, typed: string, english: English, lim
   for (const c of out) if (c.joiner && c.verb?.wordIds.length && !/^(that|than|after|before|as if)$/.test(c.joiner) && !joins(c.joiner) && !(c.joiner === 'whether' && joins('if')) && !(D.absolute && /^(with|once|while|when|as)$/.test(c.joiner))) c.unknown.push(c.joiner);
   const place1 = (u: string) => { const f = u.split(' ')[0]; const k = T.findIndex((t) => t.low === f); return k < 0 ? T.length : k; };
   for (const c of out) c.unknown = [...new Set(c.unknown)].sort((a, b) => place1(a) - place1(b));
-  return { clauses: out, left, odd, words, kinds: T.map((t) => [...new Set(lexOf(t).map((l) => l.kind))]) };
+  return { clauses: out, left, odd, words, tree: T, kinds: T.map((t) => [...new Set(lexOf(t).map((l) => l.kind))]) };
 }

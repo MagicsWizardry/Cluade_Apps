@@ -1733,3 +1733,26 @@ ul.tree ul > li::before {
   border-color: color-mix(in srgb, var(--accent) 40%, transparent);
   vertical-align: middle;
 }
+
+/* "Ask a model": word types, questions, checked sentences */
+.word-types {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 260px;
+  overflow-y: auto;
+}
+.word-types li {
+  padding: 1px 0;
+}
+.ask-turn {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+.ask-question {
+  font-weight: 600;
+}
+.checked-sentences {
+  border-left: 2px solid var(--line);
+  padding-left: 8px;
+}

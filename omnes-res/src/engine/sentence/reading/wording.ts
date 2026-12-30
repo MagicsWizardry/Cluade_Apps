@@ -6,6 +6,7 @@
 import { checkSentence, compareEnglish, coordinates, formEnglish, glossText, isCopula, leftOutWords, linkingOf, plainEnglish, primaryGloss, pronounPos, renderEnglish, resolveSyntax, sentenceContext, settleWithEnglishOld, valueMeansAll, wordKind, type CheckedClause, type CheckResult, type EnglishClauseReading, type LanguageDoc, type Word, type Wording } from '../engine';
 import type { Rel } from '../grammar/tree';
 import { isNumber } from '../numbers';
+import { dictionaryOf } from '../english/read';
 import { LOOKS } from './chart';
 import { otherPick, treeOf } from './read';
 import { inOrder, type Read, type Reading } from './settle';
@@ -325,24 +326,36 @@ function owners(lang: LanguageDoc, text: string, english: string, settled: Recor
   const fit = (t.alternatives ?? []).filter((a) => a.wordId === t.wordId && whose(a.wordId, a.bundle) === typed[0]);
   return fit.length ? { ...settled, [-(said[0] + 1)]: fit[0].reading } : undefined;
 }
+/** Whether the text has a word for each of these English ones (small words, said by a form as often as not, aside). */
+function canSay(lang: LanguageDoc, text: string, lost: string[]): boolean {
+  const { by } = dictionaryOf(lang), there = new Set(glossText(lang, text).flatMap((t) => t.readings.map((x) => x.wordId.split('~')[0])));
+  return lost.flatMap((x) => x.toLowerCase().split(' ')).every((x) => {
+    if (/^(am|is|are|was|were|be|been|being|has|have|had|having|do|does|did|will|would|shall|should|can|could|may|might|must|let|so|as|like|one|that)$/.test(x)) return true;
+    const own = (by.get(x) ?? []).filter((p) => p.lex.wordId && /^(noun|verb|adj)$/.test(p.lex.kind));
+    return !own.length || own.some((p) => there.has(p.lex.wordId!.split('~')[0]));
+  });
+}
 /** Of the old reading and the new one, the one that says what was typed: "You are no one", not "You are in no one". */
 function eitherWay(lang: LanguageDoc, text: string, english: string, mine: Record<number, number>, settled: Record<number, number>): Record<number, number> | undefined {
   if (Object.keys(settled).some((k) => Number(k) >= 0)) return undefined;
-  const r = checkSentence(lang, text, settled), pick = otherPick(r);
-  if (pick === undefined) return undefined;
+  const r = checkSentence(lang, text, settled), other = otherPick(r);
+  if (!other) return undefined;
   const wordsIn = (x: string): string[] => plainEnglish(x).toLowerCase().match(/[a-z']+/g) ?? [], typed = wordsIn(english);
   // how many words are lost or new, and how many stand elsewhere
-  const off = (choices: Record<number, number>, read = checkSentence(lang, text, choices)): [number, number] => {
+  const off = (choices: Record<number, number>, read = checkSentence(lang, text, choices)): [number, number, string[]] => {
     const said = renderEnglish(lang, read), d = compareEnglish(english, said), ws = wordsIn(said);
-    return [d.lost.length + d.changed.length + d.added.length + leftOutWords(lang, read, said).length, Math.max(typed.length, ws.length) - inOrder(typed, ws)];
+    return [d.lost.length + d.changed.length + d.added.length + leftOutWords(lang, read, said).length, Math.max(typed.length, ws.length) - inOrder(typed, ws), d.lost];
   };
   const now = off(settled, r);
   if (!now[0] && !now[1]) return undefined;
-  // (the other one was read with the words picked for this one: once more with its own)
-  const own = settleWithEnglishOld(lang, text, english, { ...mine, 0: pick });
-  let best: Record<number, number> | undefined;
-  for (const choices of [{ ...settled, 0: pick }, own]) { const x = off(choices); if (!x[0] && (now[0] > 0 || x[1] < now[1])) { best = choices; break; } }
-  return best;
+  // a word that no form of the text can mean isn't found by reading it another way
+  if (now[0] && !canSay(lang, text, now[2])) return undefined;
+  const fits = (x: [number, number, string[]]) => !x[0] && (now[0] > 0 || x[1] < now[1]);
+  const same: Record<number, number> = { ...settled, 0: other.pick }, x = off(same, other.read());
+  if (fits(x)) return same;
+  // (read with the words picked for this one: once more with its own)
+  const own = settleWithEnglishOld(lang, text, english, { ...mine, 0: other.pick });
+  return Object.keys({ ...own, ...same }).some((k) => own[Number(k)] !== same[Number(k)]) && fits(off(own)) ? own : undefined;
 }
 /** what the typed English still says of the words: who does what, and "like" or "as" */
 function who(lang: LanguageDoc, text: string, english: string, mine: Record<number, number>, settled: Record<number, number>): Record<number, number> | undefined {

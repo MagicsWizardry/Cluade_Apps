@@ -71,6 +71,19 @@ jobs:
             omnes-res/desktop/release/latest.yml
           retention-days: 14
 
+      # A build that isn't released yet, to try beside the installed app: nothing to install, and its data in its own folder
+      - name: Folder for a test copy
+        if: github.ref != 'refs/heads/main'
+        working-directory: omnes-res/desktop/release/win-unpacked
+        run: printf '@echo off\r\nrem A test copy: its data stays in "test-data" beside this file, apart from the installed Omnes Res.\r\nset "OMNES_USER_DATA=%%~dp0test-data"\r\nstart "" "%%~dp0Omnes Res.exe"\r\n' > "Start test copy.cmd"
+
+      - uses: actions/upload-artifact@v4
+        if: github.ref != 'refs/heads/main'
+        with:
+          name: OmnesRes-test-copy
+          path: omnes-res/desktop/release/win-unpacked
+          retention-days: 14
+
       - name: Publish to the omnes-res-desktop release
         if: github.ref == 'refs/heads/main'
         env:
