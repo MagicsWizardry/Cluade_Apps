@@ -11,7 +11,7 @@ import {
 } from '../engine';
 import type { Grammar } from '../grammar/rules';
 import { firstOf, tokensOf, type Read, type Reading } from './settle';
-import type { Cand, Words } from './words';
+import { isPassive, type Cand, type Words } from './words';
 
 const kid = (n: Read, rel: Read['rel']) => n.kids.find((k) => k.rel === rel);
 /** what an infinitive hangs on */
@@ -354,7 +354,9 @@ function warningsOf(g: Grammar, w: Words, r: Reading, p: Part, before: Part | un
     const cases = governedCases(a.word);
     return !cases.length || cases.some((m) => Object.entries(m.bundle).every(([k, v]) => n.b[k] === undefined || n.b[k] === v));
   });
-  e = { ...e, issues: e.issues.filter((x) => !(/ has no noun\b/.test(x.message) && hasNoun(x.token))) };
+  // ("it is said that he is old": "it" is only what the rest is told of, not what's said)
+  const itIs = (x: SentenceIssue) => x.kind === 'meaning' && c.kids.some((k) => k.rel === 'subject' && k.at === x.token && !!k.c && g.isPronoun(k.c.word) && !k.c.pointing) && c.kids.some((k) => k.rel === 'infinitive' || k.rel === 'asked') && isPassive(g.lang, c.c!.word, c.c!.b);
+  e = { ...e, issues: e.issues.filter((x) => !(/ has no noun\b/.test(x.message) && hasNoun(x.token)) && !itIs(x)) };
   if (!differ.size) {
     // (what ties this clause to another is only known here)
     const outer = p.links.filter((l) => !e.links.some((x) => x.from === l.from && x.to === l.to) && (l.type === 'relative' || l.type === 'clause' || l.type === 'headless' || l.shared || !p.toks.includes(l.to)));

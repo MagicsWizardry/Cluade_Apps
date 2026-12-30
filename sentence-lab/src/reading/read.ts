@@ -96,6 +96,15 @@ function same<T extends CheckResult>(to: T, from: CheckResult): T {
 const wordPicks = (choices: Record<number, number>) => Object.fromEntries(Object.entries(choices).filter(([k]) => Number(k) < 0));
 const WEIGHT = { error: 3, warning: 1, note: 0.25 };
 
+/** "more houses than the king (has)": beside "than" the subject's case is right too, whatever is compared */
+function thanHeHas(s: Seen, r: CheckResult): CheckResult {
+  const mark = s.g.syn.roleMarking.subject;
+  if (!mark || !Object.keys(mark).length) return r;
+  const right = (x: SentenceIssue) => /\(than\), the noun takes the same case/.test(x.message) && Object.entries(mark).every(([c, v]) => r.tokens[x.token]?.bundle?.[c] === v) && r.tokens.some((t, i) => i !== x.token && t.role === 'subject');
+  if (!r.issues.some(right)) return r;
+  const issues = r.issues.filter((x) => !right(x));
+  return same({ ...r, issues, ok: !issues.some((x) => x.severity === 'error') }, r);
+}
 const alarms = (r: CheckResult) => r.issues.filter((x) => x.severity !== 'note');
 /** A tree that fits the rules badly never goes without a warning: the old checker's, where it has one, or which word doesn't fit. */
 function warned(s: Seen, out: CheckResult): CheckResult {
@@ -103,7 +112,11 @@ function warned(s: Seen, out: CheckResult): CheckResult {
   // (a long sentence gathers more of the small costs)
   const cost = r ? r.cost - 0.1 * Math.max(0, s.w.order.length - 6) : 0;
   if (!r || cost < 0.35 || alarms(out).length) return out;
-  const had = alarms(s.old).filter((x) => !x.meaning && x.kind !== 'unknown-word');
+  // ("gave her what she wanted": read as a thing of its own, "what" needn't agree with "her")
+  const apart = new Set(out.links.filter((l) => l.type === 'headless').map((l) => l.from));
+  // ("the houses of the good": standing for people, it has no noun to agree with)
+  const alone = (x: SentenceIssue) => !!r.cands.get(x.token)?.alone && /should agree with its noun/.test(x.message);
+  const had = alarms(s.old).filter((x) => !x.meaning && x.kind !== 'unknown-word' && !alone(x) && !(apart.size && / refers to /.test(x.message)));
   if (!had.length && cost < 0.9) return out;
   const [token] = [...r.off].filter(([t, x]) => x >= 0.3 && s.w.toks[t]?.text).sort((a, b) => b[1] - a[1])[0] ?? [-1];
   const own: SentenceIssue = { severity: 'warning', token, message: token < 0 ? 'This sentence fits the language’s rules badly. Look whether it’s read as you mean it.' : `“${s.w.toks[token].text}” doesn’t fit well here in this form. Look whether it’s read as you mean it.` };
@@ -162,7 +175,7 @@ export function readBoth(lang: LanguageDoc, text: string, choices: Record<number
   const plain = picked.length ? checkSentenceOld(lang, text, wordPicks(choices)) : old;
   const s = see(lang, text, wordPicks(choices), plain);
   const best = s.all[0];
-  if (!best || !better(s, best)) return old;
+  if (!best || !better(s, best)) return thanHeHas(s, old);
   const options = plain.ambiguities.find((a) => a.clause === 0)?.options ?? [{ summary: 'as before' }];
   if (picked.some(([k, v]) => Number(k) > 0 || v < options.length)) return old;
   const out = warned(s, settle(lang, answer(s, best), choices, {})!);

@@ -43,6 +43,10 @@ const ASKS = [
   // a relative word that is "such as": "the boy, such as the king sees, ran"
   ["    if (w.special === 'relative') return relativeWord(i, asObject);", "    if (w.special === 'relative') return englishWording.suchAs?.(w) ? 'such as' : relativeWord(i, asObject);"],
   ["      core = relIsSubject ? [relFront, ...vp.words, ...tail] : [relFront, subject, ...vp.words, ...tail];\n", "$      if (relFront === 'such as') core = [',', ...core, ','];\n"],
+  // "the houses of the good": people, or things
+  ["(['subject', 'object', 'indirect'].includes(toks[i].role ?? '') || r.links", "(['subject', 'object', 'indirect', 'possessor'].includes(toks[i].role ?? '') || r.links"],
+  // "ran like the god runs", with a joining word that is "as"
+  ["that(cleanGloss(toks[k!].gloss)))).join(' ');", "that(englishWording.joins?.(lang, r, k!) ?? cleanGloss(toks[k!].gloss)))).join(' ');"],
   // "could not let the boy see it", not "let that the boy sees it"
   ['      if (s0 && !(w && TO_VERB(w))) {\n        const plural', "      if (s0 && w && englishWording.lets?.(w)) out.push(np(s0.from, true), ...infText(inner, false));\n      else if (s0 && !(w && TO_VERB(w))) {\n        const plural"],
   // "never saw", where the form is "has seen" too: the plain one has a pick of its own, and the typed English picks it
@@ -76,6 +80,7 @@ export const englishWording: {
   nearVerb?: (lang: LanguageDoc, r: CheckResult, token: number, verb: number, after: string[]) => number | undefined;
   suchAs?: (w: Word) => boolean;
   lets?: (w: Word) => boolean;
+  joins?: (lang: LanguageDoc, r: CheckResult, token: number) => string | undefined;
   saysAs?: (english: string) => boolean;
   alike?: (lang: LanguageDoc, r: CheckResult, noun: number, typed: string, read: string, english: string) => boolean;
   keepsTime?: (lang: LanguageDoc, verb: number) => boolean;

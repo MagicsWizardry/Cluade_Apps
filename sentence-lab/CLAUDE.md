@@ -83,6 +83,14 @@ To add one: find the line that guesses, add it to `ASKS`, answer it in `wording.
 
 **"Like the god runs".** Built with the joining word for "like", or the one for "as". With neither it's "like the god", and the verb is listed (`read.ts`, `aside`; the owner's choice). `unlisted` in `choose.ts` sees that "runs" is gone though "ran" is said: the comparison by words takes the two for one.
 
+A joining word that means "like" or "as" says the one that was typed (`joins`, `joinsAs`; pick 2 on a word with only one of the two is the other).
+
+**"As well as".** Beside a verb, "well" and a phrase of "as" (or of a word that is both) are "sings as well as the girl" (`nearVerb`). `mend.ts` takes "as well as" right after its verb so, not as "and".
+
+**"The good".** Alone and in the plural it's people, in every role ("the houses of the good"); neuter, it's "good things".
+
+**"Is good, unlike the girl".** With a comma before such a phrase, the describing word after its noun is what's said of it (`likeSomebody`).
+
 **"Never saw".** A form that is "saw" and "has seen" reads "has never seen" beside never / already / just, as before, but the typed English decides when there is some (`plainPast`; the owner's choice). The plain past is picked by a number past the last meaning (2000 with two), since 0 also means "nothing picked".
 
 **Number words** are known by their English (`src/numbers.ts`), any of them. Standing alone they are plural ("twenty-two ran"), and beside another description they go with the noun ("the twenty-two houses are good"): `wording.ts` tells the old engine so.

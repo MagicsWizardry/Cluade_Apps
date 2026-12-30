@@ -225,6 +225,8 @@ export class Chart {
     let like = false, good = false;
     for (let k = p.kids; k; k = k.before) {
       if (k.rel === 'place' && k.part.by?.word.meanings.some((m) => /^(like|as)$/i.test(m.gloss.trim()))) like = true;
+      // ("is good, unlike the girl": the comma says it's not that he's unlike her)
+      if (k.rel === 'place' && setOff(k.part) && this.w.gap[k.right ? k.part.from - 1 : k.part.to] === 1 && k.right) like = true;
       if (k.rel === 'subject') for (let x = k.part.kids; x; x = x.before) if (x.rel === 'describes' && x.right && !x.part.c.pointing && !x.part.c.word.participleOf && !((this.picks[-(x.part.c.at + 1)] ?? 0) >= 1000)) good = true;
     }
     return like && good;

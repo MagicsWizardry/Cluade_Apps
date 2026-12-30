@@ -135,6 +135,8 @@ describe('where the words of a clause go', () => {
     like('tes', 'at', 'at', { lemma: 'busot', meanings: [{ gloss: 'at', governs: { [cat]: place[cat] } }] });
     const relative = l.words.find((w) => w.special === 'relative')!;
     l.words.push({ ...structuredClone(relative), id: 'such', lemma: 'wok', meanings: [{ gloss: 'such as' }] });
+    like('kosto', 'well', 'well', { lemma: 'mol' });
+    like('tes', 'un', 'unlike', { lemma: 'zil' });
     if (!other) { l.words = l.words.filter((w) => w.lemma !== 'dum'); l.grammar.syntax!.connectorWordIds = l.grammar.syntax!.connectorWordIds!.filter((x) => x !== 'dum'); }
     if (joining) { like('kand', 'like2', 'like', { lemma: 'quas' }); l.grammar.syntax!.connectorWordIds!.push('like2'); }
   }), 'both', english);
@@ -150,7 +152,26 @@ describe('where the words of a clause go', () => {
     const b = none.englishToConlang('The boy ran like the king runs.');
     expect([b.readBack, b.missing]).toEqual(['The boy ran like the king.', ['runs']]);
   });
-  it('takes the joining word "as" for "like" where there is only that', () => expect(having(false, true).englishToConlang('The boy ran like the king runs.').readBack).toBe('The boy ran, as the king runs.'));
+it('takes the joining word "as" for "like" where there is only that, and says "like" when it was typed', () => {
+    const A = having(false, true), b = A.englishToConlang('The boy ran like the king runs.');
+    expect(b.readBack).toBe('The boy ran like the king runs.');
+    expect(A.englishToConlang('The boy ran as the king runs.').text).toBe(b.text);
+    expect(A.renderEnglish(A.checkSentence(b.text))).toBe('The boy ran, as the king runs.');
+  });
+  it.each([
+    'The boy sees the houses of the good.',
+    'The house of the good is good.',
+    'The boy is good, unlike the girl.',
+    'The good boy is unlike the girl.',
+  ])('%s', (s) => { const b = T.englishToConlang(s); expect([b.readBack, b.missing]).toEqual([s, []]); expect(T.checkSentence(b.text).issues.filter((x) => x.severity !== 'note')).toEqual([]); });
+  it('"as well as" beside a verb, like "as good as"', () => {
+    const b = none.englishToConlang('The boy runs well.');
+    expect(b.missing).toEqual([]);
+    const A = lab(madeUp((l) => { l.words.find((w) => w.lemma === 'tes')!.meanings = [{ gloss: 'like' }, { gloss: 'as' }]; l.words.push({ ...structuredClone(l.words.find((w) => w.lemma === 'kosto')!), id: 'well', lemma: 'mol', meanings: [{ gloss: 'well' }] }); }), 'both', english);
+    const c = A.englishToConlang('The boy runs as well as the girl.');
+    expect([c.readBack, c.missing]).toEqual(['The boy runs as well as the girl.', []]);
+    expect(A.renderEnglish(A.checkSentence(c.text))).toBe('The boy runs as well as the girl.');
+  });
   it('"up and down" stays together', () => expect(T.englishToConlang('The boy ran up and down.').readBack).toBe('The boy ran up and down.'));
   it('"at this house" is one place, also with "is"', () => expect(T.englishToConlang('The boy was at this house.').readBack).toBe('The boy was at this house.'));
   it('"such as" stays "such as"', () => {

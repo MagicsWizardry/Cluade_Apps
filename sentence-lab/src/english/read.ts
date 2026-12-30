@@ -1335,6 +1335,8 @@ export function readTree(lang: LanguageDoc, typed: string, english: English, lim
       n.plural = /^(many|few|several|most|more|others|both)$/.test(low) || isSeveral(spelled(t)) || /^NNP?S$/.test(t.tag) || (K.some((k) => k.low === 'the') && low !== 'other' && !(rel === 'subject' && v?.tag === 'VBZ'));
       if (adjs[0].superlative) n.supIds = [adjs[0].wordId!];
       if (/^(many|few|others?|most|more|both|several)$/.test(low) || isSeveral(spelled(t))) n.gen = 'm';
+      // ("the houses of the good": people)
+      else if (n.plural && !adjs[0].superlative && !adjs[0].comparative) n.gen = 'm';
       if (adjs[0].words[0] !== low) say(c, low);
     } else if (lexOf(t).some((l) => l.kind === 'other' && l.wordId) && !/^N/.test(t.tag)) {
       const l = lexOf(t).find((x) => x.kind === 'other')!;

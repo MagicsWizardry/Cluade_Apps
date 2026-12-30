@@ -117,7 +117,7 @@ const PERSON = /^(i|me|you|he|him|she|her|it|we|us|they|them)$/;
  * "Let me help you", where one form is "me" and "you": the words alone can't tell it from "let you help me". So where the
  * persons come out otherwise than typed, the other forms are tried, and the one that reads most like what was typed is taken.
  */
-function who(lang: LanguageDoc, text: string, english: string, mine: Record<number, number>, settled: Record<number, number>): Record<number, number> | undefined {
+function persons(lang: LanguageDoc, text: string, english: string, mine: Record<number, number>, settled: Record<number, number>): Record<number, number> | undefined {
   const wordsIn = (x: string): string[] => plainEnglish(x).toLowerCase().match(/[a-z']+/g) ?? [], persons = (ws: string[]) => ws.filter((x) => PERSON.test(x));
   const typed = wordsIn(english), wanted = persons(typed);
   if (!wanted.length) return undefined;
@@ -167,6 +167,10 @@ const means = (w: Word, x: string) => w.meanings.some((m) => m.gloss.trim().toLo
  */
 function likeOrAs(lang: LanguageDoc, r: CheckResult, token: number, beside?: number): { said: string; text: string; pick: number; chosen: boolean }[] | undefined {
   const { byId } = sentenceContext(lang), t = r.tokens[token], w = byId.get(t.wordId ?? '');
+  if (w && t.role === 'joiner' && means(w, 'like') && means(w, 'as')) {
+    const now = joins(lang, r, token), at = (x: string) => w.meanings.findIndex((m) => m.gloss.trim().toLowerCase() === x);
+    return ['like', 'as'].map((x) => ({ said: x, text: `${x} …`, pick: (t.reading ?? 0) + 1000 * at(x), chosen: x === now }));
+  }
   if (!w || t.role !== 'adposition' || !means(w, 'like') || !means(w, 'as')) return undefined;
   const c = r.clauses.find((x) => x.toks.includes(token));
   if (c?.toks.some((k) => { const v = byId.get(r.tokens[k].wordId ?? ''); return r.tokens[k].role === 'verb' && !!v && isCopula(v); }) && c.toks.some((k) => r.tokens[k].kind === 'adjective' && !asGood(lang, r, k)?.[1].chosen && r.links.some((l) => l.from === k && (l.type === 'modifier' || l.type === 'complement')))) return undefined;
@@ -175,6 +179,35 @@ function likeOrAs(lang: LanguageDoc, r: CheckResult, token: number, beside?: num
   const the = (k: CheckResult['tokens'][number] | undefined) => { const x = k?.wordId ? formEnglish(lang, k.wordId, k.bundle ?? {}, true) : '…'; return `${k?.kind === 'noun' && !/^[A-Z]/.test(x) ? 'the ' : ''}${x}`; };
   const say = (said: string, sense: number, before = '') => ({ said, text: `${before}${said} ${the(n)}`, pick: (t.reading ?? 0) + 1000 * sense, chosen: (t.sense ?? 0) === sense });
   return [say('like', 0), say('as', 2), ...(beside !== undefined || t.sense === 1 ? [say('like', 1, beside !== undefined ? `${the(r.tokens[beside])} ` : '')] : [])];
+}
+/**
+ * "Ran like the god runs": a joining word that means "like" or "as" is said as its first meaning, or as the one picked. The
+ * pick is the number of the meaning; 2 on a word that has only one of the two is the other, when the typed English says it.
+ */
+function joins(lang: LanguageDoc, r: CheckResult, token: number): string | undefined {
+  const t = r.tokens[token], w = sentenceContext(lang).byId.get(t?.wordId ?? '');
+  // ("ut" may be "so that" here: then there's nothing to choose)
+  const here = t?.gloss?.trim().toLowerCase() ?? '';
+  if (!w || t.role !== 'joiner' || !LIKE.test(here)) return undefined;
+  if (!t.sense) return here;
+  const m = w.meanings[t.sense]?.gloss.trim() ?? '';
+  if (LIKE.test(m)) return m.toLowerCase();
+  return t.sense !== 2 || means(w, 'like') === means(w, 'as') ? undefined : means(w, 'like') ? 'as' : 'like';
+}
+/** … and the typed English says which */
+function joinsAs(lang: LanguageDoc, text: string, english: string, settled: Record<number, number>): Record<number, number> | undefined {
+  const said = /\blike\b/i.test(english) ? (/\bas\b/i.test(english) ? undefined : 'like') : /\bas\b/i.test(english) ? 'as' : undefined;
+  if (!said) return undefined;
+  const r = checkSentence(lang, text, settled), out = { ...settled };
+  for (const c of r.clauses) {
+    const t = c.joiner === undefined ? undefined : r.tokens[c.joiner], w = t && sentenceContext(lang).byId.get(t.wordId ?? '');
+    if (!t || !w || t.sense || c.joiner === undefined) continue;
+    const now = joins(lang, r, c.joiner);
+    if (!now || now === said) continue;
+    const k = w.meanings.findIndex((m) => m.gloss.trim().toLowerCase() === said);
+    out[-(c.joiner + 1)] = (t.reading ?? 0) + 1000 * (k < 0 ? 2 : k);
+  }
+  return Object.keys(out).some((k) => out[Number(k)] !== settled[Number(k)]) ? out : undefined;
 }
 /** "Boy good girl like is": "is as good as the girl", or "the good boy is like the girl" (its pick: 1000). */
 export function asGood(lang: LanguageDoc, r: CheckResult, token: number): { text: string; pick: number; chosen: boolean }[] | undefined {
@@ -202,6 +235,18 @@ function ofParticiple(lang: LanguageDoc, r: CheckResult, token: number): boolean
 /** "Ran down from the house", "took the sword away from the king": such a word stands by its verb, or after what it's done to. */
 function nearVerb(lang: LanguageDoc, r: CheckResult, token: number, verb: number, after: string[]): number | undefined {
   const w = sentenceContext(lang).byId.get(r.tokens[token].wordId ?? '');
+  // "sings as well as the girl"
+  if (w && verb >= 0 && /^(well|badly|fast|hard|often|long|far|\w{3,}ly)$/i.test(primaryGloss(w).trim()) && !/^(only|early|nearly|hardly|really|finally|suddenly|probably|certainly|daily|mostly|partly|scarcely|recently|usually)$/i.test(primaryGloss(w).trim())) {
+    // ("well like the girl" is hardly ever meant: where the word can be "as", it's "as well as")
+    const well = /^well$/i.test(primaryGloss(w).trim()), { byId } = sentenceContext(lang);
+    const as = r.links.some((l) => {
+      if (l.type !== 'adposition' || !r.clauses.some((c) => c.toks.includes(l.to) && c.toks.includes(token))) return false;
+      const either = likeOrAs(lang, r, l.to), small = byId.get(r.tokens[l.to].wordId ?? '');
+      return either ? either.some((x) => x.said === 'as' && (well || x.chosen)) : !!small && /^as$/i.test(primaryGloss(small).trim());
+    });
+    const k = as ? after.findIndex((x) => /^(as (?!well\b)|like )/.test(x)) : -1;
+    if (k >= 0) { after[k] = `as ${primaryGloss(w).trim()} ${after[k].replace(/^like /, 'as ')}`; return -1; }
+  }
   if (!w || !/^(down|up|away|back|out)$/i.test(primaryGloss(w).trim())) return undefined;
   // ("up and down" stays together)
   if ([token - 1, token + 1].some((k) => r.tokens[k]?.role === 'joiner' || (r.tokens[k]?.wordId && coordinates(sentenceContext(lang).byId.get(r.tokens[k].wordId!)!)))) return undefined;
@@ -232,13 +277,15 @@ function alike(lang: LanguageDoc, r: CheckResult, noun: number, typed: string, r
 
 const SMALL = 'for|to|with|in|on|at|from|by|of|about|through|under|over|after|before|without|against|into';
 /** What is better said in another order, once the sentence is there. */
-function finish(_lang: LanguageDoc, text: string): string {
+function finish(lang: LanguageDoc, text: string): string {
   let s = text;
   for (const x of now?.plain ?? []) s = s.replace(s.includes(`, ${x},`) ? `, ${x},` : `, ${x}`, () => ` ${x.replace(/^having been /, '')}`);
   // "sang for not the king but the girl"
   s = s.replace(new RegExp(`\\b(${SMALL}) not ((?:(?!\\bbut\\b)[^,.;:])+?) but (?!(?:${SMALL})\\b)`, 'g'), (_x, p: string, a: string) => `not ${p} ${a} but ${p} `);
   // "ran like the god runs"
-  if (now?.r.clauses.some((c) => c.joiner !== undefined && /^like$/i.test(now!.r.tokens[c.joiner]?.gloss?.trim() ?? ''))) s = s.replace(/, like (?=(the|a|an|I|you|he|she|it|we|they|my|your|his|her|our|their)\b)/, ' like ');
+  if (now?.r.clauses.some((c) => c.joiner !== undefined && (now!.r.tokens[c.joiner]?.role === 'joiner' && joins(lang, now!.r, c.joiner) === 'like'))) s = s.replace(/, like (?=(the|a|an|I|you|he|she|it|we|they|my|your|his|her|our|their)\b)/, ' like ');
+  // "is good, unlike the girl"
+  s = s.replace(/\b((?:am|is|are|was|were)(?: not)? (?!not\b|the\b|an?\b)[a-z-]+) unlike /g, '$1, unlike ');
   s = s.replace(/ , (?=such as )/g, ', ').replace(/ ,(?= |[.!?;:,])/g, ',').replace(/,(?=[.!?;:,])/g, '');
   // "That which the king wants is."
   const main = now?.tree?.clauses.filter((c) => c.rel === 'main') ?? [];
@@ -248,4 +295,10 @@ function finish(_lang: LanguageDoc, text: string): string {
   return s;
 }
 
-export const WORDING: Wording = { start, describes, said, counts: isNumber, beside, asksWould, keepsTime, plainPast, sameVerb, fits, likeOrAs, saysAs, alike, asGood, goodOne, ofParticiple, nearVerb, suchAs, lets, who, finish };
+/** what the typed English still says of the words: who does what, and "like" or "as" */
+function who(lang: LanguageDoc, text: string, english: string, mine: Record<number, number>, settled: Record<number, number>): Record<number, number> | undefined {
+  const a = persons(lang, text, english, mine, settled);
+  return joinsAs(lang, text, english, a ?? settled) ?? a;
+}
+
+export const WORDING: Wording = { start, describes, said, counts: isNumber, beside, asksWould, keepsTime, plainPast, sameVerb, fits, likeOrAs, saysAs, alike, asGood, goodOne, ofParticiple, nearVerb, suchAs, lets, joins, who, finish };

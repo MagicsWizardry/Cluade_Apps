@@ -497,6 +497,15 @@ export function mend(T: Node[], ask: Ask, question: boolean): void {
     if (near && /^whom?$/.test(wh.low) && ask.person(near.i) && !ask.person(t.i)) hang(v, near, 'relcl');
   }
 
+  // "sings as well as the girl", right after its verb and with nothing more to be listed: how well, not "and the girl"
+  for (const t of T) {
+    if (t.dep !== 'conj' || !isNoun(t) || !isVerb(T[t.head])) continue;
+    const v = T[t.head], as = kids(v).find((k) => k.dep === 'cc' && k.low === 'as' && k.i > v.i && k.i < t.i);
+    if (!as || as.i !== v.i + 3 || T[v.i + 1].low !== 'as' || T[v.i + 2].low !== 'well') continue;
+    hang(T[v.i + 2], v, 'advmod'); hang(T[v.i + 1], T[v.i + 2], 'advmod'); hang(as, T[v.i + 2], 'prep'); hang(t, as, 'pobj');
+    as.tag = 'IN';
+  }
+
   // "praised the girl like a king running to the house": whoever is named last is running
   for (const x of T) {
     if (x.tag !== 'VBG' || !/^(acl|advcl)$/.test(x.dep) || kids(x).some((k) => k.i < x.i)) continue;

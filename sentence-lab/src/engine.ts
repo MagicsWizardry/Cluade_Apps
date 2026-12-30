@@ -89,6 +89,8 @@ export interface Wording {
   suchAs?: (w: Word) => boolean;
   /** a verb with somebody and what they do, without "to": "let him run" */
   lets?: (w: Word) => boolean;
+  /** what a joining word for "like" or "as" is said as */
+  joins?: (lang: LanguageDoc, r: syntax.CheckResult, token: number) => string | undefined;
   /** the typed English as it was read before */
   typed?: (lang: LanguageDoc, key: string, read: () => EnglishClauseReading[]) => EnglishClauseReading[];
   /** who does what to whom, where one form is several persons: the picks that read most like the typed English. `mine`: those made by hand */
