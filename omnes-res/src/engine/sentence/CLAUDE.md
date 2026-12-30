@@ -63,6 +63,8 @@ A wrong reading: `readingsOf` gives the trees with their costs. If the right one
 
 To add one: find the line that guesses, ask there, add it to `asks.ts`, answer it in `wording.ts`. Don't change words in the finished text except in `finish`: the old engine finds its words again by their text. With no tree for an answer, everything is as before.
 
+**The typed English chooses** between the old reading and the new one, whichever `both` took by itself: `eitherWay` in `wording.ts` reads the sentence the other way too (`otherPick`), and picks it when every word of it is as typed and the one taken isn't, or has them in another order. In `both` the new reading can be picked by its number even where the old one was taken. A clause picked by hand stays.
+
 **One form for "than" and "how"** (Latin "quam"): "than" after a word that compares (`words.ts`), as in 1.23.1.
 
 **"Twenty-three"** with no word of its own is one unknown word: listed in one piece, never said by half of it (`read.ts`, `inOnePiece`).
@@ -89,6 +91,16 @@ A joining word that means "like" or "as" says the one that was typed (`joins`, `
 
 **"Never saw".** A form that is "saw" and "has seen" reads "has never seen" beside never / already / just, as before, but the typed English decides when there is some (`plainPast`; the owner's choice). The plain past is picked by a number past the last meaning (2000 with two), since 0 also means "nothing picked".
 
+**"You are no one".** A word like "no one" with no cases fits any role. Beside "to be" it's what somebody is, before a place or a receiver (`isBody` in `chart.ts`).
+
+**"Let me see".** Where one form is "me" and "you", "let" is said to somebody else, so "let me" comes first and "let you" is in the menu (the owner's choice). The two pronouns of one infinitive are different people unless there's nothing else (`doer`, `whom`), and `twoForms` in `read.ts` keeps what is said around the sentence from changing only one of them.
+
+**"Many times", "three days".** With "many" or a number, "time" is a word for when (`isWhen` in `chart.ts`, `where` in `from-english.ts`): in the object's case beside another object, as "for three days" always was. A language with no form for the object builds it as before. "Many times" is said without "for" (`howOften`); that "for" is there or not is no difference between typed and read English (`howLong`).
+
+**"Sure that she could sing", "a way to run".** With "sure" and words like it, somebody in the object's form is the one who does it (`sureOf`; "happy to see the king" is as before). What a word like "way" is followed by goes with it, also when it's the object.
+
+**"A king in this city", "put down her sword".** After an infinitive "to be", the place comes last (`placeLast`); "down" and "away" stand with the infinitive they belong to (`adverbOf`).
+
 **Number words** are known by their English (`numbers.ts`), any of them. Standing alone they are plural ("twenty-two ran"), and beside another description they go with the noun ("the twenty-two houses are good"): `wording.ts` tells the old engine so.
 
 **Speed.** What costs time is reading back: each answer is read by the old reader and the new one, and the English is parsed. Kept from one step to the next: the parser's last sentences (`recent` in `model.ts`), the typed English as read (`typedOnce` in `lab.ts`, for one answer only) and the readings of one sentence (`once`). Who does what (`roles`) is only worked out when it decides.
@@ -109,6 +121,6 @@ A warning on a right sentence is worse than none: `itIs` in `answer.ts` ("it is 
 
 The modes (`lab.ts`): `old` as in 1.23.1; `reader` only the new English reader, `builder` only the new builder; `new` all of it, whether or not it did better; `both` is the old answer unless the one of `new` is better: the setting on New. `both` and `builder` pass every test. `new` passes about nine in ten: the others are sentences only the new reading gets wrong, warnings the old reader words, and a few that check how the old one ties words. Look there for what to do next in reading.
 
-`switch.test.ts` is about the setting. `short.test.ts` and `wording.test.ts` hold the everyday sentences the owner's text showed to be wrong. A language there has one form for "me", "you" and "it": most slips are about that.
+`switch.test.ts` is about the setting. `short.test.ts`, `wording.test.ts` and `faults.test.ts` hold the everyday sentences the owner's text showed to be wrong. A language there has one form for "me", "you" and "it": most slips are about that.
 
 Decided against for now: Link Grammar as a second parser. Most sentences still wrong are read without a sign of trouble, and get lost in building or in reading back.

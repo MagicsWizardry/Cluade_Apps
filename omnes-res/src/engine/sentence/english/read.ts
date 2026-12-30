@@ -597,7 +597,9 @@ export function readTree(lang: LanguageDoc, typed: string, english: English, lim
             // (as the old reader has it: "every night" is when, "all night" how long, anything else as it stands)
             const m = kids(k).map((x) => x.low);
             const when = m.some((x) => /^(every|each|one)$/.test(x)) && isTime(k) && Object.keys(syn.roleMarking.instrument ?? {}).length > 0;
-            noun(c, c.nouns, k, when ? 'on' : m.includes('all') || m.includes('whole') ? 'for' : 'object', io);
+            // ("saw her many times", "ran three days": how often and how long, also with no word for "for")
+            const long = Object.keys(syn.roleMarking.object ?? {}).length > 0 && /S$/.test(k.tag) && kids(k).some((x) => x.tag === 'CD' || /^(many|several|few|some)$/.test(x.low)) && (isTime(k) || k.low === 'times');
+            noun(c, c.nouns, k, when ? 'on' : long || m.includes('all') || m.includes('whole') ? 'for' : 'object', io);
           }
           return;
         case 'intj': case 'vocative': {

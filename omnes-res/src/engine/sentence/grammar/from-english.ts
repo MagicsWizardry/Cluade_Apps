@@ -9,6 +9,7 @@ import {
   type EnglishClauseReading as Clause, type EnglishInfinitive, type EnglishNoun, type EnglishParticipial, type ID, type LanguageDoc, type VerbFeatures, type Word,
 } from '../engine';
 import { saidIn, type Contrast, type Paired, type PlacePair, type Under, type WithUnder } from '../english/read';
+import { isOccasion } from '../reading/words';
 import { formsOf, has, type Features } from './forms';
 import { grammarOf, type Grammar, type Rule } from './rules';
 import { kid, node, walk, type Bundle, type JoinAs, type Node, type Rel } from './tree';
@@ -591,7 +592,7 @@ export function treeFromEnglish(lang: LanguageDoc, E: Clause[], english: string,
       return g.placeWord(n.rel) ? real(g.placeWord(n.rel)) : real(g.placeCase(n.rel));
     }
     // "for three years", "on that day": a time takes the object's or the instrument's case; "in the night" as "in the house"
-    if (n.wordIds.some((id) => { const x = g.word(id); return !!x && isTimeWord(x); })) {
+    if (n.wordIds.some((id) => { const x = g.word(id); return !!x && (isTimeWord(x) || (n.rel === 'for' && n.plural && !!n.adjIds?.length && isOccasion(x))); })) {
       const r = (/^(in|at)$/.test(n.rel) && !g.placeWord(n.rel) ? by(marking.location) : undefined) ?? (n.rel === 'for' && !/\b(first|second|third|last|next) time$/.test(n.text) ? by(marking.object) : ['on', 'in', 'at', 'during'].includes(n.rel) ? by(marking.instrument) : undefined);
       if (r) return r;
     }

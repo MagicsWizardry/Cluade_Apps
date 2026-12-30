@@ -12,7 +12,8 @@ import {
 } from '../engine';
 import type { Grammar, Rule } from '../grammar/rules';
 import type { Bundle, Rel } from '../grammar/tree';
-import { isBody, isCommand, isMany, isPassive, type Cand, type Stands, type Words } from './words';
+import { isNumber } from '../numbers';
+import { isBody, isCommand, isMany, isOccasion, isPassive, type Cand, type Stands, type Words } from './words';
 
 export type As = Stands | 'place' | 'standard' | 'clause';
 /** what a part is to the one it was joined to; the ones the building tree has no name for are turned into it in settle.ts */
@@ -49,6 +50,8 @@ export interface Part {
   many?: 1 | 2;
   /** an infinitive's own pronoun: "that you ran", where the form may be "me" and "it" too */
   doer?: Cand;
+  /** the person of the pronoun an infinitive's action is done to */
+  whom?: number;
   /** the same of the infinitive a verb has */
   theirs?: Cand;
   /** "from what he saw": a small word with a clause that stands for a thing */
@@ -143,6 +146,13 @@ export class Chart {
     this.roleOf.set(key, r);
     return r;
   }
+  /** "three days", "many times": when, how long or how often, with nothing before it to say so */
+  private isWhen(k: Part): boolean {
+    if (isTimeWord(k.c.word)) return true;
+    if (!isOccasion(k.c.word)) return false;
+    for (let x = k.kids; x; x = x.before) if (x.rel === 'describes' && (isMany(x.part.c.word) || isNumber(x.part.c.word.meanings[0]?.gloss.trim() ?? ''))) return true;
+    return false;
+  }
   /** in how many categories a describing word and its noun differ */
   private differ(a: Bundle, n: Bundle, but?: string[]): number {
     let d = 0;
@@ -166,7 +176,7 @@ export class Chart {
   private key(p: Part): string {
     // (`comma` matters only next to what comes after)
     const j = p.join ? p.join.map((x) => x.word.id).join('+') : '';
-    return `${p.as}|${p.c.id}|${p.by?.id ?? ''}|${j}|${p.opens ? 1 : 0}${p.closed ? 1 : 0}${p.asideL ? 1 : 0}${p.asideR ? 1 : 0}${p.comma ? 1 : 0}${p.asks ? 1 : 0}${p.many ?? 0}|${p.who?.id ?? ''}|${p.doer?.id ?? p.theirs?.id ?? ''}|${p.has}`;
+    return `${p.as}|${p.c.id}|${p.by?.id ?? ''}|${j}|${p.opens ? 1 : 0}${p.closed ? 1 : 0}${p.asideL ? 1 : 0}${p.asideR ? 1 : 0}${p.comma ? 1 : 0}${p.asks ? 1 : 0}${p.many ?? 0}|${p.who?.id ?? ''}|${p.doer?.id ?? p.theirs?.id ?? ''}${p.whom ?? ''}|${p.has}`;
   }
   private leaf(c: Cand, k: number): Part {
     const p: Part = { as: c.as, c, cost: c.cost, from: k, to: k, has: 0, key: '' };
@@ -213,6 +223,13 @@ export class Chart {
       const n = this.person(p.doer), others = this.w.at[this.w.order.indexOf(p.doer.at)].filter((x) => x.as === 'thing' && x.word === p.doer!.word).map((x) => this.person(x));
       if (others.some((x) => x !== n)) cost += isCopula(word) ? (n === 3 ? 0 : n === 2 ? 0.05 : 0.1) : n === 1 ? 0.06 : 0;
     }
+    // (nor does anybody help himself without "myself")
+    if (p.has & OBJECT && p.has & INFINITIVE) {
+      let me: Cand | undefined, whom: number | undefined;
+      for (let k = p.kids; k; k = k.before) if (k.rel === 'object' && this.g.isPronoun(k.part.c.word)) me = k.part.c; else if (k.rel === 'infinitive') whom = k.part.whom;
+      if (me && whom && whom !== 3 && this.person(me) === whom) cost += 0.25;
+    }
+    if (p.doer && p.whom && p.whom !== 3 && this.person(p.doer) === p.whom) cost += 0.25;
     // ("I know that I ran" says "I" another way)
     if (p.has & SUBJECT && p.has & INFINITIVE) {
       let mine: number | undefined, doer: Cand | undefined;
@@ -313,8 +330,9 @@ export class Chart {
       case 'thing': {
         const sBundle = k.c.b;
         for (const [rel, off] of this.roles(k.c.b, v)) {
-          // (nobody is "in you")
-          let c = off + twice + lone + (rel === 'location' && g.isPronoun(k.c.word) && !k.c.pointing && !k.asks && !k.who ? (isCopula(h.c.word) ? 0.6 : 0.35) : 0);
+          // (nobody is "in you"; and a word with no cases doesn't say "in", so "you are no one")
+          let c = off + twice + lone + (rel === 'location' && g.isPronoun(k.c.word) && !k.c.pointing && !k.asks && !k.who ? (isCopula(h.c.word) ? 0.6 : 0.35) : 0)
+            + (be && off && isBody(k.c.word) && (rel === 'location' || rel === 'indirect' || rel === 'instrument') ? 0.5 : 0);
           if (inf && rel === 'subject') {
             // "wants to be a king"
             if (be && !(h.has & SAID)) this.put(out, h, k, 'predicate', right, c + 0.05 + (g.isPronoun(k.c.word) ? 0.5 : 0), more, SAID);
@@ -335,23 +353,24 @@ export class Chart {
             const place = this.place(h, 'O', right, fronted);
             if (inf) {
               // the one who does it, in the object's case; what's done to somebody
-              if (!(h.has & SUBJECT)) this.put(out, h, k, 'subject', right, c + (right ? 0.4 : 0) + (takesToDo(k.c.word) ? 0.4 : 0) + (w.valency === 'intransitive' || be || (isMotion(w) && w.valency !== 'transitive') ? 0 : h.has & OBJECT ? 0.02 : 0.3), g.isPronoun(k.c.word) && !k.join && !k.many ? { ...more, doer: k.c } : more, SUBJECT);
+              if (!(h.has & SUBJECT)) this.put(out, h, k, 'subject', right, c + (right ? 0.4 : 0) + (takesToDo(k.c.word) || this.isWhen(k) ? 0.4 : 0) + (w.valency === 'intransitive' || be || (isMotion(w) && w.valency !== 'transitive') ? 0 : h.has & (OBJECT | INFINITIVE) ? 0.02 : 0.3), g.isPronoun(k.c.word) && !k.join && !k.many ? { ...more, doer: k.c } : more, SUBJECT);
               if (be && !(h.has & SAID)) this.put(out, h, k, 'predicate', right, c + (h.has & SUBJECT ? 0.6 : 0.05), more, SAID);
             }
-            const when = isTimeWord(k.c.word) ? 0.4 : 0;
-            if (!(h.has & OBJECT)) this.put(out, h, k, 'object', right, c + place + when + (isMotion(w) && inf ? 0.4 : 0) + (h.has & SUBJECT && inf ? 0.3 : 0), more, OBJECT);
+            const when = this.isWhen(k) ? 0.4 : 0;
+            const toWhom = inf && g.isPronoun(k.c.word) && !k.join && !k.many ? { ...more, whom: this.person(k.c) } : more;
+            if (!(h.has & OBJECT)) this.put(out, h, k, 'object', right, c + place + when + (isMotion(w) && inf ? 0.4 : 0) + (h.has & SUBJECT && inf ? 0.3 : 0), toWhom, OBJECT);
             else if (link === 'object' && !(h.has & OBJ_SAID)) this.put(out, h, k, 'objectComplement', right, c + 0.05 + (right ? 0 : 0.06), more, OBJ_SAID);
             if (link === 'object' && !(h.has & (OBJECT | OBJ_SAID)) && !right && !g.isPronoun(k.c.word)) this.put(out, h, k, 'objectComplement', right, c + 0.05, more, OBJ_SAID);
             else if (h.has & OBJECT) this.put(out, h, k, 'object', right, c + 1, more, OBJECT);
             if (when) this.put(out, h, k, 'time', right, c + 0.05, more, SOMETHING);
             continue;
           }
-          if (rel === 'indirect' && (isTimeWord(k.c.word) || k.c.word.participleOf)) { this.put(out, h, k, 'oblique', right, c + 0.05, more, SOMETHING); c += 0.4; }
-          if (rel === 'indirect') { this.put(out, h, k, 'indirect', right, c + (h.has & INDIRECT ? 0.6 : 0) + this.place(h, 'O', right, fronted) * 0.3, more, INDIRECT | (be ? SOMETHING : 0)); continue; }
+          if (rel === 'indirect' && (this.isWhen(k) || k.c.word.participleOf)) { this.put(out, h, k, 'oblique', right, c + 0.05, more, SOMETHING); c += 0.4; }
+          if (rel === 'indirect') { this.put(out, h, k, 'indirect', right, c + (h.has & INDIRECT ? 0.6 : 0) + this.place(h, 'O', right, fronted) * 0.3, inf && g.isPronoun(k.c.word) && !k.join && !k.many ? { ...more, whom: this.person(k.c) } : more, INDIRECT | (be ? SOMETHING : 0)); continue; }
           // (the owner's case goes with a thing first: "the end of the king")
           if (rel === 'oblique' && this.fits(k.c.b, syn.roleMarking.possessor) === 0 && Object.keys(syn.roleMarking.possessor ?? {}).length) { if (!be) this.put(out, h, k, rel, right, c + 0.4, more, SOMETHING); continue; }
           // ("wants to kill them with the sword": it goes with the verb it stands by)
-          if (rel === 'oblique' && this.cased && this.fits(k.c.b, syn.roleMarking.object) === 0 && !isTimeWord(k.c.word) && !isMotion(w)) c += w.caseFrame?.object ? 1.8 : 0.4;
+          if (rel === 'oblique' && this.cased && this.fits(k.c.b, syn.roleMarking.object) === 0 && !this.isWhen(k) && !isMotion(w)) c += w.caseFrame?.object ? 1.8 : 0.4;
           // ("the city is held by the king": what's done by or to somebody isn't of "to be"; "the mother having been praised")
           if (rel === 'instrument' && be) c += 0.5;
           else if (rel === 'instrument' && this.abs && this.fits(k.c.b, this.abs) === 0) for (let x = k.kids; x; x = x.before) if (x.rel === 'describes' && x.part.c.word.participleOf) c += 0.5;
@@ -371,7 +390,8 @@ export class Chart {
       case 'standard': return this.put(out, h, k, 'standard', right, h.has & STANDARD ? 2 : 0, more, STANDARD);
       case 'adverb':
         if (k.c.word.id === syn.thereWordId) return this.put(out, h, k, 'there', right, h.has & SAID ? 0.5 : 0, {}, SAID);
-        return this.put(out, h, k, 'adverb', right, lone, more, SOMETHING);
+        // ("she was the first to put it down": it's hardly "to be" that goes down)
+        return this.put(out, h, k, 'adverb', right, lone + (be && h.has & SAID && k.c.word.meanings.some((m) => /^(down|up|away|back|out|off)$/i.test(m.gloss.trim())) ? 0.25 : 0), more, SOMETHING);
       case 'not': {
         const next = right ? h.kids === undefined || h.kids.rel === 'helper' : h.kids === undefined || h.kids.right || h.kids.rel === 'helper';
         const usual = syn.negation?.position === 'after-verb';
@@ -403,8 +423,10 @@ export class Chart {
         if (t === 'infinitive' && !who) c += isMotion(w) && !w.complement && isCopula(k.c.word) ? 1 : 0;
         // ("asked her to help": somebody has to do it)
         else if (t === 'accInf') c += who ? 0 : h.has & OBJECT ? 0.1 : w.meanings.some((m) => ASKS_THAT.test(m.gloss.trim()) || SAYS.test(m.gloss.trim())) && !/^(to )?(want|wish)$/i.test(w.meanings[0].gloss.trim()) ? 0.65 : 0.35;
-        else if (be) { c += 0.3; }
+        else if (be) { c += 0.3; for (let x = h.kids; x; x = x.before) if (x.rel === 'predicate' && x.part.as === 'describing') c += this.sureOf(x.part.c, k); }
         else c += hasIt(w) ? (k.has & OBJECT ? 1 : 0.4) : who ? 1.5 : t === 'infinitive' ? 1 : isMotion(w) && !isCopula(k.c.word) ? 0.05 : 0.7;
+        // ("let me see your house", where "me" is "you" too: nobody tells you to let yourself)
+        if (k.doer && isCommand(g.lang, v.b) && w.meanings.some((m) => /^(to )?let$/i.test(m.gloss.trim())) && this.person(k.doer) === 1) c -= 0.15;
         this.put(out, h, k, 'infinitive', right, c + this.place(h, 'O', right, fronted) * 0.5, k.doer && !(h.has & SUBJECT) ? { ...more, theirs: k.doer } : more, INFINITIVE);
         // "to sing is good"
         if (!inf && !(h.has & SUBJECT) && (be || w.impersonal)) this.put(out, h, k, 'subjectInfinitive', right, this.finish(k) + 0.1 + (who ? 0.05 : 0) + (this.hasWay(h) ? 0.7 : 0), more, SUBJECT);
@@ -548,10 +570,16 @@ export class Chart {
         if (own && Object.keys(own).length && this.fits(k.c.b, own) === 0) this.put(out, h, k, 'owner', right, h.c.word.meanings.some((m) => TAKES_OF.test(m.gloss.trim())) ? -0.05 : isMany(h.c.word) || (this.degree && this.compared(h)) ? 0.15 : 0.6);
         return;
       }
-      case 'infinitive': return h.c.word.participleOf ? undefined : this.put(out, h, k, 'infinitive', right, this.finish(k) + (h.c.word.meanings.some((m) => SURE_THAT.test(m.gloss.trim()) || /^(able|ready|eager|free|quick|slow|easy|hard|willing|first|last|next|only|one)$/i.test(m.gloss.trim())) ? 0.1 : 0.8), {}, INFINITIVE);
+      case 'infinitive': return h.c.word.participleOf ? undefined : this.put(out, h, k, 'infinitive', right, this.finish(k) + this.sureOf(h.c, k) + (h.c.word.meanings.some((m) => SURE_THAT.test(m.gloss.trim()) || /^(able|ready|eager|free|quick|slow|easy|hard|willing|first|last|next|only|one)$/i.test(m.gloss.trim())) ? 0.1 : 0.8), {}, INFINITIVE);
       case 'not': return !right ? this.put(out, h, k, 'not', false, 0.4, { opens: k.c }) : undefined;
       case 'unknown': return this.put(out, h, k, 'skip', right, 1);
     }
+  }
+  /** "sure that the woman could sing", not "sure to be able to sing the woman": somebody there is the one who does it */
+  private sureOf(a: Cand, k: Part): number {
+    if (k.has & SUBJECT || !a.word.meanings.some((m) => /^(sure|certain|aware|unaware|confident|convinced|true|false|clear|obvious|evident|known|unknown)$/i.test(m.gloss.trim()))) return 0;
+    const somebody = (p: Part): boolean => { for (let x = p.kids; x; x = x.before) if ((x.rel === 'object' && x.part.as === 'thing') || (x.rel === 'infinitive' && somebody(x.part))) return true; return false; };
+    return somebody(k) ? 0.35 : 0;
   }
   /** A participle, with what its verb takes: "seeing the girl in the house", "thinking that she ran". */
   private onParticiple(out: Part[], h: Part, k: Part, right: boolean): void {

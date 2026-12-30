@@ -126,7 +126,7 @@ export function partsOf(g: Grammar, r: Reading, n: number): Part[] {
       case 'indirect': put(k, 'indirect', verb, 'indirect'); break;
       case 'location': case 'instrument': if (k.c?.word && k.byAt === undefined && isTimeWord(k.c.word)) put(k, undefined, verb, 'time'); else put(k, k.rel, verb, k.rel); break;
       // ("happy to see": it goes with what's said of the one)
-      case 'infinitive': { const way = kid(c, 'subject'); put(k, 'complement', kid(k, 'subject') || !be ? verb : way?.c?.word && way.at! < k.at! && takesToDo(way.c.word) ? way.at : good ? good.at : verb, 'complement'); break; }
+      case 'infinitive': { const way = [kid(c, 'subject'), kid(c, 'object')].find((x) => x?.c?.word && takesToDo(x.c.word)); put(k, 'complement', kid(k, 'subject') || !be ? verb : way?.c?.word && way.at! < k.at! && takesToDo(way.c.word) ? way.at : good ? good.at : verb, 'complement'); break; }
       case 'predicate': case 'objectComplement': if (there && k.c?.as === 'thing') put(k, 'subject', verb, 'subject'); else if (be && good === k && kid(c, 'subjectInfinitive') && kid(kid(c, 'subjectInfinitive')!, 'subject')) { role(k.at, 'modifier'); under(k, k); } else said(c, k, verb); break;
       case 'participial': { const s = kid(c, 'subject'); if (s?.at !== undefined) put(k, 'modifier', s.at, 'modifier'); else put(k, 'complement', verb, 'complement'); break; }
       case 'standard': {

@@ -47,6 +47,14 @@ export interface Wording {
   typed?: (lang: LanguageDoc, key: string, read: () => EnglishClauseReading[]) => EnglishClauseReading[];
   /** who does what to whom, where one form is several persons: the picks that read most like the typed English. `mine`: those made by hand */
   who?: (lang: LanguageDoc, text: string, english: string, mine: Record<number, number>, settled: Record<number, number>) => Record<number, number> | undefined;
+  /** beside an infinitive "to be": where it is comes after what it is; and a time stands with its own infinitive */
+  placeLast?: (lang: LanguageDoc, r: CheckResult, infinitive: number) => boolean;
+  /** "many times", not "for many times" */
+  howOften?: (lang: LanguageDoc, r: CheckResult, token: number) => boolean;
+  /** "down", "away" that goes with this infinitive */
+  adverbOf?: (lang: LanguageDoc, r: CheckResult, infinitive: number) => number | undefined;
+  /** "ran many days" typed and "ran for many days" read are no difference */
+  howLong?: (typed: string, read: string) => boolean;
   /** a verb that keeps its time beside "never" */
   keepsTime?: (lang: LanguageDoc, verb: number) => boolean;
   /** the whole sentence */

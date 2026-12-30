@@ -7,7 +7,7 @@
 import { checkSentenceOld, chooseReadings, describeParse, glossText, leftOutWords, numberPerson, renderEnglish, type CheckedToken, type CheckResult, type LanguageDoc, type NearReadings, type SaidAround, type SentenceIssue } from '../engine';
 import { grammarOf, type Grammar } from '../grammar/rules';
 import { answerOf, partsOf, shapeOf, tiesOf, type Quote } from './answer';
-import { readingsOf, type Reading } from './settle';
+import { readingsOf, type Read, type Reading } from './settle';
 import type { Bundle } from '../grammar/tree';
 import { isPassive, wordsOf, type Words } from './words';
 import { asGood } from './wording';
@@ -80,9 +80,20 @@ export function settle(lang: LanguageDoc, r: CheckResult, choices: Record<number
   const s = seen.get(r);
   if (!s) return undefined;
   const n = s.w.toks.length;
-  const out = chooseReadings(lang, r, said, choices, (wanted) => answer(s, s.all.find((x) => [...wanted].every(([k, shape]) => k < partsOf(s.g, x, n).length && shapeOf(s.g, x, n, k) === shape)) ?? s.all[0]));
+  const out = chooseReadings(lang, r, said, { ...twoForms(s, treeOf.get(r)), ...choices }, (wanted) => answer(s, s.all.find((x) => [...wanted].every(([k, shape]) => k < partsOf(s.g, x, n).length && shapeOf(s.g, x, n, k) === shape)) ?? s.all[0]));
   seen.set(out, s);
   if (!treeOf.has(out) && treeOf.has(r)) treeOf.set(out, treeOf.get(r)!);
+  return out;
+}
+/** "Let me help you", where one word is both: the two go together, so what's said around them doesn't change one alone. */
+function twoForms(s: Seen, t: Reading | undefined): Record<number, number> {
+  const out: Record<number, number> = {};
+  const look = (n: Read): void => {
+    const who = n.c?.as === 'infinitive' ? n.kids.find((k) => k.rel === 'subject' && k.c?.word && s.g.isPronoun(k.c.word)) : undefined;
+    for (const k of who ? n.kids : []) if ((k.rel === 'object' || k.rel === 'indirect') && k.c?.word === who!.c!.word) for (const x of [who!, k]) out[-(x.at! + 1)] = 0;
+    n.kids.forEach(look);
+  };
+  t?.clauses.forEach(look);
   return out;
 }
 /** `r` in another wrapping: what it was made from stays known */
@@ -175,8 +186,10 @@ export function readBoth(lang: LanguageDoc, text: string, choices: Record<number
   const plain = picked.length ? checkSentenceOld(lang, text, wordPicks(choices)) : old;
   const s = see(lang, text, wordPicks(choices), plain);
   const best = s.all[0];
-  if (!best || !better(s, best)) return thanHeHas(s, old);
-  const options = plain.ambiguities.find((a) => a.clause === 0)?.options ?? [{ summary: 'as before' }];
+  const before = plain.ambiguities.find((a) => a.clause === 0), options = before?.options ?? [{ summary: 'as before' }];
+  if (!best) return thanHeHas(s, old);
+  // (the new one can be picked by its number all the same)
+  if (!picked.some(([k, v]) => Number(k) === 0 && v === options.length) && !better(s, best)) { const out = thanHeHas(s, old); if (!picked.length) others.set(out, options.length); return out; }
   if (picked.some(([k, v]) => Number(k) > 0 || v < options.length)) return old;
   const out = warned(s, settle(lang, answer(s, best), choices, {})!);
   // (the English is still made by the old engine, which can't say all of the new readings: nothing may get lost)
@@ -184,8 +197,13 @@ export function readBoth(lang: LanguageDoc, text: string, choices: Record<number
   if (lost(out) > lost(old)) return old;
   const summary = describe(s, best);
   const ambiguities = [{ clause: 0, options: [...options, { summary: options.some((o) => o.summary === summary) ? `“${renderEnglish(lang, out)}”` : summary }], chosen: options.length }];
-  return same({ ...out, ambiguities }, out);
+  const mine = same({ ...out, ambiguities }, out);
+  if (!picked.length) others.set(mine, before?.chosen ?? 0);
+  return mine;
 }
+/** The pick for the clause that gives the other of the two answers, the old one or the new one. */
+const others = new WeakMap<CheckResult, number>();
+export const otherPick = (r: CheckResult): number | undefined => others.get(r);
 
 /** Read as done by somebody where the old one has it done to them, or a pronoun for somebody else. */
 function betterForm(s: Seen, a: CheckedToken, b: CheckedToken): boolean {

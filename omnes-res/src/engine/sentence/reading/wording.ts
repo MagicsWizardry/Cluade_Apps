@@ -3,12 +3,13 @@
  * to guess from the ties between words, it now asks here first, and the answer comes from the tree
  * (asks.ts says what is asked).
  */
-import { checkSentence, coordinates, formEnglish, glossText, isCopula, linkingOf, plainEnglish, primaryGloss, pronounPos, renderEnglish, resolveSyntax, sentenceContext, valueMeansAll, wordKind, type CheckedClause, type CheckResult, type EnglishClauseReading, type LanguageDoc, type Word, type Wording } from '../engine';
+import { checkSentence, compareEnglish, coordinates, formEnglish, glossText, isCopula, leftOutWords, linkingOf, plainEnglish, primaryGloss, pronounPos, renderEnglish, resolveSyntax, sentenceContext, settleWithEnglishOld, valueMeansAll, wordKind, type CheckedClause, type CheckResult, type EnglishClauseReading, type LanguageDoc, type Word, type Wording } from '../engine';
 import type { Rel } from '../grammar/tree';
 import { isNumber } from '../numbers';
 import { LOOKS } from './chart';
-import { treeOf } from './read';
+import { otherPick, treeOf } from './read';
 import { inOrder, type Read, type Reading } from './settle';
+import { isMany, isOccasion } from './words';
 
 interface Place { rel: Rel; read: Read; head?: Read }
 const placesOf = new WeakMap<Reading, Map<number, Place>>();
@@ -132,7 +133,8 @@ function persons(lang: LanguageDoc, text: string, english: string, mine: Record<
   const prons = new Set(pronounPos(lang).map((p) => p.id)), { byId } = sentenceContext(lang);
   const cases = new Set(Object.values(resolveSyntax(lang).roleMarking).flatMap((m) => Object.keys(m ?? {})));
   const open = glossText(lang, text).flatMap((t, i) => {
-    if (!t.text || mine[-(i + 1)] !== undefined) return [];
+    // (an owner is "my", not "me")
+    if (!t.text || mine[-(i + 1)] !== undefined || now.r.tokens[i].role === 'possessor') return [];
     // (one for each person and case that was typed; the form may be read as another word now, "and" for "you")
     const seen = new Set<string>();
     const each = t.readings.flatMap((e, k) => {
@@ -263,6 +265,21 @@ function nearVerb(lang: LanguageDoc, r: CheckResult, token: number, verb: number
   if (!here.some((l) => l.type === 'object')) return 0;
   return after.length > 1 && !/, | (who|whom|which|that|whose) /.test(after[0]) ? 1 : undefined;
 }
+/** "many times": how often, not how long */
+function often(lang: LanguageDoc, r: CheckResult, token: number): boolean {
+  const { byId } = sentenceContext(lang), word = (k: number) => byId.get(r.tokens[k].wordId ?? ''), w = word(token);
+  return !!w && isOccasion(w) && r.links.some((l) => { const x = l.to === token && l.type === 'modifier' ? word(l.from) : undefined; return !!x && (isMany(x) || isNumber(primaryGloss(x).trim())); });
+}
+function adverbOf(lang: LanguageDoc, r: CheckResult, infinitive: number): number | undefined {
+  const { byId } = sentenceContext(lang);
+  const k = placeOf(infinitive)?.read.kids.filter((x) => x.rel === 'adverb' && x.at !== undefined && !x.kids.length) ?? [];
+  const w = k.length === 1 ? byId.get(r.tokens[k[0].at!]?.wordId ?? '') : undefined;
+  return w && /^(down|up|away|back|out|off)$/i.test(primaryGloss(w).trim()) ? k[0].at : undefined;
+}
+function howLong(typed: string, read: string): boolean {
+  const x = /\bfor ((?:many|several|few|some|[a-z-]+) [a-z]+s)\b/i.exec(read)?.[1];
+  return !!x && new RegExp(`(?<!\\bfor )\\b${x}\\b`, 'i').test(typed);
+}
 const suchAs = (w: Word): boolean => /^such as$/i.test(primaryGloss(w).trim());
 const lets = (w: Word): boolean => /^(to )?(let|make|see|hear|watch)$/i.test(primaryGloss(w).trim());
 const saysAs = (english: string) => /\bas\b/i.test(english) && !/\blike\b/i.test(english);
@@ -295,10 +312,42 @@ function finish(lang: LanguageDoc, text: string): string {
   return s;
 }
 
+const OWNER: Record<string, string> = { me: 'my', i: 'my', you: 'your', he: 'his', him: 'his', she: 'her', her: 'her', it: 'its', we: 'our', us: 'our', they: 'their', them: 'their' };
+/** "Let me see your house", where one form is "your" and "its": the one that was typed, where there's one owner on both sides. */
+function owners(lang: LanguageDoc, text: string, english: string, settled: Record<number, number>): Record<number, number> | undefined {
+  const typed = (plainEnglish(english).toLowerCase().match(/[a-z']+/g) ?? []).filter((x) => /^(my|your|his|her|its|our|their)$/.test(x));
+  if (typed.length !== 1) return undefined;
+  const r = checkSentence(lang, text, settled), prons = new Set(pronounPos(lang).map((p) => p.id)), { byId } = sentenceContext(lang);
+  const said = r.tokens.flatMap((t, i) => (t.role === 'possessor' && prons.has(byId.get(t.wordId ?? '')?.posId ?? '') ? [i] : []));
+  if (said.length !== 1 || settled[-(said[0] + 1)] !== undefined) return undefined;
+  const t = r.tokens[said[0]], whose = (id: string, b: Record<string, string> = {}) => OWNER[formEnglish(lang, id, b, true).toLowerCase()];
+  if (whose(t.wordId!, t.bundle) === typed[0]) return undefined;
+  const fit = (t.alternatives ?? []).filter((a) => a.wordId === t.wordId && whose(a.wordId, a.bundle) === typed[0]);
+  return fit.length ? { ...settled, [-(said[0] + 1)]: fit[0].reading } : undefined;
+}
+/** Of the old reading and the new one, the one that says what was typed: "You are no one", not "You are in no one". */
+function eitherWay(lang: LanguageDoc, text: string, english: string, mine: Record<number, number>, settled: Record<number, number>): Record<number, number> | undefined {
+  if (Object.keys(settled).some((k) => Number(k) >= 0)) return undefined;
+  const r = checkSentence(lang, text, settled), pick = otherPick(r);
+  if (pick === undefined) return undefined;
+  const wordsIn = (x: string): string[] => plainEnglish(x).toLowerCase().match(/[a-z']+/g) ?? [], typed = wordsIn(english);
+  // how many words are lost or new, and how many stand elsewhere
+  const off = (choices: Record<number, number>, read = checkSentence(lang, text, choices)): [number, number] => {
+    const said = renderEnglish(lang, read), d = compareEnglish(english, said), ws = wordsIn(said);
+    return [d.lost.length + d.changed.length + d.added.length + leftOutWords(lang, read, said).length, Math.max(typed.length, ws.length) - inOrder(typed, ws)];
+  };
+  const now = off(settled, r);
+  if (!now[0] && !now[1]) return undefined;
+  // (the other one was read with the words picked for this one: once more with its own)
+  const own = settleWithEnglishOld(lang, text, english, { ...mine, 0: pick });
+  let best: Record<number, number> | undefined;
+  for (const choices of [{ ...settled, 0: pick }, own]) { const x = off(choices); if (!x[0] && (now[0] > 0 || x[1] < now[1])) { best = choices; break; } }
+  return best;
+}
 /** what the typed English still says of the words: who does what, and "like" or "as" */
 function who(lang: LanguageDoc, text: string, english: string, mine: Record<number, number>, settled: Record<number, number>): Record<number, number> | undefined {
-  const a = persons(lang, text, english, mine, settled);
-  return joinsAs(lang, text, english, a ?? settled) ?? a;
+  const o = owners(lang, text, english, settled) ?? settled, a = persons(lang, text, english, mine, o) ?? (o === settled ? undefined : o), b = joinsAs(lang, text, english, a ?? settled) ?? a;
+  return eitherWay(lang, text, english, mine, b ?? settled) ?? b;
 }
 
-export const WORDING: Wording = { start, describes, said, counts: isNumber, beside, asksWould, keepsTime, plainPast, sameVerb, fits, likeOrAs, saysAs, alike, asGood, goodOne, ofParticiple, nearVerb, suchAs, lets, joins, who, finish };
+export const WORDING: Wording = { start, describes, said, counts: isNumber, beside, asksWould, keepsTime, plainPast, sameVerb, fits, likeOrAs, saysAs, alike, asGood, goodOne, ofParticiple, nearVerb, suchAs, lets, joins, who, placeLast: () => true, howOften: often, adverbOf, howLong, finish };

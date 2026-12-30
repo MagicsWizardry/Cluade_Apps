@@ -51,6 +51,8 @@ export interface Words {
 
 const MANY = /^(one|two|three|four|five|six|seven|eight|nine|ten|some|any|many|few|several|each|every|all|none|no|most|more|both|half|part|other|another|which|who|first|second|third|last)$/i;
 export const isMany = (w: Word) => w.meanings.some((m) => MANY.test(m.gloss.trim()));
+/** "time", as in "many times" */
+export const isOccasion = (w: Word) => w.meanings.some((m) => /^time$/i.test(m.gloss.trim()));
 /** "someone", "nothing": it stands by itself, and never describes a noun */
 export const isBody = (w: Word) => w.meanings.length > 0 && w.meanings.every((m) => /^(some|any|every|no)( ?one|body|thing)$/i.test(m.gloss.trim()));
 /** a pronoun's or a verb's person is its own; without one it can describe a noun */

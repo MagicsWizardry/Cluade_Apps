@@ -4,7 +4,7 @@
  * same rules, and compared with what was typed. "Tir prima torat" read as "the first girl came" would have been said
  * "Tir prima …" too, but one that doesn't come out as typed costs, the more the stricter the language's order is.
  */
-import { coordinates, existentialMode, governedCases, infTypeOf, isCopula, isMotion, orderRule } from '../engine';
+import { coordinates, existentialMode, governedCases, infTypeOf, isCopula, isMotion, orderRule, takesToDo } from '../engine';
 import type { Grammar } from '../grammar/rules';
 import { sayClause, words as wordsOfClause, write } from '../grammar/say';
 import { node, type Bundle, type Node, type Rel } from '../grammar/tree';
@@ -116,7 +116,7 @@ class Maker {
     if (who && being && him) { n.kids[n.kids.indexOf(who)] = { ...him, rel: 'subject' }; being.kids[being.kids.indexOf(him)] = { ...who, rel: 'predicate', how: 'far' }; }
     // "regem vult videre": the infinitive's object, put to the verb over it
     const inf = n.kids.find((k) => k.rel === 'infinitive'), obj = n.kids.findIndex((k) => k.rel === 'object');
-    if (inf && obj >= 0 && n.c?.word && inf.c?.word && !hasIt(n.c.word) && !inf.kids.some((k) => k.rel === 'object')) {
+    if (inf && obj >= 0 && !(thing === n.kids[obj] && takesToDo(thing.c!.word)) && n.c?.word && inf.c?.word && !hasIt(n.c.word) && !inf.kids.some((k) => k.rel === 'object')) {
       const moved = n.kids[obj], { valency } = inf.c.word, wants = infTypeOf(n.c.word)?.type;
       if (isPassive(this.g.lang, inf.c.word, inf.c.b)) { if (!inf.kids.some((k) => k.rel === 'subject')) { n.kids.splice(obj, 1); inf.kids.unshift({ ...moved, rel: 'subject' }); } } else if (valency === 'transitive' || valency === 'ditransitive' || (wants === 'infinitive' && valency !== 'intransitive' && !(isMotion(inf.c.word) && hasDone(n.c.word)))) { n.kids.splice(obj, 1); inf.kids.push({ ...moved, how: moved.how ?? 'far' }); this.extra -= 0.2; }
       else if (!inf.kids.some((k) => k.rel === 'subject') && ((wants && wants !== 'infinitive') || hasDone(n.c.word))) { n.kids.splice(obj, 1); inf.kids.unshift({ ...moved, rel: 'subject' }); }

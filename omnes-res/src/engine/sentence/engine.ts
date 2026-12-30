@@ -47,6 +47,7 @@ interface Hooked {
   PRON: Record<string, unknown>;
   /** "orders the boy to read", not "that the boy reads" */
   TO_VERB(w: Word): boolean;
+  settleWithEnglishOld: typeof translate.settleWithEnglish;
   englishWording: Wording;
   readEnglish(lang: LanguageDoc, typed: string): EnglishClauseReading[];
   englishReader: {
@@ -60,7 +61,7 @@ interface Hooked {
   };
 }
 const hooked = translate as unknown as Hooked;
-export const { englishLexicon, featuresFromEnglish, englishReader, LEFT_TIRED, fillLeftOut, gapNotesFor, nounNumber, AUX, PREPS, PRON, TO_VERB, englishWording } = hooked;
+export const { englishLexicon, featuresFromEnglish, englishReader, LEFT_TIRED, fillLeftOut, gapNotesFor, nounNumber, AUX, PREPS, PRON, TO_VERB, englishWording, settleWithEnglishOld } = hooked;
 
 /** Runs something with these choices of wording in `renderEnglish` (none: the old engine's own). */
 export function withWording<R>(by: Wording, run: () => R): R {

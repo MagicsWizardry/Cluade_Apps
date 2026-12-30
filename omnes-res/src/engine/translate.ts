@@ -1050,8 +1050,17 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
     const iw = wordAt(i);
     const inner = innerInf(i);
     if (inner !== undefined && MODAL_GLOSS.test(cleanGloss(g))) return [...not, ...(to ? ['to'] : []), ...(/must|have/.test(g) ? ['have'] : ['be', 'able']), ...infText(inner, true)];
-    if (feat(i, iw).voice === 'passive') return [...not, ...(to ? ['to'] : []), 'be', ppOf(head(g).head, iw), head(g).rest, ...infRest(i)];
-    return [...not, ...(to ? ['to'] : []), head(g).head, head(g).rest, ...infRest(i)];
+    // "to put down her sword", "to put it down"
+    const down = englishWording.adverbOf?.(lang, r, i);
+    if (down !== undefined && used.has(down)) return withDown(undefined, []);
+    if (down !== undefined) used.add(down);
+    return withDown(down, r.links.filter((x) => x.to === i && x.type === 'object'));
+    function withDown(d: number | undefined, objects: typeof r.links): string[] {
+      const passive = feat(i, iw).voice === 'passive', rest = infRest(i), said = d === undefined ? [] : [advText(d)];
+      const after = !passive && objects.length === 1 && isPronoun(wordAt(objects[0].from));
+      if (after) rest.splice(1, 0, ...said);
+      return [...not, ...(to ? ['to'] : []), ...(passive ? ['be', ppOf(head(g).head, iw)] : [head(g).head]), head(g).rest, ...(after ? [] : said), ...rest];
+    }
   };
   /** a noun said of somebody: "a king", "the king of the city" */
   const asKind = (k: number): string => {
@@ -1059,12 +1068,29 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
     const hasArt = r.links.some((x) => x.to === k && ((x.type === 'modifier' && isArticle(syn, wordAt(x.from))) || x.type === 'possessor'));
     return hasArt || nounNumber(lang, toks[k].bundle) || !pw || /^[A-Z]/.test(primaryGloss(pw)) ? np(k) : np(k).replace(/^the /, /^[aeiou]/i.test(primaryGloss(pw)) ? 'an ' : 'a ');
   };
+  /** "for three years", "on that day", "in the third year": a time with no preposition */
+  const timeText = (i: number): string => {
+    const tb = toks[i].bundle ?? {};
+    const objCase = syn.roleMarking.object ?? {};
+    const howLong = Object.keys(objCase).length > 0 && Object.entries(objCase).every(([c, x]) => tb[c] === x);
+    const g = cleanGloss(primaryGloss(wordAt(i)!)).toLowerCase();
+    if (englishWording.howOften?.(lang, r, i)) return np(i, true);
+    // "all night", "every night"
+    const each = !nounNumber(lang, tb) && /^(for |on |in )?(?:every|all the) (.*)$/.exec(pp(i, undefined));
+    const one = !howLong && !nounNumber(lang, tb) ? /^(on |in )?the (one .*)$/.exec(pp(i, undefined)) : null;
+    if (one) return one[2];
+    if (each && !/ /.test(each[2])) return `${howLong ? 'all' : 'every'} ${each[2]}`;
+    return pp(i, howLong ? 'for' : /^(day|night|morning|evening|monday|tuesday|wednesday|thursday|friday|saturday|sunday)$/.test(g) ? 'on' : 'in');
+  };
   /** what follows an infinitive: its object, its phrases, and the infinitive that hangs on it */
   const infRest = (i: number): string[] => {
     const passive = feat(i, wordAt(i)).voice === 'passive';
     // ("saw what he could see": "what" is said already)
     const out = r.links.filter((x) => x.to === i && x.type === 'object' && !joinedNoun(x.from) && !(used.has(x.from) && r.clauses.some((c) => (c.kind === 'question' || c.kind === 'relative') && c.head === x.from))).map((o) => np(o.from, true));
-    for (const x of r.links) if (x.to === i && ['indirect', 'location', 'instrument', 'oblique'].includes(x.type) && !joinedNoun(x.from)) out.push(obliqueText(x, passive));
+    // ("to be a king in this city": what somebody is comes first)
+    const places = r.links.filter((x) => x.to === i && ['indirect', 'location', 'instrument', 'oblique'].includes(x.type) && !joinedNoun(x.from));
+    const later = isCopulaIn(lang, toks[i].wordId) && englishWording.placeLast?.(lang, r, i) ? places.splice(0) : [];
+    for (const x of places) out.push(obliqueText(x, passive));
     // with several halves ("came through the river and took the city"), each keeps its own prepositional phrases
     const cl = r.clauses.find((c) => c.toks.includes(i));
     const infs = cl ? cl.toks.filter((k) => toks[k].kind === 'verb' && linkFrom(k, 'complement')) : [];
@@ -1081,6 +1107,8 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
     for (const x of r.links) if (x.to === i && x.type === 'complement' && toks[x.from].kind === 'noun' && !wordAt(x.from)?.participleOf && !used.has(x.from)) out.push(asKind(x.from));
     // "wants to be good"
     for (const x of r.links) if (x.to === i && x.type === 'complement' && toks[x.from].kind === 'adjective' && !used.has(x.from)) { used.add(x.from); out.push((isSuperlative(x.from) ? 'the ' : '') + adjText(x.from)); }
+    for (const x of later) out.push(obliqueText(x, passive));
+    for (const x of r.links) if (x.to === i && x.type === 'time' && englishWording.placeLast && !used.has(x.from)) out.push(timeText(x.from));
     const inner = innerInf(i);
     if (inner !== undefined) {
       const s0 = r.links.find((x) => x.to === inner && x.type === 'subject');
@@ -1538,19 +1566,7 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
       const op = objPredicate.get(l.from);
       if (op !== undefined && !used.has(op)) { used.add(op); tail.push((isSuperlative(op) ? 'the ' : '') + adjText(op)); }
     }
-    // "for three years", "on that day", "in the third year": a time with no preposition
-    for (const l of r.links.filter((x) => x.to === verbTok && x.type === 'time')) {
-      const tb = toks[l.from].bundle ?? {};
-      const objCase = syn.roleMarking.object ?? {};
-      const howLong = Object.keys(objCase).length > 0 && Object.entries(objCase).every(([c, x]) => tb[c] === x);
-      const g = cleanGloss(primaryGloss(wordAt(l.from)!)).toLowerCase();
-      // "all night", "every night"
-      const each = !nounNumber(lang, tb) && /^(for |on |in )?(?:every|all the) (.*)$/.exec(pp(l.from, undefined));
-      const one = !howLong && !nounNumber(lang, tb) ? /^(on |in )?the (one .*)$/.exec(pp(l.from, undefined)) : null;
-      if (one) { tail.push(one[2]); continue; }
-      if (each && !/ /.test(each[2])) { tail.push(`${howLong ? 'all' : 'every'} ${each[2]}`); continue; }
-      tail.push(pp(l.from, howLong ? 'for' : /^(day|night|morning|evening|monday|tuesday|wednesday|thursday|friday|saturday|sunday)$/.test(g) ? 'on' : 'in'));
-    }
+    for (const l of r.links.filter((x) => x.to === verbTok && x.type === 'time')) tail.push(timeText(l.from));
     for (const l of r.links.filter((x) => x.to === verbTok && ['indirect', 'location', 'instrument', 'oblique'].includes(x.type))) {
       if (l.from === relHead || (l.from === qTok && !qIsSubject) || joinedTok(l.from)) continue;
       // an impersonal verb's affected person: "it is allowed for the father"
@@ -4701,7 +4717,7 @@ export function compareEnglish(typed: string, readBack: string): EnglishDifferen
     } else lost.push(x.w);
   }
   // "gives the girl the book" / "gives the book to the girl": an added "to" is only wording
-  return { lost, changed, added: left.map((y) => y.w).filter((w) => w !== 'to') };
+  return { lost, changed, added: left.map((y) => y.w).filter((w) => w !== 'to' && !(w === 'for' && englishWording.howLong?.(typed, readBack))) };
 }
 
 /** Puts back a verb said once ("The boy runs to the house, the girl to the forest"), for building each clause. */
@@ -6170,7 +6186,7 @@ function englishToConlangPlainOld(lang: LanguageDoc, english: string, opts: Buil
 
 // ----------------------------------------------------------------- the sentence tree (sentence/) stands in here
 
-export { lexicon as englishLexicon, featuresFromEnglish, LEFT_TIRED, fillLeftOut, gapNotesFor, nounNumber, AUX, PREPS, PRON, TO_VERB, englishToConlangPlainOld };
+export { settleWithEnglishOld, lexicon as englishLexicon, featuresFromEnglish, LEFT_TIRED, fillLeftOut, gapNotesFor, nounNumber, AUX, PREPS, PRON, TO_VERB, englishToConlangPlainOld };
 /** What sentence/wording.ts answers while the new reading is in use; empty: worded as before. */
 export const englishWording: Wording = {};
 export function settleWithEnglish(lang: LanguageDoc, text: string, english: string, choices: Record<number, number> = {}, only?: (t: CheckedToken) => boolean): Record<number, number> {
