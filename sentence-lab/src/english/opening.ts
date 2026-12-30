@@ -24,3 +24,6 @@ export function splitOpening(T: Hung[]): boolean {
   T[root].dep = 'advcl';
   return true;
 }
+
+/** "Thank you for the house": "I thank you" (the old reader has it so too). */
+export const thanks = (s: string): string => s.replace(/(^\s*|[,.;:!?]\s+|\b(?:and|but)\s+)thank(?=\s+you\b)/gi, '$1I thank');

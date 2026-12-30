@@ -15,6 +15,7 @@ import {
 } from '../engine';
 import type { English, Limits, ParsedWord } from './model';
 import { mend } from './mend';
+import { thanks } from './opening';
 import { tokenize } from './tokenize';
 
 export interface TreeReading {
@@ -153,7 +154,7 @@ export function readTree(lang: LanguageDoc, typed: string, english: English, lim
   const D = dictionaryOf(lang);
   const { syn, ctx } = D;
   const word = (id?: ID) => (id ? ctx.byId.get(id) : undefined);
-  const source = typed.replace(/(\p{L})[’ʼ‘`´](?=\p{L})/gu, "$1'").replace(/([sS])’(?=\s)/gu, "$1'").replace(/[“”«»"‘’()[\]*_]/g, ' ').replace(/\s+/g, ' ').trim();
+  const source = thanks(typed).replace(/(\p{L})[’ʼ‘`´](?=\p{L})/gu, "$1'").replace(/([sS])’(?=\s)/gu, "$1'").replace(/[“”«»"‘’()[\]*_]/g, ' ').replace(/\s+/g, ' ').trim();
   const pieces = tokenize(source);
   if (!pieces.length) return { clauses: [], left: [], odd: [], words: [], kinds: [] };
   const words = english.parseWords(pieces.map((p) => p.text), pieces.map((p) => p.space), limits);

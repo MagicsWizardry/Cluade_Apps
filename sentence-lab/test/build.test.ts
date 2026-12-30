@@ -72,7 +72,7 @@ describe('nothing disappears without a word', () => {
   });
   it('the reading faults of the first count', () => {
     const list: [string, string, string[]][] = [
-      ['The boy looked good.', 'Kor bono lookat.', []], ['Thank you two.', 'Esn thks.', ['two']], ['As soon as the boy ran, the girl sang.', 'Kand kor gerat, tir kakat.', ['as soon as']],
+      ['The boy looked good.', 'Kor bono lookat.', []], ['Thank you two.', 'E esn thko.', ['two']], ['As soon as the boy ran, the girl sang.', 'Kand kor gerat, tir kakat.', ['as soon as']],
       ['Singing, the boy ran.', 'Ankako, kor gerat.', []], ['Never has the boy run.', 'Kor saep gert.', ['has']], ['The boy is good and sings.', 'Kor bono rit, ato kakt.', []],
       ['The girl would run to the house and sing.', 'Tir domm stu gerabit, ato kakabit.', []], ['The king, said the boy, comes.', 'Mon tort, kor dikat.', []], ['For the king is good.', 'Mon bono rit.', ['for']],
     ];

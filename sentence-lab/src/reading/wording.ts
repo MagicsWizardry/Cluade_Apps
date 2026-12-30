@@ -3,7 +3,7 @@
  * to guess from the ties between words, it now asks here first, and the answer comes from the tree
  * (the places are listed in tools/hook.mjs).
  */
-import { checkSentence, formEnglish, glossText, isCopula, linkingOf, plainEnglish, primaryGloss, pronounPos, renderEnglish, resolveSyntax, sentenceContext, valueMeansAll, wordKind, type CheckedClause, type CheckResult, type EnglishClauseReading, type LanguageDoc, type Word, type Wording } from '../engine';
+import { checkSentence, coordinates, formEnglish, glossText, isCopula, linkingOf, plainEnglish, primaryGloss, pronounPos, renderEnglish, resolveSyntax, sentenceContext, valueMeansAll, wordKind, type CheckedClause, type CheckResult, type EnglishClauseReading, type LanguageDoc, type Word, type Wording } from '../engine';
 import type { Rel } from '../grammar/tree';
 import { isNumber } from '../numbers';
 import { LOOKS } from './chart';
@@ -203,6 +203,8 @@ function ofParticiple(lang: LanguageDoc, r: CheckResult, token: number): boolean
 function nearVerb(lang: LanguageDoc, r: CheckResult, token: number, verb: number, after: string[]): number | undefined {
   const w = sentenceContext(lang).byId.get(r.tokens[token].wordId ?? '');
   if (!w || !/^(down|up|away|back|out)$/i.test(primaryGloss(w).trim())) return undefined;
+  // ("up and down" stays together)
+  if ([token - 1, token + 1].some((k) => r.tokens[k]?.role === 'joiner' || (r.tokens[k]?.wordId && coordinates(sentenceContext(lang).byId.get(r.tokens[k].wordId!)!)))) return undefined;
   if (verb < 0) return 0;
   const here = r.links.filter((l) => l.to === verb && !l.shared);
   // "wants to run down from the house"

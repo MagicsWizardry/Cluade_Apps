@@ -6,7 +6,7 @@
  */
 import { englishBases } from '../engine';
 import type { English, ParsedWord } from './model';
-import { splitOpening } from './opening';
+import { splitOpening, thanks } from './opening';
 import { tokenize } from './tokenize';
 
 const IRREGULAR: Record<string, string> = { am: 'be', is: 'be', are: 'be', was: 'be', were: 'be', been: 'be', being: 'be', "'s": 'be', "'re": 'be', "'m": 'be', has: 'have', had: 'have', "'ve": 'have', did: 'do', does: 'do', done: 'do', me: 'i', him: 'he', us: 'we', them: 'they', whom: 'who', upon: 'on', into: 'to', onto: 'on', towards: 'to', toward: 'to', "n't": 'not' };
@@ -66,7 +66,7 @@ export function compareRoles(typed: Role[], back: Role[]): RoleDifferences {
 }
 
 export const parseEnglish = (english: English, s: string): ParsedWord[] => {
-  const p = tokenize(s.replace(/[’ʼ]/g, "'").replace(/[“”«»"‘]/g, ' ').replace(/\s+/g, ' ').trim());
+  const p = tokenize(thanks(s).replace(/[’ʼ]/g, "'").replace(/[“”«»"‘]/g, ' ').replace(/\s+/g, ' ').trim());
   const words = p.length ? english.parseWords(p.map((x) => x.text), p.map((x) => x.space)) : [];
   splitOpening(words);
   return words;

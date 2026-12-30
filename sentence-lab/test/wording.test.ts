@@ -9,6 +9,7 @@ const W = madeUp((l) => {
   const v = (x: string, gloss: string, more: object = {}) => l.words.push(word(x, x, 'v', gloss, { classId: 'c1', ...more } as never));
   v('spek', 'to look', { valency: 'intransitive' });
   v('lask', 'to let', { valency: 'transitive' });
+  v('dank', 'to thank', { valency: 'transitive' });
   v('struk', 'to build', { valency: 'transitive' });
 });
 const L = lab(W, 'both', english);
@@ -24,10 +25,12 @@ describe('the English comes from the tree', () => {
     // what's asked keeps its time
     'The boy knew who would come.',
     'That is what the king wants.',
+    'I thank you.',
     // "never" doesn't make "could" into "can"
     'He could never see the king.',
   ])('%s', (s) => expect(back(s)).toBe(s));
 
+  it('"thank you" is "I thank you"', () => expect(back('Thank you.')).toBe('I thank you.'));
   it('lets the typed English say who it is, where one form is several people', () => {
     expect(back('I know that you are the king.')).toBe('I know that you are a king.');
     expect(back('I know that I am the king.')).toBe('I know that I am a king.');
@@ -127,6 +130,7 @@ describe('where the words of a clause go', () => {
     const like = (lemma: string, id: string, gloss: string, change: object = {}) => l.words.push({ ...structuredClone(l.words.find((w) => w.lemma === lemma)!), id, meanings: [{ gloss }], ...change } as never);
     like('tes', 'q', 'like', { lemma: 'quas' });
     like('kosto', 'down', 'down', { lemma: 'nider' });
+    like('kosto', 'up', 'up', { lemma: 'oba' });
     const place = l.grammar.syntax!.roleMarking!.location!, [cat] = Object.keys(place);
     like('tes', 'at', 'at', { lemma: 'busot', meanings: [{ gloss: 'at', governs: { [cat]: place[cat] } }] });
     const relative = l.words.find((w) => w.special === 'relative')!;
@@ -147,6 +151,7 @@ describe('where the words of a clause go', () => {
     expect([b.readBack, b.missing]).toEqual(['The boy ran like the king.', ['runs']]);
   });
   it('takes the joining word "as" for "like" where there is only that', () => expect(having(false, true).englishToConlang('The boy ran like the king runs.').readBack).toBe('The boy ran, as the king runs.'));
+  it('"up and down" stays together', () => expect(T.englishToConlang('The boy ran up and down.').readBack).toBe('The boy ran up and down.'));
   it('"at this house" is one place, also with "is"', () => expect(T.englishToConlang('The boy was at this house.').readBack).toBe('The boy was at this house.'));
   it('"such as" stays "such as"', () => {
     const { text } = T.englishToConlang('The boy whom the king saw ran.');
