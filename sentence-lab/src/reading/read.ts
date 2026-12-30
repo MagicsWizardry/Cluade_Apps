@@ -10,6 +10,7 @@ import { answerOf, partsOf, shapeOf, tiesOf, type Quote } from './answer';
 import { readingsOf, type Reading } from './settle';
 import type { Bundle } from '../grammar/tree';
 import { isPassive, wordsOf, type Words } from './words';
+import { asGood } from './wording';
 
 export interface Seen { lang: LanguageDoc; g: Grammar; w: Words; quotes: Quote[]; all: Reading[]; old: CheckResult; choices: Record<number, number> }
 
@@ -22,7 +23,7 @@ export function see(lang: LanguageDoc, text: string, choices: Record<number, num
   const spans = quotes.length ? [new Set(toks.flatMap((t, i) => (t.text && !quotes.some((q) => q.toks.has(i)) ? [i] : []))), ...quotes.map((q) => q.toks)].filter((s) => s.size) : [undefined];
   const each = spans.map((only) => {
     const last = only ? toks[Math.max(...only)]?.trail ?? '' : '';
-    return readingsOf(g, only ? wordsOf(g, toks, choices, only) : w, only ? /\?/.test(last) : !!old.question, only ? /!/.test(last) : !!old.exclaim);
+    return readingsOf(g, only ? wordsOf(g, toks, choices, only) : w, only ? /\?/.test(last) : !!old.question, only ? /!/.test(last) : !!old.exclaim, choices);
   });
   if (each.some((x) => !x.length)) return { lang, g, w, quotes, all: [], old, choices };
   const join = (rs: Reading[]): Reading => (rs.length === 1 ? rs[0] : {
@@ -191,13 +192,18 @@ function better(s: Seen, best: Reading): boolean {
   const loose = (r: CheckResult) => r.tokens.filter((t, i) => t.text && t.wordId && !t.role && s.g.isPronoun(s.g.word(t.wordId)!) && !r.links.some((l) => l.from === i || l.to === i)).length;
   const leaves = (r: CheckResult) => leftOutWords(s.lang, r, renderEnglish(s.lang, r)).length + loose(r);
   const was = ties(old), mine = answerOf(s.g, s.w, best, [best], old, s.choices, s.quotes);
+  // (a word picked as something the old one doesn't take it for: "es" as "you", read as "and")
+  const heeds = (r: CheckResult) => Object.entries(s.choices).every(([k, v]) => Number(k) >= 0 || !r.tokens[-Number(k) - 1]?.text || r.tokens[-Number(k) - 1].reading === v % 1000);
+  if (!heeds(old) && heeds(mine)) return best.cost < 2.5;
+  // ("the good boy is like the girl", picked: only the tree knows it from "as good as")
+  if (old.tokens.some((t, i) => (s.choices[-(i + 1)] ?? 0) >= 1000 && t.kind === 'adjective' && asGood(s.lang, mine, i))) return best.cost < 2.5;
+  // (a long sentence gathers more of the small costs)
+  const long = 0.05 * Math.max(0, s.w.order.length - 6);
   if (was === ties(mine)) {
     // the same, but for a form that fits worse: "the fox was looked at him"
     treeOf.set(old, best);
     return errors(mine) <= errors(old) && old.tokens.some((t, i) => t.text && !old.links.some((l) => l.type === 'and' && (l.from === i || l.to === i)) && t.reading !== mine.tokens[i].reading && t.wordId && betterForm(s, t, mine.tokens[i]));
   }
-  // (a long sentence gathers more of the small costs)
-  const long = 0.05 * Math.max(0, s.w.order.length - 6);
   if (!(best.cost < 0.5 + long || (against >= 0.75 && best.cost < Math.min(2.5, against < 3 ? against + 0.25 + long : against * 0.5 + 0.25)) || (best.cost < 1.2 && best.said < 0.3 && !errors(old) && leaves(old) > leaves(mine)))) return false;
   if (against >= 0.3) return true;
   // the old one has nothing against it: where the new list has it too, and hardly behind, it stays

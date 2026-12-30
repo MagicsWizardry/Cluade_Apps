@@ -3,12 +3,12 @@
  * to guess from the ties between words, it now asks here first, and the answer comes from the tree
  * (the places are listed in tools/hook.mjs).
  */
-import { formEnglish, isCopula, linkingOf, plainEnglish, primaryGloss, pronounPos, resolveSyntax, sentenceContext, valueMeansAll, wordKind, type CheckedClause, type CheckResult, type EnglishClauseReading, type LanguageDoc, type Word, type Wording } from '../engine';
+import { checkSentence, formEnglish, glossText, isCopula, linkingOf, plainEnglish, primaryGloss, pronounPos, renderEnglish, resolveSyntax, sentenceContext, valueMeansAll, wordKind, type CheckedClause, type CheckResult, type EnglishClauseReading, type LanguageDoc, type Word, type Wording } from '../engine';
 import type { Rel } from '../grammar/tree';
 import { isNumber } from '../numbers';
 import { LOOKS } from './chart';
 import { treeOf } from './read';
-import type { Read, Reading } from './settle';
+import { inOrder, type Read, type Reading } from './settle';
 
 interface Place { rel: Rel; read: Read; head?: Read }
 const placesOf = new WeakMap<Reading, Map<number, Place>>();
@@ -112,6 +112,49 @@ function fits(lang: LanguageDoc, r: CheckResult, token: number, fit: { text: str
   return left.length ? left : fit;
 }
 
+const PERSON = /^(i|me|you|he|him|she|her|it|we|us|they|them)$/;
+/**
+ * "Let me help you", where one form is "me" and "you": the words alone can't tell it from "let you help me". So where the
+ * persons come out otherwise than typed, the other forms are tried, and the one that reads most like what was typed is taken.
+ */
+function who(lang: LanguageDoc, text: string, english: string, mine: Record<number, number>, settled: Record<number, number>): Record<number, number> | undefined {
+  const wordsIn = (x: string): string[] => plainEnglish(x).toLowerCase().match(/[a-z']+/g) ?? [], persons = (ws: string[]) => ws.filter((x) => PERSON.test(x));
+  const typed = wordsIn(english), wanted = persons(typed);
+  if (!wanted.length) return undefined;
+  const say = (choices: Record<number, number>) => { const r = checkSentence(lang, text, choices); return { r, ws: wordsIn(renderEnglish(lang, r)) }; };
+  const now = say(settled);
+  // ("wants to help you in me" has them all, but nobody typed "in")
+  if (persons(now.ws).join() === wanted.join() && !now.ws.some((x) => /^(in|to|of|from|with|by|that)$/.test(x) && !typed.includes(x))) return undefined;
+  const prons = new Set(pronounPos(lang).map((p) => p.id)), { byId } = sentenceContext(lang);
+  const cases = new Set(Object.values(resolveSyntax(lang).roleMarking).flatMap((m) => Object.keys(m ?? {})));
+  const open = glossText(lang, text).flatMap((t, i) => {
+    if (!t.text || mine[-(i + 1)] !== undefined) return [];
+    // (one for each person and case that was typed; the form may be read as another word now, "and" for "you")
+    const seen = new Set<string>();
+    const each = t.readings.flatMap((e, k) => {
+      if (!prons.has(byId.get(e.wordId)?.posId ?? '')) return [];
+      const b = e.bundle ?? {}, forms = [formEnglish(lang, e.wordId, b), formEnglish(lang, e.wordId, b, true)].map((x) => x.toLowerCase());
+      const key = `${forms.join()} ${Object.entries(b).filter(([c]) => cases.has(c)).map(([, v]) => v).join()}`;
+      return forms.some((x) => wanted.includes(x)) && !seen.has(key) ? (seen.add(key), [{ k, forms }]) : [];
+    });
+    return each.length ? [{ key: -(i + 1), readings: each }] : [];
+  }).slice(0, 5);
+  let tries: { choices: Record<number, number>; said: string[][] }[] = [{ choices: settled, said: [] }];
+  for (const o of open) tries = tries.flatMap((c) => o.readings.map((x) => ({ choices: { ...c.choices, [o.key]: x.k }, said: [...c.said, x.forms] })));
+  // (nobody more often than typed: with one "me" and one "you", not "you" twice)
+  tries = tries.filter((t) => t.said.every((forms) => t.said.filter((x) => x.join() === forms.join()).length <= wanted.filter((x) => forms.includes(x)).length));
+  // (first those with the persons in the order they were typed)
+  const inTurn = (t: (typeof tries)[number]) => { let at = 0; for (const forms of t.said) { const k = wanted.findIndex((x, i) => i >= at && forms.includes(x)); if (k < 0) return 1; at = k + 1; } return 0; };
+  tries.sort((a, b) => inTurn(a) - inTurn(b));
+  const like = (ws: string[]) => 2 * inOrder(persons(ws), wanted) - persons(ws).length + inOrder(ws, typed) * 0.1 - ws.length * 0.05;
+  const enough = like(typed);
+  let best = { choices: settled, much: like(now.ws) };
+  for (const { choices } of tries.slice(0, 12)) {
+    if (open.every((o) => now.r.tokens[-o.key - 1].reading === choices[o.key])) continue;
+    const much = like(say(choices).ws); if (much > best.much + 1e-6) best = { choices, much }; if (much >= enough - 0.06) break; }
+  return best.choices === settled ? undefined : best.choices;
+}
+
 const LIKE = /^(like|as)$/i;
 const means = (w: Word, x: string) => w.meanings.some((m) => m.gloss.trim().toLowerCase() === x);
 /**
@@ -123,12 +166,30 @@ function likeOrAs(lang: LanguageDoc, r: CheckResult, token: number, beside?: num
   const { byId } = sentenceContext(lang), t = r.tokens[token], w = byId.get(t.wordId ?? '');
   if (!w || t.role !== 'adposition' || !means(w, 'like') || !means(w, 'as')) return undefined;
   const c = r.clauses.find((x) => x.toks.includes(token));
-  if (c?.toks.some((k) => { const v = byId.get(r.tokens[k].wordId ?? ''); return r.tokens[k].role === 'verb' && !!v && isCopula(v); }) && c.toks.some((k) => r.tokens[k].kind === 'adjective' && r.links.some((l) => l.from === k && (l.type === 'modifier' || l.type === 'complement')))) return undefined;
+  if (c?.toks.some((k) => { const v = byId.get(r.tokens[k].wordId ?? ''); return r.tokens[k].role === 'verb' && !!v && isCopula(v); }) && c.toks.some((k) => r.tokens[k].kind === 'adjective' && !asGood(lang, r, k)?.[1].chosen && r.links.some((l) => l.from === k && (l.type === 'modifier' || l.type === 'complement')))) return undefined;
   const noun = r.links.find((l) => l.to === token && l.type === 'adposition');
   const n = noun && r.tokens[noun.from];
   const the = (k: CheckResult['tokens'][number] | undefined) => { const x = k?.wordId ? formEnglish(lang, k.wordId, k.bundle ?? {}, true) : '…'; return `${k?.kind === 'noun' && !/^[A-Z]/.test(x) ? 'the ' : ''}${x}`; };
   const say = (said: string, sense: number, before = '') => ({ said, text: `${before}${said} ${the(n)}`, pick: (t.reading ?? 0) + 1000 * sense, chosen: (t.sense ?? 0) === sense });
   return [say('like', 0), say('as', 2), ...(beside !== undefined || t.sense === 1 ? [say('like', 1, beside !== undefined ? `${the(r.tokens[beside])} ` : '')] : [])];
+}
+/** "Boy good girl like is": "is as good as the girl", or "the good boy is like the girl" (its pick: 1000). */
+export function asGood(lang: LanguageDoc, r: CheckResult, token: number): { text: string; pick: number; chosen: boolean }[] | undefined {
+  const { byId } = sentenceContext(lang), word = (k: number) => byId.get(r.tokens[k]?.wordId ?? ''), t = r.tokens[token], w = word(token), n = word(token - 1);
+  if (!w || !n || t.kind !== 'adjective' || w.participleOf || r.tokens[token - 1].kind !== 'noun' || r.tokens[token - 1].role !== 'subject' || resolveSyntax(lang).adjective !== 'after') return undefined;
+  const c = r.clauses.find((x) => x.toks.includes(token));
+  if (!c?.toks.some((k) => r.tokens[k].role === 'verb' && !!word(k) && isCopula(word(k)!))) return undefined;
+  const like = c.toks.find((k) => r.tokens[k].role === 'adposition' && word(k)?.meanings.some((m) => LIKE.test(m.gloss.trim())));
+  // (another describing word is what's said: "the good boy is as good as the girl")
+  if (like === undefined || c.toks.some((k) => k !== token && r.tokens[k].kind === 'adjective' && !r.links.some((l) => l.from === k && l.type === 'modifier' && l.to !== token - 1))) return undefined;
+  const x = primaryGloss(w).trim(), pick = t.reading ?? 0;
+  return [{ text: `as ${x} as …`, pick, chosen: !t.sense }, { text: `the ${x} ${primaryGloss(n).trim()}`, pick: pick + 1000, chosen: !!t.sense }];
+}
+/** "The good boy is like the girl" was typed */
+function goodOne(lang: LanguageDoc, r: CheckResult, token: number, english: string): boolean {
+  const { byId } = sentenceContext(lang), says = (k: number) => new Set(byId.get(r.tokens[k].wordId!)!.meanings.map((m) => m.gloss.trim().toLowerCase()));
+  const ws = plainEnglish(english).toLowerCase().match(/[a-z']+/g) ?? [], good = says(token), boy = says(token - 1);
+  return ws.some((x, i) => good.has(x) && boy.has(ws[i + 1])) && !ws.some((x, i) => x === 'as' && good.has(ws[i + 1]) && ws[i + 2] === 'as');
 }
 const saysAs = (english: string) => /\bas\b/i.test(english) && !/\blike\b/i.test(english);
 /** "Like a good man", read as "as a good man": the same, when the word means both, the language has one word for the two, or it's "as good as". */
@@ -155,4 +216,4 @@ function finish(_lang: LanguageDoc, text: string): string {
   return s;
 }
 
-export const WORDING: Wording = { start, describes, said, counts: isNumber, beside, asksWould, keepsTime, plainPast, sameVerb, fits, likeOrAs, saysAs, alike, finish };
+export const WORDING: Wording = { start, describes, said, counts: isNumber, beside, asksWould, keepsTime, plainPast, sameVerb, fits, likeOrAs, saysAs, alike, asGood, goodOne, who, finish };

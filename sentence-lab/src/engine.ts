@@ -77,6 +77,12 @@ export interface Wording {
   plainPast?: (lang: LanguageDoc, r: syntax.CheckResult, verb: number, senses: { text: string; pick: number; chosen: boolean }[]) => { text: string; pick: number; chosen: boolean }[] | undefined;
   /** the typed clause of a verb that is there more than once */
   sameVerb?: (r: syntax.CheckResult, verb: number, all: EnglishClauseReading[], main: EnglishClauseReading[]) => EnglishClauseReading | undefined;
+  /** "is as good as the girl" and "the good boy is like the girl": the two readings of a describing word after its noun, to pick from */
+  asGood?: (lang: LanguageDoc, r: syntax.CheckResult, token: number) => { text: string; pick: number; chosen: boolean }[] | undefined;
+  /** the typed English has it with the noun: "the good boy" */
+  goodOne?: (lang: LanguageDoc, r: syntax.CheckResult, token: number, english: string) => boolean;
+  /** who does what to whom, where one form is several persons: the picks that read most like the typed English. `mine`: those made by hand */
+  who?: (lang: LanguageDoc, text: string, english: string, mine: Record<number, number>, settled: Record<number, number>) => Record<number, number> | undefined;
   /** a verb that keeps its time beside "never" */
   keepsTime?: (lang: LanguageDoc, verb: number) => boolean;
   /** the whole sentence */

@@ -181,11 +181,11 @@ interface Cover { pieces?: { piece: Piece; before: Cover['pieces'] }; cost: numb
 const HOW_MANY = 10;
 
 /** The few best readings of a sentence, the best first. */
-export function readingsOf(g: Grammar, w: Words, question: boolean, exclaim: boolean): Reading[] {
+export function readingsOf(g: Grammar, w: Words, question: boolean, exclaim: boolean, picks: Record<number, number> = {}): Reading[] {
   const n = w.order.length;
   if (!n) return [];
   g.forget();
-  const cell = new Chart(g, w, question).run();
+  const cell = new Chart(g, w, question, picks).run();
   const dropped = (g.syn.copulaDrop ?? 'never') !== 'never';
   const best: Cover[][] = [[{ cost: 0 }]];
   for (let j = 1; j <= n; j++) {
@@ -316,7 +316,7 @@ function offBy(g: Grammar, w: Words, c: Read, all: Read[]): number {
   // ("has to be praised": the builder puts the two words its own way)
   return Math.max(0, other - (c.helperAt !== undefined ? 1 : 0)) * 0.35 + moved * (s === 'always' ? 0.3 : s === 'usually' ? 0.2 : 0.04);
 }
-function inOrder(a: string[], b: string[]): number {
+export function inOrder(a: string[], b: string[]): number {
   let row = new Array<number>(b.length + 1).fill(0);
   for (const x of a) { const next = [0]; for (let j = 1; j <= b.length; j++) next[j] = x === b[j - 1] ? row[j - 1] + 1 : Math.max(row[j], next[j - 1]); row = next; }
   return row[b.length];

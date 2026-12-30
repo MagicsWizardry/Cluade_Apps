@@ -31,8 +31,8 @@ const ASKS = [
   ['    if (!sense && r.clauses.some((c) => c.toks.includes(i)', '    if (!sense && !englishWording.keepsTime?.(lang, i) && r.clauses.some((c) => c.toks.includes(i)'],
   // one word for "like" and "as": which one is said, offered, meant by the typed English, and no mistake in the check
   ["  const adpositionText = (i: number, passive: boolean): string => {\n    const pg = cleanGloss(toks[i].gloss);", "  const adpositionText = (i: number, passive: boolean): string => {\n    const pg = englishWording.likeOrAs?.(lang, r, i)?.find((x) => x.chosen)?.said ?? cleanGloss(toks[i].gloss);"],
-  ["  if (!w || !t.text) return [];\n  const l = r.links.find((x) => x.from === i && !x.shared);", "  if (!w || !t.text) return [];\n  const either = englishWording.likeOrAs?.(lang, r, i, placeOf(lang, r, i)?.noun);\n  if (either) return either;\n  const l = r.links.find((x) => x.from === i && !x.shared);"],
-  ["      if (ss.length === 2) return;\n    }\n", "$    if (englishWording.likeOrAs?.(lang, r, i)) { if (englishWording.saysAs?.(english)) out[-(i + 1)] = ss[1].pick; return; }\n"],
+  ["  if (!w || !t.text) return [];\n  const l = r.links.find((x) => x.from === i && !x.shared);", "  if (!w || !t.text) return [];\n  const either = englishWording.likeOrAs?.(lang, r, i, placeOf(lang, r, i)?.noun) ?? englishWording.asGood?.(lang, r, i);\n  if (either) return either;\n  const l = r.links.find((x) => x.from === i && !x.shared);"],
+  ["      if (ss.length === 2) return;\n    }\n", "$    if (englishWording.likeOrAs?.(lang, r, i)) { if (englishWording.saysAs?.(english)) out[-(i + 1)] = ss[1].pick; return; }\n    if (englishWording.asGood?.(lang, r, i)) { if (englishWording.goodOne?.(lang, r, i, english)) out[-(i + 1)] = ss[1].pick; return; }\n"],
   ["(t.sense ?? 0) >= placeOf(lang, r, k)!.sense ?", "(t.sense ?? 0) >= placeOf(lang, r, k)!.sense && !(t.role === 'adposition' && t.sense === 2) ?"],
   ["        if (en.rel !== rn.rel && !(rn.rel === 'other' || en.rel === 'of' || rn.rel === 'of')) {", "        if (en.rel !== rn.rel && !(rn.rel === 'other' || en.rel === 'of' || rn.rel === 'of') && !englishWording.alike?.(lang, r, rn.tok, en.rel, rn.rel, english)) {"],
   // "never saw", where the form is "has seen" too: the plain one has a pick of its own, and the typed English picks it
@@ -42,12 +42,13 @@ const ASKS = [
   ["      if (best > 0) out[-(i + 1)] = ss[best].pick;", "      if (best > 0 || (!ss[best].chosen && ss[best].pick >= 1000)) out[-(i + 1)] = ss[best].pick;"],
 ];
 const WITH = 'export function renderWith(';
+const SETTLES = 'export function settleWithEnglish(';
 const INSIDE = ['function lexicon(', 'function featuresFromEnglish(', 'const LEFT_TIRED = ', 'function fillLeftOut(', 'function gapNotesFor(', 'function nounNumber(', 'const AUX = ', 'const PREPS = ', 'const PRON: ', 'const TO_VERB = '];
 
 export function hookReader(code) {
-  const lost = [...[READ, BUILD, PLAIN, WITH, ...ASKS.map(([x]) => x)].filter((x) => code.split(x).length !== 2), ...INSIDE.filter((x) => !code.includes(`\n${x}`))];
+  const lost = [...[READ, BUILD, PLAIN, WITH, SETTLES, ...ASKS.map(([x]) => x)].filter((x) => code.split(x).length !== 2), ...INSIDE.filter((x) => !code.includes(`\n${x}`))];
   if (lost.length) throw new Error(`sentence-lab: omnes-res/src/engine/translate.ts no longer has “${lost.join('”, “')}”. See sentence-lab/tools/hook.mjs.`);
-  const asked = ASKS.reduce((c, [x, y]) => c.replace(x, () => y.replace('$', () => x)), code).replace(WITH, 'function renderWithOld(');
+  const asked = ASKS.reduce((c, [x, y]) => c.replace(x, () => y.replace('$', () => x)), code).replace(WITH, 'function renderWithOld(').replace(SETTLES, 'function settleWithEnglishOld(');
   return `${asked.replace(READ, 'function readEnglishOld(').replace(BUILD, 'function englishToConlangOld(').replace(PLAIN, PLAIN.replace('Plain', 'PlainOld'))}
 export { lexicon as englishLexicon, featuresFromEnglish, LEFT_TIRED, fillLeftOut, gapNotesFor, nounNumber, AUX, PREPS, PRON, TO_VERB, englishToConlangPlainOld };
 export const englishWording: {
@@ -58,6 +59,8 @@ export const englishWording: {
   beside?: (lang: LanguageDoc, participle: number, said: string) => string;
   asksWould?: (lang: LanguageDoc, c: CheckedClause) => boolean;
   likeOrAs?: (lang: LanguageDoc, r: CheckResult, token: number, beside?: number) => { said: string; text: string; pick: number; chosen: boolean }[] | undefined;
+  asGood?: (lang: LanguageDoc, r: CheckResult, token: number) => { text: string; pick: number; chosen: boolean }[] | undefined;
+  goodOne?: (lang: LanguageDoc, r: CheckResult, token: number, english: string) => boolean;
   saysAs?: (english: string) => boolean;
   alike?: (lang: LanguageDoc, r: CheckResult, noun: number, typed: string, read: string, english: string) => boolean;
   keepsTime?: (lang: LanguageDoc, verb: number) => boolean;
@@ -65,7 +68,12 @@ export const englishWording: {
   sameVerb?: (r: CheckResult, verb: number, all: EnglishClauseReading[], main: EnglishClauseReading[]) => EnglishClauseReading | undefined;
   fits?: (lang: LanguageDoc, r: CheckResult, token: number, fit: { text: string; reading: number }[], english: string) => { text: string; reading: number }[];
   finish?: (lang: LanguageDoc, text: string) => string;
+  who?: (lang: LanguageDoc, text: string, english: string, mine: Record<number, number>, settled: Record<number, number>) => Record<number, number> | undefined;
 } = {};
+export function settleWithEnglish(lang: LanguageDoc, text: string, english: string, choices: Record<number, number> = {}, only?: (t: CheckedToken) => boolean): Record<number, number> {
+  const settled = settleWithEnglishOld(lang, text, english, choices, only);
+  return englishWording.who?.(lang, text, english, choices, settled) ?? settled;
+}
 export function renderWith(lang: LanguageDoc, r: CheckResult, before?: ReadBefore): { text: string; subject?: SubjectSaid } {
   const end = englishWording.start?.(lang, r);
   try {

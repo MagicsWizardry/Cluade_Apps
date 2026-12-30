@@ -86,3 +86,31 @@ describe('a past that is "saw" and "has seen" too', () => {
     expect([undefined, 1000, 2000].map(read)).toEqual(['He has never seen the king.', 'He has never seen the king.', 'He never saw the king.']);
   });
 });
+
+describe('phrases with "like", "as" and "unlike"', () => {
+  const T = lab(madeUp((l) => {
+    const small = l.words.find((w) => w.lemma === 'tes')!;
+    [['like', 'as'], ['unlike']].forEach((glosses, k) => l.words.push({ ...structuredClone(small), id: `q${k}`, lemma: ['quas', 'zil'][k], meanings: glosses.map((gloss) => ({ gloss })) } as never));
+  }), 'both', english);
+  const say = (s: string, choices = {}) => T.renderEnglish(T.checkSentence(s, choices));
+  it('beside "is", the describing word is what is said, wherever it stands', () => {
+    for (const s of ['Kor bono tir quas rit.', 'Kor tir quas bono rit.', 'Kor bono rit tir quas.']) expect(say(s), s).toBe('The boy is as good as the girl.');
+  });
+  it('goes with its noun when it is picked, or typed that way', () => {
+    expect(say('Kor bono tir quas rit.', { [-2]: 1000 })).toBe('The good boy is like the girl.');
+    for (const s of ['The good boy is like the girl.', 'The boy is as good as the girl.', 'The good boy is as good as the girl.', 'The good boy is like the good girl.']) expect(T.englishToConlang(s).readBack).toBe(s);
+  });
+});
+
+describe('who does what, where one form is "me" and "you"', () => {
+  const T = lab(madeUp((l) => {
+    const v = (x: string, gloss: string) => l.words.push(word(x, x, 'v', gloss, { classId: 'c1', valency: 'transitive', complement: { type: 'accInf' } } as never));
+    v('lask', 'to let'); v('ved', 'to want');
+  }), 'both', english);
+  it.each(['Let me see the king.', 'You let me see the king.', 'Let me help you.', 'I let you help me.', 'He wants you to help me.', 'He wants me to help you.', 'He saw me and you.'])('%s', (s) => expect(T.englishToConlang(s).readBack).toBe(s));
+  it('leaves a form alone that was picked by hand', () => {
+    const { text } = T.englishToConlang('Let me help you.');
+    const mine = T.checkSentence(text).tokens[0].alternatives![0].reading;
+    expect(T.settleWithEnglish(text, 'Let me help you.', { [-1]: mine })[-1]).toBe(mine);
+  });
+});

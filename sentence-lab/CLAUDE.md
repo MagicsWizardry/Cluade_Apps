@@ -73,6 +73,12 @@ To add one: find the line that guesses, add it to `ASKS`, answer it in `wording.
 
 **One word for "like" and "as".** With both among its meanings it says "like", or "as" when the typed English does (`likeOrAs`). Picks on it: 0 "like", 2 "as"; 1 always meant "goes with the noun before it" and still does. The English check doesn't take the two for different when the word means both, the language has one word for them, or it's "as good as" (`alike`).
 
+**"As good as".** Beside "is", with a phrase of "like" or "as", a describing word after its noun is what's said of it: "the boy is as good as the girl" (`likeSomebody` in `chart.ts`). The pick 1000 on that word, or the typed English, puts it with the noun: "the good boy is like the girl" (`asGood`, `goodOne`).
+
+**"Let me help you".** With one form for several persons, the words alone don't say who does what. Where the persons come out otherwise than typed, `who` tries the other forms, those in the typed order first, and takes the reading most like the typed English. A form picked by hand is never tried.
+
+**A pick the old reader can't follow** ("es" as "you" where it takes it for "and") makes `both` take the new answer (`heeds` in `read.ts`).
+
 **"Never saw".** A form that is "saw" and "has seen" reads "has never seen" beside never / already / just, as before, but the typed English decides when there is some (`plainPast`; the owner's choice). The plain past is picked by a number past the last meaning (2000 with two), since 0 also means "nothing picked".
 
 **Number words** are known by their English (`src/numbers.ts`), any of them. Standing alone they are plural ("twenty-two ran"), and beside another description they go with the noun ("the twenty-two houses are good"): `wording.ts` tells the old engine so.
@@ -93,9 +99,9 @@ To add one: find the line that guesses, add it to `ASKS`, answer it in `wording.
                          LAB_MODE=both (default), new, reader or builder
     node dist/score.mjs <language file> <sentences> --out r.json [--language name] [--passage] [--part 1/4]
 
-The modes, everywhere: `old` is 1.22.0; `reader` has only the new reader, `builder` only the new builder; `new` has both of
+The modes, everywhere: `old` is Omnes Res as it is in this branch (1.23.1 now; the scores to beat are still those of 1.22.0, commit 0ce176b); `reader` has only the new reader, `builder` only the new builder; `new` has both of
 them; `both` is the old answer unless the one of `new` is better, and is what this is meant to be used as. `LAB_MODE=both`,
-`reader` and `builder` must pass every test. `new` passes about nine in ten: the others are sentences only the new reading gets wrong,
+`reader` and `builder` must pass every test, but one of 1.23.1: "The boy saw twenty-three girls and three houses." expects "houses" to be listed as missing, and here it's said. `new` passes about nine in ten: the others are sentences only the new reading gets wrong,
 warnings the old reader words, and a few that check how the old one ties words. Look there for what to do next in reading.
 
 `test/short.test.ts` and `test/wording.test.ts` hold the everyday sentences the owner's text showed to be wrong. A language there has one form for "me", "you" and "it": most slips are about that.

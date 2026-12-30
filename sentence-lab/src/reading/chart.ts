@@ -92,7 +92,7 @@ export class Chart {
   private abs: Bundle | undefined;
   private comes: { [w: string]: ReturnType<typeof infTypeOf> } = {};
 
-  constructor(private g: Grammar, private w: Words, private question: boolean) {
+  constructor(private g: Grammar, private w: Words, private question: boolean, private picks: Record<number, number> = {}) {
     const { syn, lang } = g;
     const price = { always: 0.8, usually: 0.25, free: 0.03 };
     this.side = { clause: price[orderRule(syn, 'clause').strength], adjective: price[orderRule(syn, 'adjective').strength], genitive: price[orderRule(syn, 'genitive').strength] };
@@ -200,6 +200,8 @@ export class Chart {
     }
     if (isCopula(word)) cost += p.has & OBJECT && !word.caseFrame?.object ? 1 : p.has & (SAID | SOMETHING | OBJECT | INFINITIVE) ? 0 : p.as === 'infinitive' ? 0.45 : 0.2;
     else if (p.has & SAID && linkingOf(word) !== 'subject' && !word.meanings.some((m) => LOOKS.test(m.gloss.trim()))) cost += 0.1;
+    // "the boy good the girl like is" (is as good as the girl): what stands after its noun is said of it
+    if (isCopula(word) && !(p.has & SAID) && this.g.syn.adjective === 'after' && this.likeSomebody(p)) cost += 0.4;
     // ("says that he is a king" before "says him")
     if (p.has & OBJECT && !(p.has & (SAYS_WHAT | INFINITIVE)) && this.saysSomebody(p)) cost += 0.15;
     if (p.has & STANDARD && !this.hasCompared(p)) cost += 1;
@@ -215,6 +217,14 @@ export class Chart {
       if (doer && mine && mine !== 3 && this.person(doer) === mine) cost += 0.3;
     }
     return cost;
+  }
+  private likeSomebody(p: Part): boolean {
+    let like = false, good = false;
+    for (let k = p.kids; k; k = k.before) {
+      if (k.rel === 'place' && k.part.by?.word.meanings.some((m) => /^(like|as)$/i.test(m.gloss.trim()))) like = true;
+      if (k.rel === 'subject') for (let x = k.part.kids; x; x = x.before) if (x.rel === 'describes' && x.right && !x.part.c.pointing && !x.part.c.word.participleOf && !((this.picks[-(x.part.c.at + 1)] ?? 0) >= 1000)) good = true;
+    }
+    return like && good;
   }
   private saysSomebody(p: Part): boolean {
     if (!p.c.word.meanings.some((m) => /^(to )?(say|think|believe|hope|suppose|claim|declare)$/i.test(m.gloss.trim()))) return false;
@@ -480,7 +490,7 @@ export class Chart {
       }
       case 'clause':
         if (!k.who || !right || k.join) return;
-        this.put(out, h, k, 'relative', true, this.differ(k.who.b, h.c.b, this.cats) * (g.isPronoun(h.c.word) || isMany(h.c.word) ? 0.8 : 2.5) + (g.isPronoun(h.c.word) && !isBody(h.c.word) ? 0.3 : 0));
+        this.put(out, h, k, 'relative', true, this.whose(h, k));
         return;
       case 'infinitive':
         if (h.c.word.participleOf) return;
@@ -491,6 +501,11 @@ export class Chart {
       case 'adverb': return this.put(out, h, k, 'adverb', right, k.c.word.meanings.some((m) => DEGREE.test(m.gloss.trim())) ? 0.4 : 0.9);
       case 'unknown': return this.put(out, h, k, 'skip', right, 1);
     }
+  }
+  /** how badly "which" goes with the thing before it */
+  private whose(h: Part, k: Part): number {
+    const { g } = this;
+    return this.differ(k.who!.b, h.c.b, this.cats) * (g.isPronoun(h.c.word) || isMany(h.c.word) ? 0.8 : 2.5) + (g.isPronoun(h.c.word) && !isBody(h.c.word) ? 0.3 : 0);
   }
   private describedAlready(h: Part): boolean { for (let k = h.kids; k; k = k.before) if (k.rel === 'describes') return true; return false; }
   private sameCase(a: Part, b: Part): boolean { return this.cats.every((c) => a.c.b[c] === undefined || b.c.b[c] === undefined || a.c.b[c] === b.c.b[c]); }
