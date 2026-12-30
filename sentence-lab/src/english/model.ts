@@ -117,10 +117,10 @@ export class English {
   }
 
   /** one maxout layer with its normalisation */
-  private layer(n: number, X: Float32Array, count: number): Float32Array {
+  private layer(n: number, X: Float32Array, count: number, from = 0, to = count): Float32Array {
     const { W, b, G, add, inputs } = this.layers[n];
     const out = new Float32Array(count * WIDTH);
-    for (let t = 0; t < count; t++) {
+    for (let t = from; t < to; t++) {
       let sum = 0;
       for (let o = 0; o < WIDTH; o++) {
         let best = -Infinity;
@@ -175,7 +175,8 @@ export class English {
     for (let l = 1; l <= 4; l++) {
       near.fill(0);
       for (let t = 0; t < count; t++) for (let k = -1; k <= 1; k++) if (t + k >= 0 && t + k < count) near.set(H.subarray((t + k) * WIDTH, (t + k + 1) * WIDTH), (t * 3 + k + 1) * WIDTH);
-      const Y = this.layer(l, near, count);
+      // (of the empty places around the sentence, only those a word still sees)
+      const Y = this.layer(l, near, count, l, count - l);
       for (let i = 0; i < Y.length; i++) Y[i] += H[i];
       H = Y;
     }
@@ -186,9 +187,18 @@ export class English {
   parseWords(words: string[], spaces: boolean[] = words.map(() => true), limits: Limits = {}): ParsedWord[] {
     const n = words.length;
     if (!n) return [];
-    const V = this.vectors(words, spaces);
-    return this.link(words, V, this.tagsOf(V, n, limits), limits);
+    const key = JSON.stringify([words, words.map((_, i) => !!spaces[i])]);
+    let had = this.recent.get(key);
+    if (!had) {
+      if (this.recent.size >= 40) this.recent.delete(this.recent.keys().next().value!);
+      const V = this.vectors(words, spaces);
+      this.recent.set(key, (had = { V, parts: this.partsOf(V, n) }));
+    }
+    if (!limits.tags && !limits.arc) return (had.plain ??= this.link(words, had.parts, this.tagsOf(had.V, n, limits), limits)).map((w) => ({ ...w }));
+    return this.link(words, had.parts, this.tagsOf(had.V, n, limits), limits);
   }
+  /** the last few sentences: one is parsed again with something ruled out, and to compare what's read back */
+  private recent = new Map<string, { V: Float32Array; parts: Float32Array; plain?: ParsedWord[] }>();
 
   private tagsOf(V: Float32Array, n: number, limits: Limits): string[] {
     const { tags } = this.files.info;
@@ -208,14 +218,11 @@ export class English {
     });
   }
 
-  private link(words: string[], V: Float32Array, tags: string[], limits: Limits): ParsedWord[] {
-    const n = words.length;
-    // each word's part in each of the eight places the parser looks at, worked out beforehand
+  /** each word's part in each of the eight places the parser looks at, worked out beforehand */
+  private partsOf(V: Float32Array, n: number): Float32Array {
     const narrowW = this.get('parser.linear.1.W');
     const narrowB = this.get('parser.linear.1.b');
     const W = this.get('parser.precomputable_affine.0.W');
-    const bias = this.get('parser.precomputable_affine.0.b');
-    const pad = this.get('parser.precomputable_affine.0.pad');
     const size = HIDDEN * 2;
     const parts = new Float32Array(n * FEATURES * size);
     const x = new Float32Array(HIDDEN);
@@ -231,6 +238,14 @@ export class English {
         parts[t * FEATURES * size + q] = y;
       }
     }
+    return parts;
+  }
+
+  private link(words: string[], parts: Float32Array, tags: string[], limits: Limits): ParsedWord[] {
+    const n = words.length;
+    const bias = this.get('parser.precomputable_affine.0.b');
+    const pad = this.get('parser.precomputable_affine.0.pad');
+    const size = HIDDEN * 2;
     const upW = this.get('parser.linear.0.W');
     const upB = this.get('parser.linear.0.b');
 

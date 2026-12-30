@@ -7,7 +7,7 @@
  *   new      the new readers and the new builder, whether or not they did better
  *   both     the old answer, unless the one of `new` is better (what this is meant to be used as)
  */
-import { buildClauseOld, buildPassage, checkEnglish, checkPassage, englishToConlang, settleWithEnglish, renderEnglish, checkSentence, withBuilder, withSentences, withWording, type CheckResult, type ClauseSpec, type LanguageDoc } from './engine';
+import { buildClauseOld, buildPassage, checkEnglish, checkPassage, englishToConlang, settleWithEnglish, renderEnglish, checkSentence, withBuilder, withSentences, withWording, type CheckResult, type ClauseSpec, type EnglishClauseReading, type LanguageDoc, type Wording } from './engine';
 import { buildBoth, buildOld, buildWith, type Both, type Built } from './english/choose';
 import type { English } from './english/model';
 import { buildClause } from './grammar/from-spec';
@@ -44,12 +44,24 @@ function builder(mode: Mode, english: English, always: boolean): Parameters<type
 /** (only for answers of the new reader: the old one settles its own) */
 const settleNew = (l: LanguageDoc, _text: string, r: CheckResult, choices: Record<number, number>, said: Parameters<typeof settle>[3]) => settle(l, r, choices, said);
 
+/** The typed English, read once by each reader (for one answer: the dictionary may be another next time). */
+function typedOnce(): Wording['typed'] {
+  const all = new Map<LanguageDoc, Map<string, EnglishClauseReading[]>>();
+  return (lang, key, read) => {
+    const had = all.get(lang) ?? all.set(lang, new Map()).get(lang)!, kept = had.get(key);
+    if (kept) return structuredClone(kept);
+    const first = read();
+    had.set(key, structuredClone(first));
+    return first;
+  };
+}
+
 /** The old engine's own functions, with English read this way. `always`: also ask the new reader when the old answer is right. */
 export function lab(lang: LanguageDoc, mode: Mode, english: English, always = false) {
   const l = copyFor(lang, `${mode}${always}`);
   const how = builder(mode, english, always);
   const sentences = () => (mode === 'new' || mode === 'both' ? { read: once(mode === 'new' ? readNew : readBoth), settle: settleNew } : {});
-  const run = <R>(f: () => R): R => withBuilder(how, () => withSentences(sentences(), () => withWording(mode === 'new' || mode === 'both' ? WORDING : {}, f)));
+  const run = <R>(f: () => R): R => withBuilder(how, () => withSentences(sentences(), () => withWording(mode === 'new' || mode === 'both' ? { ...WORDING, typed: typedOnce() } : {}, f)));
   return {
     englishToConlang: (s: string, before?: string) => run(() => englishToConlang(l, s, before)),
     buildPassage: (s: string) => run(() => buildPassage(l, s)),

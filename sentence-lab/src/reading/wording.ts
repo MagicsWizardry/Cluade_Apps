@@ -124,7 +124,11 @@ function who(lang: LanguageDoc, text: string, english: string, mine: Record<numb
   const say = (choices: Record<number, number>) => { const r = checkSentence(lang, text, choices); return { r, ws: wordsIn(renderEnglish(lang, r)) }; };
   const now = say(settled);
   // ("wants to help you in me" has them all, but nobody typed "in")
-  if (persons(now.ws).join() === wanted.join() && !now.ws.some((x) => /^(in|to|of|from|with|by|that)$/.test(x) && !typed.includes(x))) return undefined;
+  const asTyped = (ws: string[]) => persons(ws).join() === wanted.join() && !ws.some((x) => /^(in|to|of|from|with|by|that)$/.test(x) && !typed.includes(x));
+  if (asTyped(now.ws)) return undefined;
+  // (where more than that is wrong, it isn't the persons)
+  const longer = (ws: string[]) => ws.filter((x) => x.length > 3 && !PERSON.test(x));
+  if (longer(typed).filter((x) => !now.ws.includes(x)).length > 1 + longer(typed).length * 0.15) return undefined;
   const prons = new Set(pronounPos(lang).map((p) => p.id)), { byId } = sentenceContext(lang);
   const cases = new Set(Object.values(resolveSyntax(lang).roleMarking).flatMap((m) => Object.keys(m ?? {})));
   const open = glossText(lang, text).flatMap((t, i) => {
@@ -147,11 +151,10 @@ function who(lang: LanguageDoc, text: string, english: string, mine: Record<numb
   const inTurn = (t: (typeof tries)[number]) => { let at = 0; for (const forms of t.said) { const k = wanted.findIndex((x, i) => i >= at && forms.includes(x)); if (k < 0) return 1; at = k + 1; } return 0; };
   tries.sort((a, b) => inTurn(a) - inTurn(b));
   const like = (ws: string[]) => 2 * inOrder(persons(ws), wanted) - persons(ws).length + inOrder(ws, typed) * 0.1 - ws.length * 0.05;
-  const enough = like(typed);
   let best = { choices: settled, much: like(now.ws) };
-  for (const { choices } of tries.slice(0, 12)) {
+  for (const { choices } of tries.slice(0, 5)) {
     if (open.every((o) => now.r.tokens[-o.key - 1].reading === choices[o.key])) continue;
-    const much = like(say(choices).ws); if (much > best.much + 1e-6) best = { choices, much }; if (much >= enough - 0.06) break; }
+    const { ws } = say(choices), much = like(ws); if (much > best.much + 1e-6) best = { choices, much }; if (asTyped(ws)) break; }
   return best.choices === settled ? undefined : best.choices;
 }
 

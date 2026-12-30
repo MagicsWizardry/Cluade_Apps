@@ -81,6 +81,8 @@ export interface Wording {
   asGood?: (lang: LanguageDoc, r: syntax.CheckResult, token: number) => { text: string; pick: number; chosen: boolean }[] | undefined;
   /** the typed English has it with the noun: "the good boy" */
   goodOne?: (lang: LanguageDoc, r: syntax.CheckResult, token: number, english: string) => boolean;
+  /** the typed English as it was read before */
+  typed?: (lang: LanguageDoc, key: string, read: () => EnglishClauseReading[]) => EnglishClauseReading[];
   /** who does what to whom, where one form is several persons: the picks that read most like the typed English. `mine`: those made by hand */
   who?: (lang: LanguageDoc, text: string, english: string, mine: Record<number, number>, settled: Record<number, number>) => Record<number, number> | undefined;
   /** a verb that keeps its time beside "never" */

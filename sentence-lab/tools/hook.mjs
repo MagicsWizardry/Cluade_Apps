@@ -61,6 +61,7 @@ export const englishWording: {
   likeOrAs?: (lang: LanguageDoc, r: CheckResult, token: number, beside?: number) => { said: string; text: string; pick: number; chosen: boolean }[] | undefined;
   asGood?: (lang: LanguageDoc, r: CheckResult, token: number) => { text: string; pick: number; chosen: boolean }[] | undefined;
   goodOne?: (lang: LanguageDoc, r: CheckResult, token: number, english: string) => boolean;
+  typed?: (lang: LanguageDoc, key: string, read: () => EnglishClauseReading[]) => EnglishClauseReading[];
   saysAs?: (english: string) => boolean;
   alike?: (lang: LanguageDoc, r: CheckResult, noun: number, typed: string, read: string, english: string) => boolean;
   keepsTime?: (lang: LanguageDoc, verb: number) => boolean;
@@ -90,6 +91,11 @@ export const englishReader: {
   busy: boolean;
 } = { busy: false };
 export function readEnglish(lang: LanguageDoc, typed: string, afterVerb = false, inRelative = false): EnglishClauseReading[] {
+  // (read again to settle the forms and to compare: the builder may have changed what it was given, so each gets a copy)
+  const again = englishWording.typed?.(lang, [englishReader.read ? 'new' : 'old', afterVerb, inRelative, typed].join(' '), () => readEnglishAs(lang, typed, afterVerb, inRelative));
+  return again ?? readEnglishAs(lang, typed, afterVerb, inRelative);
+}
+function readEnglishAs(lang: LanguageDoc, typed: string, afterVerb: boolean, inRelative: boolean): EnglishClauseReading[] {
   if (englishReader.read) {
     const r = englishReader.read(lang, typed);
     if (r) return r;
@@ -112,6 +118,8 @@ export function englishToConlang(lang: LanguageDoc, typed: string, before?: stri
 const CLAUSE = 'export function buildClause(';
 const CHECK = 'export function checkSentence(';
 const SETTLE = 'export function settleReading(';
+// (it made the index of the whole dictionary anew for every word)
+const FIXED = '  return reduceBundle(pos, { ...out, ...fixedValues(lang, w) });';
 const HELPS = ['function pairHelpers(', 'function evaluate(', 'function initialChangeNotes(', 'function infTypeOf(', 'function describeParse('];
 
 /**
@@ -119,9 +127,9 @@ const HELPS = ['function pairHelpers(', 'function evaluate(', 'function initialC
  * and `sentenceReader.settle` for `settleReading` (a reading chosen again by what the sentences around it say).
  */
 export function hookClause(code) {
-  const lost = [...[CLAUSE, CHECK, SETTLE].filter((x) => code.split(x).length !== 2), ...HELPS.filter((x) => !code.includes(`\n${x}`))];
+  const lost = [...[CLAUSE, CHECK, SETTLE, FIXED].filter((x) => code.split(x).length !== 2), ...HELPS.filter((x) => !code.includes(`\n${x}`))];
   if (lost.length) throw new Error(`sentence-lab: omnes-res/src/engine/syntax.ts no longer has “${lost.join('”, “')}”. See sentence-lab/tools/hook.mjs.`);
-  return `${code.replace(CLAUSE, 'export function buildClauseOld(').replace(CHECK, 'export function checkSentenceOld(').replace(SETTLE, 'export function settleReadingOld(')}
+  return `${code.replace(FIXED, FIXED.replace('(lang, w)', '(lang, w, sentenceContext(lang))')).replace(CLAUSE, 'export function buildClauseOld(').replace(CHECK, 'export function checkSentenceOld(').replace(SETTLE, 'export function settleReadingOld(')}
 export { pairHelpers, evaluate, initialChangeNotes, infTypeOf, describeParse };
 export const clauseBuilder: { build?: typeof buildClauseOld } = {};
 export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {

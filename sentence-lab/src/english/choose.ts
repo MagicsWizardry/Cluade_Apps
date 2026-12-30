@@ -48,11 +48,19 @@ export const buildOld = (lang: LanguageDoc, typed: string, before?: string): Bui
 
 const count = (d?: EnglishDifferences) => (d ? d.lost.length + d.changed.length + d.added.length : 0);
 
-export function judge(english: English, typed: string, built: Built, said = rolesOf(parseEnglish(english, typed))): Judged {
+/** (who does what is only worked out when somebody asks: it takes another parse) */
+export function judge(english: English, typed: string, built: Built, said = () => rolesOf(parseEnglish(english, typed))): Judged {
   if (!built.text || !built.readBack) return { built, words: Infinity, roles: Infinity };
-  const d = compareRoles(said, rolesOf(parseEnglish(english, built.readBack)));
-  return { built, words: count(built.differences), roles: d.lost.length + d.added.length, ...(d.lost.length || d.added.length ? { roleDifferences: d } : {}) };
+  let kept: RoleDifferences | undefined;
+  const d = () => (kept ??= compareRoles(said(), rolesOf(parseEnglish(english, built.readBack!))));
+  return {
+    built, words: count(built.differences),
+    get roles() { return d().lost.length + d().added.length; },
+    get roleDifferences() { return d().lost.length || d().added.length ? d() : undefined; },
+  };
 }
+/** the same, of an answer with something changed in it */
+const but = (j: Judged, built: Built): Judged => ({ built, words: j.words, get roles() { return j.roles; }, get roleDifferences() { return j.roleDifferences; } });
 /** every word said, and nothing added */
 export const whole = (j?: Judged): boolean => !!j && j.words === 0;
 /** … and everybody does what they did */
@@ -63,7 +71,7 @@ export const better = (a: Judged, b: Judged): boolean => (whole(a) && !whole(b))
 
 /** The words are all there, and yet it says something else: that is told, not passed over. */
 const tellRoles = (j: Judged): Judged => (whole(j) && j.roleDifferences
-  ? { ...j, built: { ...j.built, notes: [...(j.built.notes ?? []), `Read back, it may say something else: ${[...j.roleDifferences.lost.map((r) => `“${sayRole(r)}” is gone`), ...j.roleDifferences.added.map((r) => `“${sayRole(r)}” is new`)].join('; ')}.`] } }
+  ? but(j, { ...j.built, notes: [...(j.built.notes ?? []), `Read back, it may say something else: ${[...j.roleDifferences.lost.map((r) => `“${sayRole(r)}” is gone`), ...j.roleDifferences.added.map((r) => `“${sayRole(r)}” is new`)].join('; ')}.`]  })
   : j);
 
 /** "twenty-two", said by one word: the old builder lists its two halves as missing all the same; and "twenty-three", said by none, in halves. */
@@ -71,12 +79,13 @@ function halvesSaid(j: Judged, typed: string): Judged {
   const { built } = j, low = (x: string) => x.toLowerCase();
   const said = (low(typed).match(/[\p{L}]+(?:-[\p{L}]+)+/gu) ?? []).filter((x) => built.readBack && low(built.readBack).includes(x)).flatMap((x) => x.split('-'));
   const missing = inOnePiece(built.missing.filter((m) => !said.includes(m)), typed);
-  return missing.join() === built.missing.join() ? j : { ...j, built: { ...built, missing } };
+  return missing.join() === built.missing.join() ? j : but(j, { ...built, missing });
 }
 
 /** `always`: build with both, also when nothing is wrong with the old answer */
 export function buildBoth(lang: LanguageDoc, langNew: LanguageDoc, typed: string, english: English, before?: string, always = false): Both {
-  const said = rolesOf(parseEnglish(english, typed));
+  let kept: ReturnType<typeof rolesOf> | undefined;
+  const said = () => (kept ??= rolesOf(parseEnglish(english, typed)));
   const old = halvesSaid(judge(english, typed, buildOld(lang, typed, before), said), typed);
   if (right(old) && !always) return { old, pick: 'old' };
   const plain = judge(english, typed, buildNew(langNew, typed, english, before), said);

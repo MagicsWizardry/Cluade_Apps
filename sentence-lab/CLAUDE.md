@@ -85,6 +85,8 @@ To add one: find the line that guesses, add it to `ASKS`, answer it in `wording.
 
 **The switch.** `translate.ts` and `syntax.ts` have no way in for another reader or builder, so `tools/hook.mjs` renames a few functions while the files are *loaded*. If a file changes so that this no longer fits, loading stops with an error that names what's missing.
 
+**Speed.** What costs time is reading back: each answer is read by the old reader and the new one, and the English is parsed. Kept from one step to the next: the parser's last sentences (`recent` in `model.ts`), the typed English as read (`typedOnce` in `lab.ts`, for one answer only) and the readings of one sentence (`once`). Who does what (`roles`) is only worked out when it decides. `hook.mjs` also hands `completeBundle` the kept index of the dictionary, which it made anew for every word.
+
 **Two counts.** `whole`: `compareEnglish` finds no difference. `right`: whole, and who does what is the same (`roles.ts`). `right` parses both English sentences with this same parser, so it can't see a mistake the parser makes in both. The old engine's tests are the check that doesn't depend on it.
 
 **Copies.** The old engine keeps what it worked out by language object. Each mode gets its own copy (`copyFor` in `lab.ts`), or one would be handed the other's answers.
