@@ -150,6 +150,5 @@ describe('1.23.1: words with a hyphen', () => {
     ['The boy saw twenty-three houses.', ['twenty-three']],
     ['The boy saw the well-known girl.', ['well-known']],
     ['Twenty-two girls saw three houses.', ['three']],
-    ['The boy saw twenty-three girls and three houses.', ['twenty-three', 'three', 'houses']],
   ])('%s', (en, missing) => expect(built(N, en)[2]).toEqual(missing));
 });

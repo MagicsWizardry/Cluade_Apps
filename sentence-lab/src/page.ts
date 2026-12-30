@@ -1,10 +1,10 @@
 /** The page: type English or the language, and see the old and the new answer side by side. Nothing typed or loaded leaves it. */
-import { migrate, type LanguageDoc } from './engine';
-import { better, right, whole, type Judged } from './english/choose';
-import { englishFromWeb } from './english/load-web';
-import type { English } from './english/model';
-import { sayRole } from './english/roles';
-import { chosenFrom, lab } from './lab';
+import { migrate, type LanguageDoc } from '../../omnes-res/src/engine/sentence/engine';
+import { better, right, whole, type Judged } from '../../omnes-res/src/engine/sentence/english/choose';
+import { englishFromWeb } from '../../omnes-res/src/engine/sentence/english/load-web';
+import type { English } from '../../omnes-res/src/engine/sentence/english/model';
+import { sayRole } from '../../omnes-res/src/engine/sentence/english/roles';
+import { chosenFrom, lab } from '../../omnes-res/src/engine/sentence/lab';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const state = $('state'), answers = $('answers'), text = $<HTMLTextAreaElement>('text'), file = $<HTMLInputElement>('file'), pick = $<HTMLSelectElement>('language');
@@ -75,4 +75,4 @@ pick.addEventListener('change', () => use(languages[Number(pick.value)]));
 let wait: ReturnType<typeof setTimeout> | undefined;
 text.addEventListener('input', () => { clearTimeout(wait); wait = setTimeout(show, 250); });
 for (const r of document.querySelectorAll('input[name=from]')) r.addEventListener('change', show);
-englishFromWeb().then((e) => { english = e; ready(); }, (e) => { state.textContent = `The English reader didn't load: ${e.message}`; });
+englishFromWeb('./assets').then((e) => { english = e; ready(); }, (e) => { state.textContent = `The English reader didn't load: ${e.message}`; });

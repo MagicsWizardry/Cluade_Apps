@@ -749,6 +749,8 @@ export interface LanguageDoc {
   hideGettingStarted?: boolean;
   /** Generator workbench: locked candidate words (IPA). */
   generatorLocked: string[];
+  /** How sentences are read and built; nothing here: 'new'. Not part of the grammar, so approved lines aren't checked again. */
+  sentenceReading?: 'new' | 'old';
   /** Phase 2: settings for AI-assisted writing and training-data generation. */
   ai?: AiSettings;
   /** Vocabulary gap finder: English words the author decided not to need, and saved source texts. */

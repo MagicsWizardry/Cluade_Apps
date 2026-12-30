@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { buildClauseOld, type ClauseSpec, type LanguageDoc } from '../src/engine';
-import { BUILT_OLD, buildNew, buildWith, FELL_BACK, right, buildBoth } from '../src/english/choose';
-import { englishFrom } from '../src/english/load-node';
-import type { English } from '../src/english/model';
-import { grammarOf } from '../src/grammar/rules';
-import { buildClause } from '../src/grammar/from-spec';
-import { madeUp } from './lang';
+import { buildClauseOld, type ClauseSpec, type LanguageDoc } from './engine';
+import { BUILT_OLD, buildNew, buildWith, FELL_BACK, right, buildBoth } from './english/choose';
+import { englishFrom } from './english/load-node';
+import type { English } from './english/model';
+import { grammarOf } from './grammar/rules';
+import { buildClause } from './grammar/from-spec';
+import { madeUp } from './lang.fixture';
 
-const english = englishFrom(new URL('../model', import.meta.url).pathname);
+const english = englishFrom(new URL('../../../public/assets', import.meta.url).pathname);
 const T = madeUp();
 const says = (s: string, l: LanguageDoc = T) => { const b = buildWith({ reader: 'new', builder: 'new' }, l, s, english); return [b.text, b.missing]; };
 const withSettings = (change: (s: NonNullable<LanguageDoc['grammar']['syntax']>) => void) => madeUp((l) => change(l.grammar.syntax!));

@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import { produce, Draft, setAutoFreeze } from 'immer';
-import { describeConflicts, mergeLanguages, migrate, type LanguageDoc } from '../engine';
+import { useEffect } from 'react';
+import { describeConflicts, mergeLanguages, migrate, readsNew, setEnglish, type LanguageDoc } from '../engine';
+import { englishFromWeb } from '../engine/sentence/english/load-web';
 import { api, ApiError, ProjectWithLangs, Session } from './api';
 
 setAutoFreeze(false);
@@ -283,7 +285,35 @@ export function engineLang(lang: LanguageDoc): LanguageDoc {
   return (engineCopy = lang);
 }
 export function useEngineLang(): LanguageDoc {
+  useEnglish();
   return useStore((s) => engineLang(s.lang!)) as LanguageDoc;
+}
+
+/** The part that reads English, for the new way of reading sentences: fetched when a page first needs it. */
+export type EnglishState = 'none' | 'loading' | 'ready' | 'failed';
+const useEnglishState = create<{ state: EnglishState }>(() => ({ state: 'none' }));
+let loadingEnglish: Promise<void> | undefined;
+export function loadEnglish(): Promise<void> {
+  if (useEnglishState.getState().state !== 'ready') useEnglishState.setState({ state: 'loading' });
+  return (loadingEnglish ??= englishFromWeb().then(
+    (e) => {
+      setEnglish(e);
+      // a new object, so what was read the old way until now is read again
+      if (engineCopy) engineCopy = { ...engineCopy };
+      useEnglishState.setState({ state: 'ready' });
+    },
+    () => {
+      // (the old way goes on answering; the next page that needs it tries again)
+      loadingEnglish = undefined;
+      useEnglishState.setState({ state: 'failed' });
+    },
+  ));
+}
+/** Loads it if the open language is read the new way, and says how far it is: what checks a sentence depends on this. */
+export function useEnglish(): EnglishState {
+  const wanted = useStore((s) => !!s.lang && readsNew(s.lang));
+  useEffect(() => { if (wanted) void loadEnglish(); }, [wanted]);
+  return useEnglishState((s) => s.state);
 }
 
 export const update = (recipe: (d: Draft<LanguageDoc>) => void, coalesce?: string) => useStore.getState().update(recipe, coalesce);

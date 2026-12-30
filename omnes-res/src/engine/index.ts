@@ -26,3 +26,8 @@ export * from './autokind';
 export * from './convert';
 export * from './tags';
 export * from './merge';
+// (these win over the ones of the same name above: the language's setting says which way a sentence is read)
+export {
+  alternativeEnglish, buildPassage, checkCorpusText, checkEnglish, checkPassage, checkSentence, checkText, corpusLines, englishSenses, englishToConlang, leftOutWords, readsNew, renderEnglish, setEnglish,
+  settleWithEnglish, trainingExport,
+} from './sentence';

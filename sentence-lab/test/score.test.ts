@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
-import { madeUp } from './lang';
+import { madeUp } from '../../omnes-res/src/engine/sentence/lang.fixture';
 
 it('the score command: a language file and sentences in, counts out', { timeout: 60000 }, () => {
   const root = fileURLToPath(new URL('..', import.meta.url));

@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { word } from '../../omnes-res/src/engine/telesbig.fixture';
-import { englishFrom } from '../src/english/load-node';
-import { lab } from '../src/lab';
-import { madeUp } from './lang';
+import { word } from '../telesbig.fixture';
+import { englishFrom } from './english/load-node';
+import { lab } from './lab';
+import { madeUp } from './lang.fixture';
 
-const english = englishFrom(new URL('../model', import.meta.url).pathname);
+const english = englishFrom(new URL('../../../public/assets', import.meta.url).pathname);
 const W = madeUp((l) => {
   const v = (x: string, gloss: string, more: object = {}) => l.words.push(word(x, x, 'v', gloss, { classId: 'c1', ...more } as never));
   v('spek', 'to look', { valency: 'intransitive' });

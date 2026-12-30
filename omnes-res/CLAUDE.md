@@ -26,7 +26,8 @@ then `README.md` (features, settings) and the newest `src/engine/round*.test.ts`
 
 ```
 ./node_modules/.bin/tsc --noEmit -p .     # types
-./node_modules/.bin/vitest run            # all tests (~500, ~1 min)
+./node_modules/.bin/vitest run            # all tests (~1100, ~1 min)
+npm run test:new                          # the engine's tests with the setting "Sentence reading" on New
 npm run build                             # server + web into dist/
 (cd desktop && node build.mjs)            # desktop app bundle
 ```
@@ -47,6 +48,12 @@ Quick probes: write a throwaway `src/engine/zz.test.ts` that builds a fixture, c
     `englishToConlang` (the builder; reads its own output back with `compareEnglish`).
   - `casemeaning.ts`, `meanings.ts`, `english.ts`, `englishforms.ts` — English wording of cases, noun kinds and
     verb requirements, English verb forms.
+  - `sentence/` — the new way of reading and building sentences (since 1.24.0): an English parser and one tree for
+    both directions. Each language has a setting, "Sentence reading: New / Old". With New, each sentence is done both
+    ways and the old answer stays unless the new one is better, so **the old checker and builder below still matter**.
+    `index.ts` exports its functions over the old ones of the same name; a test that imports from `./translate` or
+    `./syntax`, or that loads no English part (`setEnglish`), gets the old way. **Read `sentence/CLAUDE.md` before changing
+    `syntax.ts`, `translate.ts`, `context.ts` or `checktext.ts`**, and run `npm run test:new` as well.
 - `src/server/` — Fastify API, SQLite, auth, backups, `/api/check/*` for other apps, MCP (`writetools.ts`).
 - `src/web/` — React UI. Settings live mostly in `pages/Grammar.tsx` (parts of speech, classes),
   `pages/AiCorpus.tsx` (Syntax → "Special sentences"), `pages/WordEditor.tsx` (per-word settings),
@@ -195,7 +202,7 @@ Grammar → parts of speech: categories, fixed categories, switch-offs, form gap
 Syntax: word order (+ strength), adjective/genitive/adposition side, role marking (cases), verb agreement, noun
 agreement, negation, questions (invert / particle), comparison, passive agent, absolutes, relative clauses,
 clause rules (mood after joiners), sequence of tenses, connectors, part-of-speech map (verb, noun, article…).
-Special sentences: there-is, let's, unreal if, English past, "to be" left out, verb second, do-support, words for
+Sentence reading: New / Old (`sentenceReading`, outside `grammar`). Special sentences: there-is, let's, unreal if, English past, "to be" left out, verb second, do-support, words for
 there / let's / would, leave out subject pronouns, adjectives with no article. Word editor: meanings and "In
 English", kinds, valency, case frame, linking verbs, complements, clitics, capital, article → adjective endings,
 helper per verb, tags (incl. "Don't use when translating"). Phonology: start-of-word changes. See README.

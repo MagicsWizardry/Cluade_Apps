@@ -1,16 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { readEnglishOld, englishToConlang } from '../src/engine';
-import { readBest } from '../src/english/best';
-import { buildBoth, buildNew, buildOld, right } from '../src/english/choose';
-import { englishFrom } from '../src/english/load-node';
-import { compareRoles, parseEnglish, rolesOf, sayRole } from '../src/english/roles';
-import { tokenize } from '../src/english/tokenize';
-import { lab } from '../src/lab';
-// @ts-expect-error plain JavaScript
-import { hookReader } from '../tools/hook.mjs';
-import { madeUp } from './lang';
+import { readEnglishOld, englishToConlang } from './engine';
+import { readBest } from './english/best';
+import { buildBoth, buildNew, buildOld, right } from './english/choose';
+import { englishFrom } from './english/load-node';
+import { compareRoles, parseEnglish, rolesOf, sayRole } from './english/roles';
+import { tokenize } from './english/tokenize';
+import { lab } from './lab';
+import { madeUp } from './lang.fixture';
 
-const english = englishFrom(new URL('../model', import.meta.url).pathname);
+const english = englishFrom(new URL('../../../public/assets', import.meta.url).pathname);
 const T = madeUp();
 const T2 = madeUp();
 const news = (s: string, l = T2) => { const b = buildNew(l, s, english); return [b.text, b.readBack, b.missing]; };
@@ -114,5 +112,4 @@ describe('beside the old engine', () => {
     expect(a[1].built.text).toBe('Fub monm kapat.');
     expect(both.renderEnglish(both.checkSentence('Kor tirm put.'))).toBe('The boy sees the girl.');
   });
-  it('says so when the old engine no longer fits the switch', () => expect(() => hookReader('export function readEnglishAnew(')).toThrow(/hook\.mjs/));
 });

@@ -1,0 +1,128 @@
+/** Everything the sentence tree takes from the rest of the engine, in one place. */
+import * as translate from '../translate';
+import * as syntax from '../syntax';
+import type * as morphology from '../morphology';
+import type { FormEntry } from '../gloss';
+import type { BuildOptions, EnglishClauseReading, Lex, VerbFeatures } from '../translate';
+import type { Wording } from './asks';
+import type { ID, LanguageDoc, Word } from '../types';
+import type { ResolvedSyntax } from '../syntax';
+import type { Said } from '../context';
+
+export type { LanguageDoc, Word, ID, Category } from '../types';
+export type { EnglishClauseReading, EnglishNoun, EnglishInfinitive, EnglishParticipial, EnglishDifferences, VerbFeatures } from '../translate';
+export { englishToConlang, compareEnglish, englishPastValue, verbFeatures, renderEnglish, leftOutWords, settleWithEnglish, plainEnglish, formEnglish, checkEnglish } from '../translate';
+export { checkSentence, type CheckResult, type ResolvedSyntax, type BuiltWord, type BuiltClause, type ClauseSpec, type PhraseSpec, type InfinitiveSpec, type ParticipialSpec, type CheckedToken, type CheckedClause, type ParseLink, type SentenceIssue, type TokenRole, type NearReadings } from '../syntax';
+export {
+  bareWould, bareWouldHave, bundleWants, completeBundle, existentialMode, governedCases, hortativeForm, infinitiveBundle, isArticle, numberPerson, passiveAgent, spellWord, unrealForms,
+} from '../syntax';
+export { absoluteCase, resolveSyntax, wordKind, isCopula, linkingOf, knowsWhat, asksHow, isTimeWord, pronounPos, SEES_DOING, SAYS, takesQuestion, coordinates, deponentIn, isMotion, orderRule, SURE_THAT, takesToDo, ASKS_THAT } from '../syntax';
+export { checkPassage, buildPassage, sentenceSpans, type PassageSentence } from '../checktext';
+export { caseMayMean, casePreps, genderOf, valueMeans, valueMeansAll } from '../casemeaning';
+export { migrate } from '../defaults';
+export { notForTranslation, usableFirst } from '../tags';
+export { bundleLabel, effectiveLemma, fixedValues, helperCell, helperFormFor, inflect, initialChangeFor, posCategories, reduceBundle, sentenceContext, participleDef, posBundles, primaryGloss } from '../morphology';
+export { glossLines, glossText, type FormEntry, type GlossToken } from '../gloss';
+export { chooseReadings, type Said as SaidAround } from '../context';
+export { spell } from '../orthography';
+export { participleWording } from '../english';
+export { englishBases } from '../vocab';
+
+export type { Lex, BuildOptions } from '../translate';
+export type { Wording } from './asks';
+export interface Plain { text: string; gloss: string; missing: string[]; notes?: string[] }
+
+/** What it uses of translate.ts beside the exports above. */
+interface Hooked {
+  englishLexicon(lang: LanguageDoc, syn: ResolvedSyntax): Lex[];
+  featuresFromEnglish(aux: string[], form: Lex['form']): Partial<VerbFeatures>;
+  /** the verbs that take a describing word of their subject: "stood silent" */
+  LEFT_TIRED: RegExp;
+  /** puts back what a clause leaves out of the one beside it */
+  fillLeftOut(lang: LanguageDoc, clauses: EnglishClauseReading[]): void;
+  gapNotesFor(lang: LanguageDoc, missing: string[]): string[];
+  nounNumber(lang: LanguageDoc, b: Record<string, string> | undefined): boolean;
+  AUX: Set<string>;
+  PREPS: string[];
+  PRON: Record<string, unknown>;
+  /** "orders the boy to read", not "that the boy reads" */
+  TO_VERB(w: Word): boolean;
+  englishWording: Wording;
+  readEnglish(lang: LanguageDoc, typed: string): EnglishClauseReading[];
+  englishReader: {
+    /** reads English in place of the old reader; nothing given back: the old one reads it */
+    read?: (lang: LanguageDoc, english: string) => EnglishClauseReading[] | undefined;
+    /** stands in for `englishToConlang`, wherever the old engine calls it */
+    build?: (lang: LanguageDoc, english: string, before?: string) => ReturnType<typeof translate.englishToConlang>;
+    /** stands in for `englishToConlangPlain`: one sentence, without its quotation marks; nothing given back: the old one */
+    say?: (lang: LanguageDoc, english: string, opts: BuildOptions) => Plain | undefined;
+    busy: boolean;
+  };
+}
+const hooked = translate as unknown as Hooked;
+export const { englishLexicon, featuresFromEnglish, englishReader, LEFT_TIRED, fillLeftOut, gapNotesFor, nounNumber, AUX, PREPS, PRON, TO_VERB, englishWording } = hooked;
+
+/** Runs something with these choices of wording in `renderEnglish` (none: the old engine's own). */
+export function withWording<R>(by: Wording, run: () => R): R {
+  const was = { ...englishWording };
+  const set = (x: Wording) => { for (const k of Object.keys(englishWording)) delete englishWording[k as keyof Wording]; Object.assign(englishWording, x); };
+  set(by);
+  try { return run(); } finally { set(was); }
+}
+/** How the reader in use reads it. */
+export const readEnglish = (lang: LanguageDoc, english: string): EnglishClauseReading[] => hooked.readEnglish(lang, english);
+
+/** And of syntax.ts. */
+type BuildClause = typeof syntax.buildClause;
+type CheckSentence = typeof syntax.checkSentence;
+type Ctx = ReturnType<typeof morphology.sentenceContext>;
+/** a word in one of its forms, as the old checker takes it */
+export interface Choice { tok: number; entry: FormEntry; word: Word; kind: string; bundle: Record<ID, ID> }
+/** one clause as the old checker reads it, its forms given */
+export interface OldParse { issues: syntax.SentenceIssue[]; roles: Map<number, syntax.TokenRole>; links: syntax.ParseLink[]; score: number; hard: number; meanings: Map<number, number> }
+interface HookedSyntax {
+  clauseBuilder: { build?: BuildClause };
+  buildClauseOld: BuildClause;
+  /** stands in for `checkSentence` wherever the old engine calls it; nothing given back: the old one */
+  sentenceReader: { read?: (lang: LanguageDoc, text: string, choices: Record<number, number>) => syntax.CheckResult | undefined; settle?: (lang: LanguageDoc, text: string, r: syntax.CheckResult, choices: Record<number, number>, said: Said) => syntax.CheckResult | undefined; busy: boolean };
+  describeParse(lang: LanguageDoc, toks: { text: string }[], p: OldParse & { ch: Choice[] }): string;
+  checkSentenceOld: CheckSentence;
+  /** a participle with its helper, "does" with its verb */
+  pairHelpers(lang: LanguageDoc, ctx: Ctx, ch: Choice[]): { verb: Choice; obligation: boolean; wrongHelper?: Word }[];
+  evaluate(lang: LanguageDoc, syn: ResolvedSyntax, ctx: Ctx, ch: Choice[], joiner?: { tok: number; word: Word; text: string }, cc?: object): OldParse;
+  initialChangeNotes(lang: LanguageDoc, r: syntax.CheckResult): syntax.CheckResult;
+  infTypeOf(w: Word): Word['complement'];
+}
+export const { clauseBuilder, buildClauseOld, sentenceReader, checkSentenceOld, pairHelpers, evaluate, initialChangeNotes, infTypeOf, describeParse } = syntax as unknown as HookedSyntax;
+
+/** Runs something with this in place of the old checker, also where the old engine calls it itself. */
+export function withSentences<R>(by: Pick<HookedSyntax['sentenceReader'], 'read' | 'settle'>, run: () => R): R {
+  const { read, settle } = sentenceReader;
+  sentenceReader.read = by.read;
+  sentenceReader.settle = by.settle;
+  try { return run(); } finally { Object.assign(sentenceReader, { read, settle }); }
+}
+
+/** Runs something with this English reader in place of the old one (none: the old one). */
+export function withReader<R>(read: Hooked['englishReader']['read'], run: () => R): R {
+  const was = englishReader.read;
+  englishReader.read = read;
+  try { return run(); } finally { englishReader.read = was; }
+}
+
+/** How the old reader reads it. */
+export const readEnglishOld = (lang: LanguageDoc, english: string): EnglishClauseReading[] => withReader(undefined, () => hooked.readEnglish(lang, english));
+
+/** Runs something with this in place of `englishToConlang`, also where the old engine calls it itself (`buildPassage`). */
+export function withBuilder<R>(build: Hooked['englishReader']['build'], run: () => R): R {
+  const was = englishReader.build;
+  englishReader.build = build;
+  try { return run(); } finally { englishReader.build = was; }
+}
+
+/** Runs something with this in place of the old builder: one sentence, without its quotation marks. */
+export function withSayer<R>(say: Hooked['englishReader']['say'], run: () => R): R {
+  const was = englishReader.say;
+  englishReader.say = say;
+  try { return run(); } finally { englishReader.say = was; }
+}

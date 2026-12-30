@@ -1,6 +1,6 @@
 {
   "name": "omnes-res",
-  "version": "1.23.1",
+  "version": "1.24.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -11,6 +11,7 @@
     "build:server": "esbuild src/server/index.ts --bundle --platform=node --target=node22 --format=esm --packages=external --outfile=dist/server/index.js",
     "start": "node --no-warnings dist/server/index.js",
     "test": "vitest run",
+    "test:new": "vitest run --config src/engine/sentence/all-tests.config.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

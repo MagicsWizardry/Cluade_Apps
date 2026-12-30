@@ -1,5 +1,5 @@
-The English model in this folder (english.bin, english.json) is spaCy's en_core_web_sm 3.8.0, repacked by
-tools/export-model.py. The code in src/english/model.ts, hash.ts and tokenize.ts follows spaCy's own. Both are under
+The English model in this folder (english-3.8.0.bin, english-3.8.0.json) is spaCy's en_core_web_sm 3.8.0, repacked by
+export-model.py. The code in src/engine/sentence/english/model.ts, hash.ts and tokenize.ts follows spaCy's own. Both are under
 the MIT licence, and these notices have to go wherever they go.
 
 == en_core_web_sm ==

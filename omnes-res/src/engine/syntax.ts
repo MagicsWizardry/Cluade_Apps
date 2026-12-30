@@ -175,7 +175,7 @@ export function completeBundle(lang: LanguageDoc, w: Word, b: Bundle): Bundle {
   for (const c of posCategories(lang, pos)) if (b[c.id] && c.values.some((v) => v.id === b[c.id])) out[c.id] = b[c.id];
   // Fixed categories (a noun's gender) come from the word itself, so adjectives and verbs can agree with them.
   // Categories the form's own values switch off (an infinitive's person) are dropped.
-  return reduceBundle(pos, { ...out, ...fixedValues(lang, w) });
+  return reduceBundle(pos, { ...out, ...fixedValues(lang, w, sentenceContext(lang)) });
 }
 
 // ------------------------------------------------------------------- build
@@ -349,7 +349,7 @@ function agreeWith(lang: LanguageDoc, w: Word, head: Bundle, own?: Bundle): Bund
   return out;
 }
 
-export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
+export function buildClauseOld(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
   const syn = resolveSyntax(lang);
   const ctx = sentenceContext(lang);
   const errors: string[] = [];
@@ -2846,7 +2846,7 @@ const signature = (p: Parse) => {
  * Words are linked by their forms (case, agreement), so free word order is understood.
  * `choices` picks a reading for a clause that can be read more than one way (clause index → option).
  */
-export function checkSentence(lang: LanguageDoc, text: string, choices: Record<number, number> = {}): CheckResult {
+export function checkSentenceOld(lang: LanguageDoc, text: string, choices: Record<number, number> = {}): CheckResult {
   // a word that can join clauses but is also something else ("sid" = "if", or the dative of "power"):
   // read the sentence both ways and keep the better one (a joiner when they're equal)
   const syn = resolveSyntax(lang);
@@ -2955,7 +2955,7 @@ function joinedForms(lang: LanguageDoc, toks: ReturnType<typeof glossText>, r: C
 }
 const asWords = new WeakMap<CheckResult, Set<number>>();
 /** A checked sentence, its open words and clauses chosen by what is said around it (context.ts). */
-export function settleReading(lang: LanguageDoc, text: string, r: CheckResult, choices: Record<number, number>, said: Said, plain = asWords.get(r) ?? new Set<number>()): CheckResult {
+export function settleReadingOld(lang: LanguageDoc, text: string, r: CheckResult, choices: Record<number, number>, said: Said, plain = asWords.get(r) ?? new Set<number>()): CheckResult {
   return chooseReadings(lang, r, said, choices, (wanted) => initialChangeNotes(lang, checkSentenceWith(lang, text, choices, plain, wanted)));
 }
 
@@ -4401,3 +4401,25 @@ export function grammarSummary(lang: LanguageDoc, opts: { maxWords?: number } = 
 }
 
 export type { SentenceType };
+
+// ----------------------------------------------------------------- the sentence tree (sentence/) stands in here
+
+export { pairHelpers, evaluate, initialChangeNotes, infTypeOf, describeParse };
+export const clauseBuilder: { build?: typeof buildClauseOld } = {};
+export function buildClause(lang: LanguageDoc, spec: ClauseSpec): BuiltClause {
+  return (clauseBuilder.build ?? buildClauseOld)(lang, spec);
+}
+/** What stands in for the reader (sentence/index.ts sets it for one call); empty: the old one. */
+export const sentenceReader: {
+  read?: (lang: LanguageDoc, text: string, choices: Record<number, number>) => CheckResult | undefined;
+  settle?: (lang: LanguageDoc, text: string, r: CheckResult, choices: Record<number, number>, said: Said) => CheckResult | undefined;
+  busy: boolean;
+} = { busy: false };
+export function settleReading(lang: LanguageDoc, text: string, r: CheckResult, choices: Record<number, number>, said: Said, plain?: Set<number>): CheckResult {
+  return sentenceReader.settle?.(lang, text, r, choices, said) ?? settleReadingOld(lang, text, r, choices, said, plain);
+}
+export function checkSentence(lang: LanguageDoc, text: string, choices: Record<number, number> = {}): CheckResult {
+  if (!sentenceReader.read || sentenceReader.busy) return checkSentenceOld(lang, text, choices);
+  sentenceReader.busy = true;
+  try { return sentenceReader.read(lang, text, choices) ?? checkSentenceOld(lang, text, choices); } finally { sentenceReader.busy = false; }
+}

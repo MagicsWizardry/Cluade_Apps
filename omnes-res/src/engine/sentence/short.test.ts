@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { word } from '../../omnes-res/src/engine/telesbig.fixture';
-import type { LanguageDoc } from '../src/engine';
-import { englishFrom } from '../src/english/load-node';
-import { better, type Judged } from '../src/english/choose';
-import { lab } from '../src/lab';
-import { latinCases } from '../../omnes-res/src/engine/reallangs.fixture';
-import { madeUp } from './lang';
+import { word } from '../telesbig.fixture';
+import type { LanguageDoc } from './engine';
+import { englishFrom } from './english/load-node';
+import { better, type Judged } from './english/choose';
+import { lab } from './lab';
+import { latinCases } from '../reallangs.fixture';
+import { madeUp } from './lang.fixture';
 
-const english = englishFrom(new URL('../model', import.meta.url).pathname);
+const english = englishFrom(new URL('../../../public/assets', import.meta.url).pathname);
 const L = madeUp();
 /** English → the language → English */
 const back = (s: string, mode: 'new' | 'both' = 'both', l: LanguageDoc = L) => lab(l, mode, english).englishToConlang(s).readBack;

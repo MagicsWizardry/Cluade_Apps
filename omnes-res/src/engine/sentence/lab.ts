@@ -1,11 +1,11 @@
 /**
  * The old engine's functions with the new reader and builder in them: same inputs, same kind of answers.
  *
- *   old      as version 1.22.0 of Omnes Res
+ *   old      as version 1.23.1 of Omnes Res, and with the setting on Old
  *   reader   the new English reader with the old builder (the language read as before)
  *   builder  the old English reader with the new builder (the language read as before)
  *   new      the new readers and the new builder, whether or not they did better
- *   both     the old answer, unless the one of `new` is better (what this is meant to be used as)
+ *   both     the old answer, unless the one of `new` is better (the setting on New)
  */
 import { buildClauseOld, buildPassage, checkEnglish, checkPassage, englishToConlang, settleWithEnglish, renderEnglish, checkSentence, withBuilder, withSentences, withWording, type CheckResult, type ClauseSpec, type EnglishClauseReading, type LanguageDoc, type Wording } from './engine';
 import { buildBoth, buildOld, buildWith, type Both, type Built } from './english/choose';
@@ -56,12 +56,19 @@ function typedOnce(): Wording['typed'] {
   };
 }
 
-/** The old engine's own functions, with English read this way. `always`: also ask the new reader when the old answer is right. */
-export function lab(lang: LanguageDoc, mode: Mode, english: English, always = false) {
-  const l = copyFor(lang, `${mode}${always}`);
+/** Runs any function of the engine in this mode, on the copy of the language that goes with it. */
+export function inMode(lang: LanguageDoc, mode: Mode, english: English, always = false): { l: LanguageDoc; run: <R>(f: () => R) => R } {
   const how = builder(mode, english, always);
   const sentences = () => (mode === 'new' || mode === 'both' ? { read: once(mode === 'new' ? readNew : readBoth), settle: settleNew } : {});
-  const run = <R>(f: () => R): R => withBuilder(how, () => withSentences(sentences(), () => withWording(mode === 'new' || mode === 'both' ? { ...WORDING, typed: typedOnce() } : {}, f)));
+  return {
+    l: copyFor(lang, `${mode}${always}`),
+    run: (f) => withBuilder(how, () => withSentences(sentences(), () => withWording(mode === 'new' || mode === 'both' ? { ...WORDING, typed: typedOnce() } : {}, f))),
+  };
+}
+
+/** The old engine's own functions, with English read this way. `always`: also ask the new reader when the old answer is right. */
+export function lab(lang: LanguageDoc, mode: Mode, english: English, always = false) {
+  const { l, run } = inMode(lang, mode, english, always);
   return {
     englishToConlang: (s: string, before?: string) => run(() => englishToConlang(l, s, before)),
     buildPassage: (s: string) => run(() => buildPassage(l, s)),

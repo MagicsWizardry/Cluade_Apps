@@ -1,10 +1,13 @@
 /**
  * The English parser: spaCy's small model (en_core_web_sm, MIT) run in plain TypeScript.
- * `loadEnglish` once with the two files of model/, then `parseWords` answers at once, in the page or on the server.
+ * `loadEnglish` once with its two files in public/assets/, then `parseWords` answers at once, in the page or on the server.
  * The arithmetic follows spaCy's own: hashed word features → four window layers → a tag for each word, and an
- * arc-eager parser that picks one move at a time. test/same-as-spacy.test.ts holds it to the original's answers.
+ * arc-eager parser that picks one move at a time. It was held to the original's answers when it was made.
  */
 import { rowsOf, stringId } from './hash';
+
+/** The model's files in public/assets/. They're cached for good, so a changed model gets another name. */
+export const ENGLISH = 'english-3.8.0';
 
 export interface EnglishFiles {
   info: { arrays: { name: string; shape: number[]; at: number }[]; moves: string[]; tags: string[]; norms: Record<string, string>; symbols: Record<string, number> };

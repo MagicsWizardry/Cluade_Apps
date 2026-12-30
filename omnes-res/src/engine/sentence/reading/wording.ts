@@ -1,7 +1,7 @@
 /**
  * What the new way has to say about the English of a reading. `renderEnglish` still puts the sentence together; where it had
  * to guess from the ties between words, it now asks here first, and the answer comes from the tree
- * (the places are listed in tools/hook.mjs).
+ * (asks.ts says what is asked).
  */
 import { checkSentence, coordinates, formEnglish, glossText, isCopula, linkingOf, plainEnglish, primaryGloss, pronounPos, renderEnglish, resolveSyntax, sentenceContext, valueMeansAll, wordKind, type CheckedClause, type CheckResult, type EnglishClauseReading, type LanguageDoc, type Word, type Wording } from '../engine';
 import type { Rel } from '../grammar/tree';

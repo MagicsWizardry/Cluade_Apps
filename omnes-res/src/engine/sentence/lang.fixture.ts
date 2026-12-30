@@ -1,6 +1,6 @@
 /** A made-up language for the tests: the old engine's fixture, with the everyday words the sentences here need. */
-import { bigTeles, word } from '../../omnes-res/src/engine/telesbig.fixture';
-import type { LanguageDoc } from '../src/engine';
+import { bigTeles, word } from '../telesbig.fixture';
+import type { LanguageDoc } from './engine';
 
 export function madeUp(change: (l: LanguageDoc) => void = () => {}): LanguageDoc {
   const T = bigTeles();

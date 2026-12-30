@@ -1,8 +1,9 @@
 """Turns spaCy's small English model (en_core_web_sm 3.8.0, MIT) into the two files the app reads.
 
-Only needed to make model/ again, never to run the app:
+Only needed to make them again, never to run the app:
     pip install spacy numpy, unpack the model, then
-    python tools/export-model.py <folder with config.cfg> model/
+    python export-model.py <folder with config.cfg> <folder for english.bin and english.json>
+Then name them after the version (ENGLISH in model.ts) and put them in public/assets/.
 Weights are written as 16-bit floats, one after another, in the order listed in english.json.
 """
 import json, sys

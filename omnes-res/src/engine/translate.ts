@@ -19,6 +19,7 @@ import { spell } from './orthography';
 import { caseMayMean, casePreps, genderOf, valueMeans, valueMeansAll } from './casemeaning';
 import { notForTranslation, usableFirst } from './tags';
 import type { Bundle, Category, EnglishMeans, ID, LanguageDoc, Syntax, Word } from './types';
+import type { Wording } from './sentence/asks';
 
 // ------------------------------------------------------------ what forms mean
 
@@ -368,7 +369,7 @@ export function renderEnglish(lang: LanguageDoc, r: CheckResult, before?: ReadBe
 }
 
 /** The English, and who the sentence is about. */
-export function renderWith(lang: LanguageDoc, r: CheckResult, before?: ReadBefore): { text: string; subject?: SubjectSaid } {
+function renderWithOld(lang: LanguageDoc, r: CheckResult, before?: ReadBefore): { text: string; subject?: SubjectSaid } {
   let subject: SubjectSaid | undefined;
   const text = renderSentence(lang, r, before, (s) => void (subject = s));
   return { text, ...(subject ? { subject } : {}) };
@@ -396,7 +397,7 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
   /** what a verb form says in English: the meaning picked, or "has run" beside already / just / never when its form can be that too */
   const feat = (i: number, w?: Word): VerbFeatures => {
     let sense = toks[i].sense ?? 0;
-    if (!sense && r.clauses.some((c) => c.toks.includes(i) && c.toks.some((k) => toks[k].wordId && /^(already|just|never|ever|yet)$/i.test(cleanGloss(primaryGloss(wordAt(k)!))))))
+    if (!sense && !englishWording.keepsTime?.(lang, i) && r.clauses.some((c) => c.toks.includes(i) && c.toks.some((k) => toks[k].wordId && /^(already|just|never|ever|yet)$/i.test(cleanGloss(primaryGloss(wordAt(k)!))))))
       for (const [cid, vid] of Object.entries(toks[i].bundle ?? {})) {
         const c = lang.grammar.categories.find((x) => x.id === cid);
         const k = c ? valueMeansAll(c, vid).indexOf('perfect') : -1;
@@ -655,6 +656,7 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
     return (pf.person ?? 3) === (f.person ?? 3) && !!pf.plural === !!f.plural && (f.person ?? 3) === 3;
   };
   const asPredicate = new Set<number>();
+  for (const i of englishWording.said?.(lang, r) ?? []) asPredicate.add(i);
   // "nihil boni" (nothing good): in the owner's case beside a noun that isn't, a describing word is never what's said of it
   const otherCase = (a: number, n: number) => { const m = Object.entries(syn.roleMarking.possessor ?? {}); const owns = (k: number) => m.every(([c, x]) => toks[k].bundle?.[c] === x); return m.length > 0 && owns(a) && !owns(n); };
   for (const l of r.links.filter((x) => x.type === 'subject')) {
@@ -682,6 +684,7 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
       const howMany = !!mw && /^(all|both|every|each)$/i.test(cleanGloss(primaryGloss(mw))) && r.links.some((x) => x !== m && x.to === l.from && x.type === 'modifier' && toks[x.from].kind === 'adjective' && !isPronoun(wordAt(x.from)) && !isArticle(syn, wordAt(x.from)) && !/^(all|every|each)$/i.test(cleanGloss(primaryGloss(wordAt(x.from)!))));
       // "Omnis vis in animo est" (all the force is in the mind): nor before its noun, with something else said of it
       const allOf = !!mw && /^(all|both|every|each)$/i.test(cleanGloss(primaryGloss(mw))) && m.from < l.from && l.from < l.to && toks.some((x, k) => k > l.from && (x.role === 'adposition' || x.role === 'location'));
+      if (englishWording.describes?.(lang, m.from, l.from)) continue;
       if (mw && !mw.participleOf && !isPronoun(mw) && !isArticle(syn, mw) && !attributive && !placed && !howMany && !allOf && !otherCase(m.from, l.from)) asPredicate.add(m.from);
     }
   }
@@ -819,7 +822,7 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
     return { text, said, more: pobj.length + pag.length > 0 || said !== text };
   };
   /** "bonus" (the good man), "bona" (good things), "omnes" (everyone): a describing word that stands for a noun */
-  const standsAlone = (i: number) => { const w = wordAt(i); return toks[i].kind === 'adjective' && !!w && !w.participleOf && !isPronoun(w) && !isArticle(syn, w) && (['subject', 'object', 'indirect'].includes(toks[i].role ?? '') || r.links.some((l) => l.from === i && l.type === 'adposition')); };
+  const standsAlone = (i: number) => { const w = wordAt(i); return toks[i].kind === 'adjective' && !!w && !w.participleOf && !isPronoun(w) && !isArticle(syn, w) && (['subject', 'object', 'indirect', ...(englishWording.start ? ['possessor'] : [])].includes(toks[i].role ?? '') || r.links.some((l) => l.from === i && l.type === 'adposition')); };
   const EVERY = /^(all|every|each|whole)$/i;
   const adjAsNoun = (i: number): string => {
     // "sees more than the girl"
@@ -840,6 +843,7 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
     if (/^no$/i.test(g)) return thing ? 'nothing' : 'no one';
     if (/^(many|few|several|some|more|most|less)$/i.test(g)) return !plural ? (/^many$/i.test(g) ? 'much' : g) : thing ? `${g} things` : g;
     if (/^(other|another)$/i.test(g)) return plural ? (thing ? 'other things' : 'the others') : 'the other';
+    if (englishWording.counts?.(g)) return g;
     if (/^(one|two|three|four|five|six|seven|eight|nine|ten|both)$/i.test(g)) return g;
     if (/^(first|second|third|last|latter)$/i.test(g)) return `the ${g}`;
     if (plural) return thing ? `${g} things` : `the ${g}`;
@@ -859,7 +863,7 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
     const own = [said0, ...(thanLater ?? [])].join(' ');
     thanLater = outer;
     // "the girl in the house", when that was picked rather than "sings in the house"
-    const places = toks.flatMap((t, k) => ((t.sense ?? 0) > 0 && !used.has(k) && placeOf(lang, r, k)?.noun === i && (t.sense ?? 0) >= placeOf(lang, r, k)!.sense ? [k] : []));
+    const places = toks.flatMap((t, k) => ((t.sense ?? 0) > 0 && !used.has(k) && placeOf(lang, r, k)?.noun === i && (t.sense ?? 0) >= placeOf(lang, r, k)!.sense && !(t.role === 'adposition' && t.sense === 2) ? [k] : []));
     return [own, ...places.map((k) => {
       used.add(k);
       withNoun.add(k);
@@ -880,7 +884,7 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
     const base = primaryGloss(w);
     // "Das ist das Haus": a relative word outside a relative clause points at something ("that", "those")
     if (w.special === 'relative' && linkFrom(i, 'relative') === undefined && !r.clauses.some((c) => c.kind === 'relative' && c.toks.includes(i)) && (() => { const sl = linkFrom(i, 'subject'); const vw = sl && wordAt(sl.to); return !!vw && isCopula(vw) && (r.links.some((l) => l.to === sl!.to && l.type === 'complement') || r.links.some((l) => l.to === i && l.type === 'modifier' && l.from > sl!.to)); })()) return nounNumber(lang, t.bundle) ? 'those' : 'that';
-    if (w.special === 'relative') return relativeWord(i, asObject);
+    if (w.special === 'relative') return englishWording.suchAs?.(w) ? 'such as' : relativeWord(i, asObject);
     if (isPronoun(w)) {
       // a pronoun keeps what hangs on it: "someone who runs", "this and that"
       const qb = w.special === 'question' ? (personOrThing(i) ?? base) : base;
@@ -953,7 +957,7 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
       const { text, said, more } = ptcpSaid(l.from);
       // "Seeing the girl, the boy …": set off by commas, it's said first
       if (r.clauses.some((c) => c.phrase?.includes(l.from))) fronted.push(said);
-      else if (/\s/.test(text) || more) after.push(said);
+      else if (/\s/.test(text) || more) after.push(englishWording.beside?.(lang, l.from, said) ?? said);
     }
     // "the king himself": an intensive pronoun follows its noun; "all the enemies": "all" and "both" come before "the"
     const selfMods = pronMods.filter((m) => /self$|selves$/.test(m));
@@ -1030,7 +1034,7 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
   };
   /** the English of a preposition or postposition here: "by" and "from" in one word is "by" only beside a passive verb */
   const adpositionText = (i: number, passive: boolean): string => {
-    const pg = cleanGloss(toks[i].gloss);
+    const pg = englishWording.likeOrAs?.(lang, r, i)?.find((x) => x.chosen)?.said ?? cleanGloss(toks[i].gloss);
     if (!/^by$/i.test(pg) || passive) return pg;
     return wordAt(i)?.meanings.map((m) => cleanGloss(m.gloss)).find((g) => !/^by$/i.test(g)) ?? pg;
   };
@@ -1082,7 +1086,8 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
       const s0 = r.links.find((x) => x.to === inner && x.type === 'subject');
       const w = wordAt(i);
       // "orders the soldiers to fight", "says that the king runs"
-      if (s0 && !(w && TO_VERB(w))) {
+      if (s0 && w && englishWording.lets?.(w)) out.push(np(s0.from, true), ...infText(inner, false));
+      else if (s0 && !(w && TO_VERB(w))) {
         const plural = nounNumber(lang, toks[s0.from].bundle);
         used.add(inner);
         out.push('that', np(s0.from), ...englishVerb(primaryGloss(wordAt(inner)!), { tense: 'present', aspect: 'simple', mood: 'indicative', voice: 'active', person: 3, plural, negative: infNot.has(inner) }, wordAt(inner)).words, ...infRest(inner));
@@ -1104,6 +1109,7 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
     for (const i of cl.toks)
       if (!used.has(i) && toks[i].wordId && (toks[i].kind === 'adverb' || (toks[i].kind === 'other' && !negAt(i))) && toks[i].role !== 'joiner' && toks[i].role !== 'auxiliary' && !coordinates(wordAt(i)!)) {
         used.add(i);
+        if (englishWording.nearVerb?.(lang, r, i, -1, []) !== undefined) { out.unshift(advText(i)); continue; }
         out.push(advText(i));
       }
     return out;
@@ -1392,12 +1398,13 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
     // "E kakabio" with no "if" (I would sing): the same form in a clause of its own, or a word for "would"
     // (and in a relative clause, "the boy who would run sings": after a past verb it can be the sequence of tenses, "qui
     // curreret", so there it stays a past)
-    const wouldF = (embedded && cl.kind !== 'relative' && cl.kind !== 'quote') || r.clauses.some(ifClause) ? undefined : bareWould(lang, syn);
+    const wouldF = (embedded && cl.kind !== 'relative' && cl.kind !== 'quote' && !englishWording.asksWould?.(lang, cl)) || r.clauses.some(ifClause) ? undefined : bareWould(lang, syn);
     const saysWould = (c: typeof cl): boolean => {
       const k = c.toks.find((i) => toks[i].role === 'verb');
       if (!wouldF || k === undefined || (c.joiner !== undefined && !coordinates(wordAt(c.joiner)!))) return false;
       if (wouldF.wordId && !c.toks.some((i) => toks[i].wordId === wouldF.wordId)) return false;
       if (!Object.entries(wouldF.bundle ?? {}).every(([cid, x]) => toks[k].bundle?.[cid] === x)) return false;
+      if (englishWording.asksWould?.(lang, c)) return true;
       if (!c.kind || c.kind === 'quote') return true;
       const outer = c.kind === 'relative' && c.parent !== undefined ? r.clauses[c.parent] : undefined;
       const ok = outer?.toks.find((i) => toks[i].role === 'verb');
@@ -1689,7 +1696,7 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
     }
     // prepositions / postpositions in this clause
     for (const i of cl.toks) {
-      if (toks[i].role !== 'adposition') continue;
+      if (toks[i].role !== 'adposition' || englishWording.ofParticiple?.(lang, r, i)) continue;
       used.add(i);
       const n = r.links.find((l) => l.to === i && l.type === 'adposition');
       // "to the house and to the river"
@@ -1729,6 +1736,8 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
         }
         // "never runs", "has always run": how often goes before the verb, after a helper; other adverbs after
         const list = FREQ_ADV.has(g.toLowerCase()) ? preAdv : tail;
+        const near = list === tail ? englishWording.nearVerb?.(lang, r, i, verbTok, tail) : undefined;
+        if (near !== undefined) { if (near >= 0) tail.splice(near, 0, g); continue; }
         list.push(g);
         lastAdv = { tok: i, list, at: list.length - 1 };
       }
@@ -1776,6 +1785,7 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
       core = [...vp.words, ...tail];
     } else if (relHead !== undefined) {
       core = relIsSubject ? [relFront, ...vp.words, ...tail] : [relFront, subject, ...vp.words, ...tail];
+      if (relFront === 'such as') core = [',', ...core, ','];
     } else if (letUs) {
       // "Gerest!": "Let's run!", "Let's not run!"
       core = ["let's", ...(negative ? ['not'] : []), head(v ? primaryGloss(v) : vt.text).head, head(v ? primaryGloss(v) : '').rest, ...tail].filter(Boolean);
@@ -1817,7 +1827,7 @@ function renderSentence(lang: LanguageDoc, r: CheckResult, before: ReadBefore | 
     const pv0 = r.clauses[ci - 1]?.toks.find((k) => toks[k].role === 'verb');
     const that = (g: string) => (/^(so|in order) that$/i.test(g) && pv0 !== undefined && ASKS_THAT.test(cleanGloss(primaryGloss(wordAt(pv0)!))) ? 'that' : fears && LEST.test(g) ? 'that' : g);
     if (cl.notJoin !== undefined) used.add(cl.notJoin);
-    const j = [cl.lead, cl.notJoin, cl.joiner].filter((k) => k !== undefined).map((k) => (k === cl.notJoin ? 'not' : that(cleanGloss(toks[k!].gloss)))).join(' ');
+    const j = [cl.lead, cl.notJoin, cl.joiner].filter((k) => k !== undefined).map((k) => (k === cl.notJoin ? 'not' : that(englishWording.joins?.(lang, r, k!) ?? cleanGloss(toks[k!].gloss)))).join(' ');
     // "Virtutis enim laus …" (for the praise …): a joining word that isn't one of the clause-joiners, said first
     const linkWord = !j ? cl.toks.find((k) => !used.has(k) && k !== cl.joiner && wordAt(k) && !coordinates(wordAt(k)!) && /conj/i.test(lang.grammar.partsOfSpeech.find((p) => p.id === wordAt(k)!.posId)?.name ?? '') && !r.links.some((l) => l.from === k || l.to === k)) : undefined;
     if (linkWord !== undefined) used.add(linkWord);
@@ -1956,7 +1966,7 @@ export function leftOutWords(lang: LanguageDoc, r: CheckResult, english: string)
 
 // ------------------------------------------------------------ English reader
 
-interface Lex {
+export interface Lex {
   words: string[];
   kind: 'noun' | 'verb' | 'adj' | 'prep' | 'joiner' | 'other';
   wordId?: ID;
@@ -2197,7 +2207,7 @@ export function alternativeEnglish(lang: LanguageDoc, r: CheckResult, i: number)
  * ("bal" = stone or queen, "esd" = me or you) and only one of the readings appears in the English, pick it.
  * Returns the choices to check the sentence with; picks the author made stay as they are.
  */
-export function settleWithEnglish(lang: LanguageDoc, text: string, english: string, choices: Record<number, number> = {}, only?: (t: CheckedToken) => boolean): Record<number, number> {
+function settleWithEnglishOld(lang: LanguageDoc, text: string, english: string, choices: Record<number, number> = {}, only?: (t: CheckedToken) => boolean): Record<number, number> {
   const words = new Set(plainEnglish(english).toLowerCase().match(/[a-z']+/g) ?? []);
   const has = (phrase: string) => {
     const ws = phrase.toLowerCase().match(/[a-z']+/g) ?? [];
@@ -2220,6 +2230,7 @@ export function settleWithEnglish(lang: LanguageDoc, text: string, english: stri
       const doer = p === 2 ? /^you$/i : p === 1 ? /^(me|us)$/i : undefined;
       if (doer) fit = fit.filter((a) => !doer.test(a.text));
     }
+    if (fit.length > 1) fit = englishWording.fits?.(lang, r, i, fit, english) ?? fit;
     if (fit.length === 1) out[-(i + 1)] = fit[0].reading;
   });
   return settleSenses(lang, Object.keys(out).length === Object.keys(choices).length ? r : checkSentence(lang, text, out), english, out);
@@ -2340,6 +2351,8 @@ function sensesOf(lang: LanguageDoc, r: CheckResult, i: number): { text: string;
   const t = r.tokens[i];
   const w = t?.wordId && !t.repeats ? sentenceContext(lang).byId.get(t.wordId) : undefined;
   if (!w || !t.text) return [];
+  const either = englishWording.likeOrAs?.(lang, r, i, placeOf(lang, r, i)?.noun) ?? englishWording.asGood?.(lang, r, i);
+  if (either) return either;
   const l = r.links.find((x) => x.from === i && !x.shared);
   const verb = t.role === 'verb' && !w.participleOf;
   const at = verb ? undefined : placeOf(lang, r, i);
@@ -2402,11 +2415,12 @@ function sensesOf(lang: LanguageDoc, r: CheckResult, i: number): { text: string;
     const more = wh ? 'would have to' : alike ? 'had to' : undefined;
     return [...all.map((_, k) => ({ text: must(alike ? { ...said(k), mood: 'subjunctive' } : said(k)), pick: (t.reading ?? 0) + 1000 * k, chosen: (t.sense ?? 0) === k })), ...(more ? [{ text: more, pick: (t.reading ?? 0) + 1000 * last, chosen: (t.sense ?? 0) === last }] : []), { text: englishVerb(g, said(0), w).words.join(' ') + ' to', pick: (t.reading ?? 0) + 1000 * (last + (more ? 1 : 0)), chosen: (t.sense ?? 0) >= last + (more ? 1 : 0) }];
   }
-  return list!.map((m, k) => {
+  const senses = list!.map((m, k) => {
     const f = verb ? verbFeatures(lang, b, w, k) : undefined;
     const text = f ? verbAlone(primaryGloss(w), { ...f, person: f.person ?? 3, plural: f.plural ?? false }, w) : `${m} ${formEnglish(lang, w.id, b, true)}`;
     return { text, pick: (t.reading ?? 0) + 1000 * k, chosen: (t.sense ?? 0) === k };
   });
+  return (verb && !need && englishWording.plainPast?.(lang, r, i, senses)) || senses;
 }
 
 /** The English beside a sentence settles which meaning of a form is meant: "for the girl", "used to run". */
@@ -2433,16 +2447,18 @@ function settleSenses(lang: LanguageDoc, r: CheckResult, english: string, choice
       if (v > 0 && find(at.verb, s + 1) === v) { out[-(i + 1)] = ss[ss.length - 1].pick; return; }
       if (ss.length === 2) return;
     }
+    if (englishWording.likeOrAs?.(lang, r, i)) { if (englishWording.saysAs?.(english)) out[-(i + 1)] = ss[1].pick; return; }
+    if (englishWording.asGood?.(lang, r, i)) { if (englishWording.goodOne?.(lang, r, i, english)) out[-(i + 1)] = ss[1].pick; return; }
     if (t.role === 'verb' && needsAsMust(lang, sentenceContext(lang).byId.get(t.wordId!)) && /\bneed(s|ed)?\b/i.test(english)) { out[-(i + 1)] = ss[ss.length - 1].pick; return; }
     if (t.role === 'verb' && /\bwould (not )?have to\b/i.test(plainEnglish(english))) { const w = ss.find((s) => s.text === 'would have to'); if (w) { out[-(i + 1)] = w.pick; return; } }
     if (t.role === 'verb' && /\bhad to\b/i.test(plainEnglish(english))) { const w = ss.find((s) => s.text === 'had to' && !s.chosen); if (w) { out[-(i + 1)] = w.pick; return; } }
     if (t.role === 'verb') {
-      const v = all.find((c) => c.verb?.wordIds.includes(t.wordId!))?.verb?.features;
+      const v = (englishWording.sameVerb?.(r, i, all, E) ?? all.find((c) => c.verb?.wordIds.includes(t.wordId!)))?.verb?.features;
       if (!v) return;
       const w = sentenceContext(lang).byId.get(t.wordId!);
       const score = (k: number) => { const f = verbFeatures(lang, t.bundle ?? {}, w, k); return (v.tense === undefined || f.tense === v.tense ? 2 : 0) + ((v.aspect ?? 'simple') === f.aspect ? 2 : 0) + (!!v.used === !!f.used ? 1 : 0); };
       const best = ss.map((_, k) => k).reduce((a, k) => (score(k) > score(a) ? k : a), 0);
-      if (best > 0) out[-(i + 1)] = ss[best].pick;
+      if (best > 0 || (!ss[best].chosen && ss[best].pick >= 1000)) out[-(i + 1)] = ss[best].pick;
       return;
     }
     const said = formEnglish(lang, t.wordId!, t.bundle ?? {}, true);
@@ -2493,7 +2509,7 @@ export function plainEnglish(english: string): string {
 }
 
 /** Read plain English: clauses, each with its verb (and tense from its helpers), subject, object and phrases. */
-export function readEnglish(lang: LanguageDoc, typed: string, afterVerb = false, inRelative = false): EnglishClauseReading[] {
+function readEnglishOld(lang: LanguageDoc, typed: string, afterVerb = false, inRelative = false): EnglishClauseReading[] {
   const english = plainEnglish(typed);
   const syn = resolveSyntax(lang);
   const lex = lexicon(lang, syn);
@@ -4614,7 +4630,7 @@ export function checkEnglish(lang: LanguageDoc, r: CheckResult, english: string)
     for (const rn of rc.nouns) {
       const en = ec.nouns.find((n) => n.wordIds.includes(rn.wordId));
       if (en) {
-        if (en.rel !== rn.rel && !(rn.rel === 'other' || en.rel === 'of' || rn.rel === 'of')) {
+        if (en.rel !== rn.rel && !(rn.rel === 'other' || en.rel === 'of' || rn.rel === 'of') && !englishWording.alike?.(lang, r, rn.tok, en.rel, rn.rel, english)) {
           const what = rn.rel === 'subject' || rn.rel === 'object' ? `the ${rn.rel}${rn.caseName ? ` (${rn.caseName})` : ''}` : `${rn.caseName ?? ''} (“${rn.rel}”)`.trim();
           out.push({
             severity: 'warning',
@@ -4732,7 +4748,7 @@ function fillLeftOut(lang: LanguageDoc, E: EnglishClauseReading[]): void {
 /** 'Go,' he said: a straight mark before a word, and one after the end of what's said. */
 export const STRAIGHT_SPEECH = /(^|[\s(])'(?=\p{L})((?:[^']|'(?=\p{L}))*?[.,!?…])'(?=\s|$)/gu;
 
-export function englishToConlang(lang: LanguageDoc, typed: string, before?: string): { text: string; gloss: string; missing: string[]; notes?: string[]; readBack?: string; differences?: EnglishDifferences } {
+function englishToConlangOld(lang: LanguageDoc, typed: string, before?: string): { text: string; gloss: string; missing: string[]; notes?: string[]; readBack?: string; differences?: EnglishDifferences } {
   let english = plainEnglish(typed);
   // 'Go,' he said, with straight marks
   if (!/[“”"«»‘]/.test(english)) {
@@ -4773,7 +4789,7 @@ export function englishToConlang(lang: LanguageDoc, typed: string, before?: stri
   return { ...r, readBack, ...(d.lost.length || d.changed.length || d.added.length ? { differences: d } : {}) };
 }
 
-interface BuildOptions {
+export interface BuildOptions {
   /** the words after a quotation: “…,” said the king */
   tells?: boolean;
   /** the English sentence just before, for what "it" stands for */
@@ -4883,7 +4899,7 @@ function gapNotesFor(lang: LanguageDoc, missing: string[]): string[] {
   return notes;
 }
 
-function englishToConlangPlain(lang: LanguageDoc, english: string, opts: BuildOptions): { text: string; gloss: string; missing: string[]; notes?: string[] } {
+function englishToConlangPlainOld(lang: LanguageDoc, english: string, opts: BuildOptions): { text: string; gloss: string; missing: string[]; notes?: string[] } {
   const syn = resolveSyntax(lang);
   const ctx = sentenceContext(lang);
   // "No, the boy came": the language's own word for "no" first, or "no" is listed
@@ -6150,4 +6166,52 @@ function englishToConlangPlain(lang: LanguageDoc, english: string, opts: BuildOp
   const notes = gapNotesFor(lang, missing);
   notes.push(...E.flatMap((c) => (c.tenseNote ? [c.tenseNote] : [])), ...earlyNotes);
   return { text: t[0].toUpperCase() + t.slice(1) + (/\?\s*$/.test(english) ? '?' : /!\s*$/.test(english) ? '!' : '.'), gloss: glosses.join(' '), missing: [...new Set(missing)], ...(notes.length ? { notes } : {}) };
+}
+
+// ----------------------------------------------------------------- the sentence tree (sentence/) stands in here
+
+export { lexicon as englishLexicon, featuresFromEnglish, LEFT_TIRED, fillLeftOut, gapNotesFor, nounNumber, AUX, PREPS, PRON, TO_VERB, englishToConlangPlainOld };
+/** What sentence/wording.ts answers while the new reading is in use; empty: worded as before. */
+export const englishWording: Wording = {};
+export function settleWithEnglish(lang: LanguageDoc, text: string, english: string, choices: Record<number, number> = {}, only?: (t: CheckedToken) => boolean): Record<number, number> {
+  const settled = settleWithEnglishOld(lang, text, english, choices, only);
+  return englishWording.who?.(lang, text, english, choices, settled) ?? settled;
+}
+export function renderWith(lang: LanguageDoc, r: CheckResult, before?: ReadBefore): { text: string; subject?: SubjectSaid } {
+  const end = englishWording.start?.(lang, r);
+  try {
+    const said = renderWithOld(lang, r, before);
+    return englishWording.finish ? { ...said, text: englishWording.finish(lang, said.text) } : said;
+  } finally { end?.(); }
+}
+type Built = ReturnType<typeof englishToConlangOld>;
+type Plain = ReturnType<typeof englishToConlangPlainOld>;
+/** What stands in for the reader and the builder below (sentence/index.ts sets it for one call); empty: the old ones. */
+export const englishReader: {
+  read?: (lang: LanguageDoc, english: string) => EnglishClauseReading[] | undefined;
+  build?: (lang: LanguageDoc, english: string, before?: string) => Built;
+  say?: (lang: LanguageDoc, english: string, opts: BuildOptions) => Plain | undefined;
+  busy: boolean;
+} = { busy: false };
+export function readEnglish(lang: LanguageDoc, typed: string, afterVerb = false, inRelative = false): EnglishClauseReading[] {
+  // (read again to settle the forms and to compare: the builder may have changed what it was given, so each gets a copy)
+  const again = englishWording.typed?.(lang, [englishReader.read ? 'new' : 'old', afterVerb, inRelative, typed].join(' '), () => readEnglishAs(lang, typed, afterVerb, inRelative));
+  return again ?? readEnglishAs(lang, typed, afterVerb, inRelative);
+}
+function readEnglishAs(lang: LanguageDoc, typed: string, afterVerb: boolean, inRelative: boolean): EnglishClauseReading[] {
+  if (englishReader.read) {
+    const r = englishReader.read(lang, typed);
+    if (r) return r;
+  }
+  const was = englishReader.read;
+  englishReader.read = undefined;
+  try { return readEnglishOld(lang, typed, afterVerb, inRelative); } finally { englishReader.read = was; }
+}
+function englishToConlangPlain(lang: LanguageDoc, english: string, opts: BuildOptions): Plain {
+  return englishReader.say?.(lang, english, opts) ?? englishToConlangPlainOld(lang, english, opts);
+}
+export function englishToConlang(lang: LanguageDoc, typed: string, before?: string): Built {
+  if (!englishReader.build || englishReader.busy) return englishToConlangOld(lang, typed, before);
+  englishReader.busy = true;
+  try { return englishReader.build(lang, typed, before); } finally { englishReader.busy = false; }
 }

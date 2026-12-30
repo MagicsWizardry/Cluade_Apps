@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { checkPassage, checkSentence, checkSentenceOld, leftOutWords, renderEnglish, withSentences, type CheckResult, type LanguageDoc } from '../src/engine';
-import { readBoth, readNew, settle } from '../src/reading/read';
-import { madeUp } from './lang';
+import { checkPassage, checkSentence, checkSentenceOld, leftOutWords, renderEnglish, withSentences, type CheckResult, type LanguageDoc } from './engine';
+import { readBoth, readNew, settle } from './reading/read';
+import { madeUp } from './lang.fixture';
 
 const T = madeUp();
 const how = { new: readNew, both: readBoth };

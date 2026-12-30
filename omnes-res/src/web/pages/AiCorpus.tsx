@@ -5,11 +5,11 @@ import { desktop } from '../desktop';
 import { modelSettingChanged } from '../autocat';
 import { Draft } from 'immer';
 import {
-  approvedPairs, checkSentence, coverage, existentialMode, englishPastValue, valueMeans, hortativeForm, passiveAgent, unrealForms, bundleLabel, defaultGeneratorSettings, exportPairs, generatePairs, guessSyntax, orderRule, posCategories, primaryGloss, resolveSyntax, spell, toJsonl, trainingExport,
+  approvedPairs, checkSentence, coverage, readsNew, existentialMode, englishPastValue, valueMeans, hortativeForm, passiveAgent, unrealForms, bundleLabel, defaultGeneratorSettings, exportPairs, generatePairs, guessSyntax, orderRule, posCategories, primaryGloss, resolveSyntax, spell, toJsonl, trainingExport,
   type ClauseRole, type OrderStrength, type GeneratorSettings, type LanguageDoc, type SentencePair, type Syntax,
 } from '../../engine';
 import { api, ApiError } from '../api';
-import { toast, update, useLang } from '../store';
+import { loadEnglish, toast, update, useEnglish, useLang } from '../store';
 import { Field, NumberInput, Seg, download } from '../components/ui';
 import { SENTENCE_TYPES } from '../components/AiPanels';
 import { editSyntax, StructureView, UnderlineBar, UnderlineStyles } from '../components/Structure';
@@ -93,7 +93,8 @@ export function SyntaxCard() {
       fn(d.grammar.syntax);
     }, key);
   const [test, setTest] = useState('');
-  const res = useMemo(() => (test.trim() ? checkSentence(lang, test) : null), [lang, test]);
+  const english = useEnglish();
+  const res = useMemo(() => (test.trim() ? checkSentence(lang, test) : null), [lang, test, english]);
   const nounCats = g.categories.filter((c) => syn.posMap.noun.some((p) => g.partsOfSpeech.find((x) => x.id === p)?.categoryIds.includes(c.id)));
   const verbPos = g.partsOfSpeech.find((p) => p.id === syn.posMap.verb);
   const verbCats = posCategories(lang, verbPos);
@@ -120,6 +121,21 @@ export function SyntaxCard() {
         <h3>Sentence structure</h3>
         {!g.syntax && <span className="hint">Guessed from your grammar; change anything.</span>}
       </div>
+      <Field
+        label="Sentence reading"
+        hint={
+          !readsNew(lang) ? 'Sentences are read and built the old way, as before version 1.24.'
+          : english === 'failed' ? 'The part that reads English didn’t load, so the old way answers for now. Reload the page to try again.'
+          : english !== 'ready' ? 'Loading the part that reads English; the old way answers until it’s there.'
+          : 'Each sentence is read and built both ways, and the new answer is used where it is better. Your picks and approved lines stay as they are either way.'
+        }
+      >
+        <Seg
+          value={readsNew(lang) ? 'new' : 'old'}
+          onChange={(v: 'new' | 'old') => update((d) => { if (v === 'old') d.sentenceReading = 'old'; else delete d.sentenceReading; })}
+          options={[{ value: 'new', label: 'New' }, { value: 'old', label: 'Old' }]}
+        />
+      </Field>
       <Field label="Word order">
         <select className="input sm" value={syn.wordOrder} onChange={(e) => edit((s) => void (s.wordOrder = e.target.value as Syntax['wordOrder']))}>
           {['SOV', 'SVO', 'VSO', 'VOS', 'OVS', 'OSV', 'free'].map((o) => (
@@ -660,7 +676,10 @@ function TrainingCard() {
   const [built, setBuilt] = useState<ReturnType<typeof trainingExport> | null>(null);
   const [showSkipped, setShowSkipped] = useState(false);
   const seed = lang.ai?.trainingSeed ?? 1;
-  const build = () => setBuilt(trainingExport(lang, seed));
+  const build = async () => {
+    if (readsNew(lang)) await loadEnglish();
+    setBuilt(trainingExport(lang, seed));
+  };
   const file = (n: string) => `${lang.name.replace(/\W+/g, '-')}-${n}.jsonl`;
   return (
     <div className="card stack">

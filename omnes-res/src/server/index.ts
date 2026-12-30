@@ -5,6 +5,9 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ENGLISH } from '../engine/sentence/english/model';
+import { englishFrom } from '../engine/sentence/english/load-node';
+import { setEnglish } from '../engine';
 import { openDb } from './db';
 import { VERSION } from '../version';
 import { synthesize, ttsAvailable } from './tts';
@@ -47,6 +50,16 @@ const { authed, renew, setLoginCookie } = installAuth(app, db, {
   allow: (req, pattern) => pattern === '/api/sync-connect' || (!!pattern?.startsWith('/api/sync/') && deviceValid(db, req)),
 });
 const oauth = registerOAuth(app, db, { password: PASSWORD, secret: SECRET, cookieAuthed: authed, setLoginCookie, publicUrl: process.env.OMNES_PUBLIC_URL });
+
+// The part that reads English, for the new way of reading sentences: the page's own files, read when a sentence first needs them.
+const ENGLISH_DIR = [...(WEB_DIR ? [join(WEB_DIR, 'assets')] : []), join(here, '../../public/assets'), resolve('public/assets')].find((d) => existsSync(join(d, `${ENGLISH}.bin`)));
+setEnglish(() => {
+  try {
+    if (ENGLISH_DIR) return englishFrom(ENGLISH_DIR);
+    app.log.warn('The English part is missing: sentences are read the old way.');
+  } catch (e) { app.log.warn(e, 'The English part didn’t load: sentences are read the old way.'); }
+  return undefined;
+});
 
 // ---------------------------------------------------------------- session
 
