@@ -114,10 +114,42 @@ describe('who does what, where one form is "me" and "you"', () => {
     const v = (x: string, gloss: string) => l.words.push(word(x, x, 'v', gloss, { classId: 'c1', valency: 'transitive', complement: { type: 'accInf' } } as never));
     v('lask', 'to let'); v('ved', 'to want');
   }), 'both', english);
-  it.each(['Let me see the king.', 'You let me see the king.', 'Let me help you.', 'I let you help me.', 'He wants you to help me.', 'He wants me to help you.', 'He saw me and you.'])('%s', (s) => expect(T.englishToConlang(s).readBack).toBe(s));
+  it.each(['Let me see the king.', 'You let me see the king.', 'Let me help you.', 'I let you help me.', 'He wants you to help me.', 'He wants me to help you.', 'He saw me and you.', 'The king could not let the boy see the girl.'])('%s', (s) => expect(T.englishToConlang(s).readBack).toBe(s));
   it('leaves a form alone that was picked by hand', () => {
     const { text } = T.englishToConlang('Let me help you.');
     const mine = T.checkSentence(text).tokens[0].alternatives![0].reading;
     expect(T.settleWithEnglish(text, 'Let me help you.', { [-1]: mine })[-1]).toBe(mine);
+  });
+});
+
+describe('where the words of a clause go', () => {
+  const having = (joining: boolean, other = false) => lab(madeUp((l) => {
+    const like = (lemma: string, id: string, gloss: string, change: object = {}) => l.words.push({ ...structuredClone(l.words.find((w) => w.lemma === lemma)!), id, meanings: [{ gloss }], ...change } as never);
+    like('tes', 'q', 'like', { lemma: 'quas' });
+    like('kosto', 'down', 'down', { lemma: 'nider' });
+    const place = l.grammar.syntax!.roleMarking!.location!, [cat] = Object.keys(place);
+    like('tes', 'at', 'at', { lemma: 'busot', meanings: [{ gloss: 'at', governs: { [cat]: place[cat] } }] });
+    const relative = l.words.find((w) => w.special === 'relative')!;
+    l.words.push({ ...structuredClone(relative), id: 'such', lemma: 'wok', meanings: [{ gloss: 'such as' }] });
+    if (!other) { l.words = l.words.filter((w) => w.lemma !== 'dum'); l.grammar.syntax!.connectorWordIds = l.grammar.syntax!.connectorWordIds!.filter((x) => x !== 'dum'); }
+    if (joining) { like('kand', 'like2', 'like', { lemma: 'quas' }); l.grammar.syntax!.connectorWordIds!.push('like2'); }
+  }), 'both', english);
+  const T = having(true), none = having(false);
+  it.each([
+    'The boy ran down to the house of the king.',
+    'The boy wants to run down to the house.',
+    'The boy praised the girl like the king running through the forest.',
+    'The boy ran like the king.',
+    'The boy ran like the king runs.',
+  ])('%s', (s) => { const b = T.englishToConlang(s); expect(b.readBack).toBe(s); expect(b.missing).toEqual([]); expect(T.checkSentence(b.text).issues).toEqual([]); });
+  it('says "like the king", and lists the verb, with no joining word for it', () => {
+    const b = none.englishToConlang('The boy ran like the king runs.');
+    expect([b.readBack, b.missing]).toEqual(['The boy ran like the king.', ['runs']]);
+  });
+  it('takes the joining word "as" for "like" where there is only that', () => expect(having(false, true).englishToConlang('The boy ran like the king runs.').readBack).toBe('The boy ran, as the king runs.'));
+  it('"at this house" is one place, also with "is"', () => expect(T.englishToConlang('The boy was at this house.').readBack).toBe('The boy was at this house.'));
+  it('"such as" stays "such as"', () => {
+    const { text } = T.englishToConlang('The boy whom the king saw ran.');
+    expect(T.renderEnglish(T.checkSentence(text.replace('wer', 'wok')))).toBe('The boy, such as the king saw, ran.');
   });
 });

@@ -11,7 +11,7 @@ import { tokenize } from './tokenize';
 
 const IRREGULAR: Record<string, string> = { am: 'be', is: 'be', are: 'be', was: 'be', were: 'be', been: 'be', being: 'be', "'s": 'be', "'re": 'be', "'m": 'be', has: 'have', had: 'have', "'ve": 'have', did: 'do', does: 'do', done: 'do', me: 'i', him: 'he', us: 'we', them: 'they', whom: 'who', upon: 'on', into: 'to', onto: 'on', towards: 'to', toward: 'to', "n't": 'not' };
 /** every form it could be of, so that "saw" meets "see" */
-const bases = (w: string): string[] => { const x = w.toLowerCase(); return IRREGULAR[x] ? [IRREGULAR[x]] : [...new Set([x, ...englishBases(x)])]; };
+export const bases = (w: string): string[] => { const x = w.toLowerCase(); return IRREGULAR[x] ? [IRREGULAR[x]] : [...new Set([x, ...englishBases(x)])]; };
 
 export interface Role { kind: 'subject' | 'object' | 'to' | 'said' | 'of'; head: string; word: string }
 

@@ -5,8 +5,8 @@ import { inOnePiece } from '../numbers';
 import { englishToConlang, withReader, withSayer, type EnglishDifferences, type LanguageDoc } from '../engine';
 import { buildPlain } from '../grammar/build';
 import { readBest } from './best';
-import type { English } from './model';
-import { compareRoles, parseEnglish, rolesOf, sayRole, type RoleDifferences } from './roles';
+import type { English, ParsedWord } from './model';
+import { bases, compareRoles, parseEnglish, rolesOf, sayRole, type RoleDifferences } from './roles';
 
 export type Built = ReturnType<typeof englishToConlang>;
 export interface Judged {
@@ -82,13 +82,30 @@ function halvesSaid(j: Judged, typed: string): Judged {
   return missing.join() === built.missing.join() ? j : but(j, { ...built, missing });
 }
 
+/**
+ * Verbs typed twice, said once and not listed: "ran like the god" for "ran like the god runs". The comparison by words takes
+ * "ran" and "runs" for one.
+ */
+function unlisted(j: Judged, said: ParsedWord[]): number {
+  if (!j.built.readBack) return 0;
+  const verbs = said.filter((w) => /^V/.test(w.tag) && !/^aux/.test(w.dep) && !AUXILIARY.test(w.text));
+  const twice = verbs.filter((w) => verbs.some((x) => x !== w && x.text.toLowerCase() !== w.text.toLowerCase() && sameWord(x.text, w.text)));
+  if (!twice.length) return 0;
+  const back = j.built.readBack.toLowerCase().match(/[\p{L}']+/gu) ?? [], listed = j.built.missing.join(' ').toLowerCase().split(' ');
+  return twice.filter((w) => !listed.some((x) => sameWord(x, w.text)) && back.filter((x) => sameWord(x, w.text)).length < verbs.filter((x) => sameWord(x.text, w.text)).length).length;
+}
+const AUXILIARY = /^(am|is|are|was|were|be|been|being|has|have|had|do|does|did)$/i;
+const sameWord = (a: string, b: string) => { const x = bases(b); return bases(a).some((y) => x.includes(y)); };
+
 /** `always`: build with both, also when nothing is wrong with the old answer */
 export function buildBoth(lang: LanguageDoc, langNew: LanguageDoc, typed: string, english: English, before?: string, always = false): Both {
+  const words = parseEnglish(english, typed);
   let kept: ReturnType<typeof rolesOf> | undefined;
-  const said = () => (kept ??= rolesOf(parseEnglish(english, typed)));
+  const said = () => (kept ??= rolesOf(words));
   const old = halvesSaid(judge(english, typed, buildOld(lang, typed, before), said), typed);
-  if (right(old) && !always) return { old, pick: 'old' };
+  const quiet = unlisted(old, words);
+  if (right(old) && !quiet && !always) return { old, pick: 'old' };
   const plain = judge(english, typed, buildNew(langNew, typed, english, before), said);
   const fresh = tellRoles(plain);
-  return { old, new: fresh, pick: better(fresh, old) ? 'new' : 'old' };
+  return { old, new: fresh, pick: better(fresh, old) || (quiet && fresh.words <= old.words + quiet && !unlisted(fresh, words)) ? 'new' : 'old' };
 }

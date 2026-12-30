@@ -510,6 +510,12 @@ export class Chart {
     const { g } = this;
     return this.differ(k.who!.b, h.c.b, this.cats) * (g.isPronoun(h.c.word) || isMany(h.c.word) ? 0.8 : 2.5) + (g.isPronoun(h.c.word) && !isBody(h.c.word) ? 0.3 : 0);
   }
+  /** "house this at": "this" by itself, with a noun beside it that it goes with */
+  private hasNoun(k: Part, right: boolean): boolean {
+    if (k.from !== k.to || !this.g.isPronoun(k.c.word) || !this.w.at[k.from].some((x) => x.as === 'describing' && x.word === k.c.word)) return false;
+    const i = right ? k.to + 1 : k.from - 1;
+    return !this.w.gap[right ? k.to : i] && !!this.w.at[i]?.some((x) => x.as === 'thing' && !!x.word && !this.g.isPronoun(x.word) && !x.alone && !this.differ(k.c.b, x.b));
+  }
   private describedAlready(h: Part): boolean { for (let k = h.kids; k; k = k.before) if (k.rel === 'describes') return true; return false; }
   private sameCase(a: Part, b: Part): boolean { return this.cats.every((c) => a.c.b[c] === undefined || b.c.b[c] === undefined || a.c.b[c] === b.c.b[c]); }
   private joinThing(out: Part[], h: Part, k: Part, j: Cand): void {
@@ -639,7 +645,7 @@ export class Chart {
       const usual = syn.adposition === 'post' ? !right : right;
       const poss = !cases.length && this.cased ? 0.12 : 0;
       const owned = !cases.length && Object.keys(syn.roleMarking.possessor ?? {}).length && this.fits(k.c.b, syn.roleMarking.possessor) === 0 ? 0.3 : 0;
-      make({ ...k, ...base, as: 'place', by: h.c, cost: h.cost + k.cost + (off === 9 ? 3 : off) + Math.max(poss, owned) + gap + (usual ? 0 : 1), closed: false });
+      make({ ...k, ...base, as: 'place', by: h.c, cost: h.cost + k.cost + (off === 9 ? 3 : off) + Math.max(poss, owned) + gap + (usual ? 0 : 1) + (this.hasNoun(k, right) ? 0.3 : 0), closed: false });
     } else if (h.as === 'than') {
       const usual = syn.adposition === 'post' ? !right : right;
       if (k.as === 'thing' && !k.join && !k.who) {

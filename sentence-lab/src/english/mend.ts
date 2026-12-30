@@ -497,6 +497,30 @@ export function mend(T: Node[], ask: Ask, question: boolean): void {
     if (near && /^whom?$/.test(wh.low) && ask.person(near.i) && !ask.person(t.i)) hang(v, near, 'relcl');
   }
 
+  // "praised the girl like a king running to the house": whoever is named last is running
+  for (const x of T) {
+    if (x.tag !== 'VBG' || !/^(acl|advcl)$/.test(x.dep) || kids(x).some((k) => k.i < x.i)) continue;
+    const n = T[x.i - 1], p = n && T[n.head];
+    if (n && n.dep === 'pobj' && isNoun(n) && !COMMA.test(n.text) && p.low === 'like' && x.head !== n.i) hang(x, n, 'acl');
+  }
+
+  // "ran like the god runs", read as "ran like the god"; "like a lion fights", as "like a lion fight"
+  for (const p of T) {
+    if (!/^(like|as)$/.test(p.low) || p.dep !== 'prep' || !isVerb(T[p.head])) continue;
+    const v = T[p.head];
+    let n = kid(p, /^pobj$/), x = n && T[right(n) + 1];
+    if (n && n.tag === 'NNS' && kids(n).some((k) => /^an?$/.test(k.low)) && ask.is(n.i, 'verb') && T[n.i - 1]?.dep === 'compound') {
+      // (the verb stood for the noun)
+      x = n; n = T[x.i - 1];
+      for (const k of kids(x)) if (k !== n && k.i < x.i) k.head = n.i;
+      x.tag = 'VBZ';
+    }
+    if (!n || !x || p.i > n.i || !isVerb(x) || !finite(x) || subject(x) || hasTo(x) || asks(x) || (x !== T[p.head] && x.head !== v.i && x.head !== n.i && x.head !== p.i) || kids(x).some((k) => k.i < x!.i && k !== n && CC.test(k.low))) continue;
+    x.head = v.i; x.dep = 'advcl';
+    p.head = x.i; p.dep = 'mark';
+    n.head = x.i; n.dep = 'nsubj';
+  }
+
   // "The boys both ran", "the girls are all good"
   for (const k of T) {
     if (!/^(both|all)$/.test(k.low) || !/^(appos|dep|advmod|det|predet)$/.test(k.dep) || (k.dep === 'det' && T[k.head].dep === 'attr')) continue;

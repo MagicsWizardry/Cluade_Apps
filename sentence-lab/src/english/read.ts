@@ -840,6 +840,11 @@ export function readTree(lang: LanguageDoc, typed: string, english: English, lim
       }
       // "Had he known, …": "if he had known"
       if (!mark && s && kids(k).some((x) => /^(had|were|should)$/.test(x.low) && /^aux/.test(x.dep) && x.i < s.i)) { j = 'if'; say(c, 'if'); }
+      // "ran like the god runs", "as the god runs": either word says it; with neither, "like the god", and "runs" is listed
+      if (s && mark && (j === 'like' || (j === 'as' && k.i > v.i && !commaBefore(mark.i))) && !joinsAs(j)) {
+        const own = [j, 'like', 'as'].find(joinsAs);
+        if (own) { say(c, j); j = own; } else if (some(mark, 'prep')) { take(mark); noun(c, c.nouns, s, j, io); s.dep = 'skipped'; for (const x of T.slice(leftmost(k), rightmost(k) + 1)) if (!used.has(x.i) && !isPunct(x) && !/^(the|a|an)$/.test(x.low)) lost(c, x); return; }
+      }
       if (mark) take(mark);
       // "as if he were a king": "if", with "as if" listed; "even if"
       const asIf = /^(if|though)$/.test(mark?.low ?? '') && T[mark!.i - 1]?.low === 'as' && !mark!.unit;
@@ -1068,7 +1073,7 @@ export function readTree(lang: LanguageDoc, typed: string, english: English, lim
       if (m.rel === 'subject') continue;
       if (m.rel === 'object' && !n.ptcpObject) { m.rel = 'ptcpObject'; n.ptcpObject = m; list.push(m); }
       else if (m.rel === 'by' && done && !n.ptcpAgent) { m.rel = 'ptcpAgent'; n.ptcpAgent = m; list.push(m); }
-      else if (n.rel === 'object' && !['of', 'object'].includes(m.rel) && !m.joined) { (n.ptcpPlaces ??= []).push({ ...m }); list.push({ ...m, rel: 'ptcpObject' }); }
+      else if (!['of', 'object'].includes(m.rel) && !m.joined) { (n.ptcpPlaces ??= []).push({ ...m }); list.push({ ...m, rel: 'ptcpObject' }); }
       else list.push(m);
     }
     return list;

@@ -81,6 +81,14 @@ export interface Wording {
   asGood?: (lang: LanguageDoc, r: syntax.CheckResult, token: number) => { text: string; pick: number; chosen: boolean }[] | undefined;
   /** the typed English has it with the noun: "the good boy" */
   goodOne?: (lang: LanguageDoc, r: syntax.CheckResult, token: number, english: string) => boolean;
+  /** a small word whose phrase is said with a participle: "the god running through the house" */
+  ofParticiple?: (lang: LanguageDoc, r: syntax.CheckResult, token: number) => boolean;
+  /** "ran down from the house": the place of "down" in what follows the verb (`verb` −1: an infinitive's); −1: put there already */
+  nearVerb?: (lang: LanguageDoc, r: syntax.CheckResult, token: number, verb: number, after: string[]) => number | undefined;
+  /** a relative word that is "such as" */
+  suchAs?: (w: Word) => boolean;
+  /** a verb with somebody and what they do, without "to": "let him run" */
+  lets?: (w: Word) => boolean;
   /** the typed English as it was read before */
   typed?: (lang: LanguageDoc, key: string, read: () => EnglishClauseReading[]) => EnglishClauseReading[];
   /** who does what to whom, where one form is several persons: the picks that read most like the typed English. `mine`: those made by hand */

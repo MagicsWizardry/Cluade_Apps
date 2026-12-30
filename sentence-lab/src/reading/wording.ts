@@ -194,6 +194,30 @@ function goodOne(lang: LanguageDoc, r: CheckResult, token: number, english: stri
   const ws = plainEnglish(english).toLowerCase().match(/[a-z']+/g) ?? [], good = says(token), boy = says(token - 1);
   return ws.some((x, i) => good.has(x) && boy.has(ws[i + 1])) && !ws.some((x, i) => x === 'as' && good.has(ws[i + 1]) && ws[i + 2] === 'as');
 }
+/** "Like the god running through the house": the place is said with the participle. */
+function ofParticiple(lang: LanguageDoc, r: CheckResult, token: number): boolean {
+  const { byId } = sentenceContext(lang);
+  return r.links.some((l) => l.from === token && !!byId.get(r.tokens[l.to]?.wordId ?? '')?.participleOf && r.links.some((x) => x.from === l.to && x.type === 'modifier' && r.tokens[x.to].kind === 'noun'));
+}
+/** "Ran down from the house", "took the sword away from the king": such a word stands by its verb, or after what it's done to. */
+function nearVerb(lang: LanguageDoc, r: CheckResult, token: number, verb: number, after: string[]): number | undefined {
+  const w = sentenceContext(lang).byId.get(r.tokens[token].wordId ?? '');
+  if (!w || !/^(down|up|away|back|out)$/i.test(primaryGloss(w).trim())) return undefined;
+  if (verb < 0) return 0;
+  const here = r.links.filter((l) => l.to === verb && !l.shared);
+  // "wants to run down from the house"
+  const inf = here.find((l) => l.type === 'complement' && r.tokens[l.from].kind === 'verb'), done = inf && sentenceContext(lang).byId.get(r.tokens[inf.from].wordId ?? '');
+  if (done && !here.some((l) => l.type === 'object') && !r.links.some((l) => l.to === inf!.from && l.type === 'object')) {
+    const does = `to ${primaryGloss(done).trim().replace(/^to /, '').split(' ')[0]}`, k = after.findIndex((x) => x === does || x.startsWith(`${does} `));
+    if (k >= 0) { after[k] = `${does} ${primaryGloss(w).trim()}${after[k].slice(does.length)}`; return -1; }
+  }
+  const others = here.some((l) => ['indirect', 'complement', 'headless'].includes(l.type) && r.tokens[l.from].kind !== 'adposition' || (l.type === 'object' && r.tokens[l.from].kind === 'verb'));
+  if (others) return undefined;
+  if (!here.some((l) => l.type === 'object')) return 0;
+  return after.length > 1 && !/, | (who|whom|which|that|whose) /.test(after[0]) ? 1 : undefined;
+}
+const suchAs = (w: Word): boolean => /^such as$/i.test(primaryGloss(w).trim());
+const lets = (w: Word): boolean => /^(to )?(let|make|see|hear|watch)$/i.test(primaryGloss(w).trim());
 const saysAs = (english: string) => /\bas\b/i.test(english) && !/\blike\b/i.test(english);
 /** "Like a good man", read as "as a good man": the same, when the word means both, the language has one word for the two, or it's "as good as". */
 function alike(lang: LanguageDoc, r: CheckResult, noun: number, typed: string, read: string, english: string): boolean {
@@ -211,6 +235,9 @@ function finish(_lang: LanguageDoc, text: string): string {
   for (const x of now?.plain ?? []) s = s.replace(s.includes(`, ${x},`) ? `, ${x},` : `, ${x}`, () => ` ${x.replace(/^having been /, '')}`);
   // "sang for not the king but the girl"
   s = s.replace(new RegExp(`\\b(${SMALL}) not ((?:(?!\\bbut\\b)[^,.;:])+?) but (?!(?:${SMALL})\\b)`, 'g'), (_x, p: string, a: string) => `not ${p} ${a} but ${p} `);
+  // "ran like the god runs"
+  if (now?.r.clauses.some((c) => c.joiner !== undefined && /^like$/i.test(now!.r.tokens[c.joiner]?.gloss?.trim() ?? ''))) s = s.replace(/, like (?=(the|a|an|I|you|he|she|it|we|they|my|your|his|her|our|their)\b)/, ' like ');
+  s = s.replace(/ , (?=such as )/g, ', ').replace(/ ,(?= |[.!?;:,])/g, ',').replace(/,(?=[.!?;:,])/g, '');
   // "That which the king wants is."
   const main = now?.tree?.clauses.filter((c) => c.rel === 'main') ?? [];
   if (main.length === 1 && main[0].c?.word && isCopula(main[0].c.word) && main[0].kids.length === 1 && main[0].kids[0].rel === 'subject') {
@@ -219,4 +246,4 @@ function finish(_lang: LanguageDoc, text: string): string {
   return s;
 }
 
-export const WORDING: Wording = { start, describes, said, counts: isNumber, beside, asksWould, keepsTime, plainPast, sameVerb, fits, likeOrAs, saysAs, alike, asGood, goodOne, who, finish };
+export const WORDING: Wording = { start, describes, said, counts: isNumber, beside, asksWould, keepsTime, plainPast, sameVerb, fits, likeOrAs, saysAs, alike, asGood, goodOne, ofParticiple, nearVerb, suchAs, lets, who, finish };

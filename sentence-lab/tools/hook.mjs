@@ -35,6 +35,16 @@ const ASKS = [
   ["      if (ss.length === 2) return;\n    }\n", "$    if (englishWording.likeOrAs?.(lang, r, i)) { if (englishWording.saysAs?.(english)) out[-(i + 1)] = ss[1].pick; return; }\n    if (englishWording.asGood?.(lang, r, i)) { if (englishWording.goodOne?.(lang, r, i, english)) out[-(i + 1)] = ss[1].pick; return; }\n"],
   ["(t.sense ?? 0) >= placeOf(lang, r, k)!.sense ?", "(t.sense ?? 0) >= placeOf(lang, r, k)!.sense && !(t.role === 'adposition' && t.sense === 2) ?"],
   ["        if (en.rel !== rn.rel && !(rn.rel === 'other' || en.rel === 'of' || rn.rel === 'of')) {", "        if (en.rel !== rn.rel && !(rn.rel === 'other' || en.rel === 'of' || rn.rel === 'of') && !englishWording.alike?.(lang, r, rn.tok, en.rel, rn.rel, english)) {"],
+  // "like the god running through the house": said with the participle, not with the verb too
+  ["      if (toks[i].role !== 'adposition') continue;\n      used.add(i);\n", "      if (toks[i].role !== 'adposition' || englishWording.ofParticiple?.(lang, r, i)) continue;\n      used.add(i);\n"],
+  // "ran down from the house": where to, next to the verb
+  ['        list.push(g);\n        lastAdv = {', '        const near = list === tail ? englishWording.nearVerb?.(lang, r, i, verbTok, tail) : undefined;\n        if (near !== undefined) { if (near >= 0) tail.splice(near, 0, g); continue; }\n$'],
+  ['        out.push(advText(i));\n', '        if (englishWording.nearVerb?.(lang, r, i, -1, []) !== undefined) { out.unshift(advText(i)); continue; }\n$'],
+  // a relative word that is "such as": "the boy, such as the king sees, ran"
+  ["    if (w.special === 'relative') return relativeWord(i, asObject);", "    if (w.special === 'relative') return englishWording.suchAs?.(w) ? 'such as' : relativeWord(i, asObject);"],
+  ["      core = relIsSubject ? [relFront, ...vp.words, ...tail] : [relFront, subject, ...vp.words, ...tail];\n", "$      if (relFront === 'such as') core = [',', ...core, ','];\n"],
+  // "could not let the boy see it", not "let that the boy sees it"
+  ['      if (s0 && !(w && TO_VERB(w))) {\n        const plural', "      if (s0 && w && englishWording.lets?.(w)) out.push(np(s0.from, true), ...infText(inner, false));\n      else if (s0 && !(w && TO_VERB(w))) {\n        const plural"],
   // "never saw", where the form is "has seen" too: the plain one has a pick of its own, and the typed English picks it
   ["  return list!.map((m, k) => {\n", "  const senses = list!.map((m, k) => {\n"],
   ["    return { text, pick: (t.reading ?? 0) + 1000 * k, chosen: (t.sense ?? 0) === k };\n  });\n", "$  return (verb && !need && englishWording.plainPast?.(lang, r, i, senses)) || senses;\n"],
@@ -62,6 +72,10 @@ export const englishWording: {
   asGood?: (lang: LanguageDoc, r: CheckResult, token: number) => { text: string; pick: number; chosen: boolean }[] | undefined;
   goodOne?: (lang: LanguageDoc, r: CheckResult, token: number, english: string) => boolean;
   typed?: (lang: LanguageDoc, key: string, read: () => EnglishClauseReading[]) => EnglishClauseReading[];
+  ofParticiple?: (lang: LanguageDoc, r: CheckResult, token: number) => boolean;
+  nearVerb?: (lang: LanguageDoc, r: CheckResult, token: number, verb: number, after: string[]) => number | undefined;
+  suchAs?: (w: Word) => boolean;
+  lets?: (w: Word) => boolean;
   saysAs?: (english: string) => boolean;
   alike?: (lang: LanguageDoc, r: CheckResult, noun: number, typed: string, read: string, english: string) => boolean;
   keepsTime?: (lang: LanguageDoc, verb: number) => boolean;

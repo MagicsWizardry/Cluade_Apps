@@ -79,6 +79,10 @@ To add one: find the line that guesses, add it to `ASKS`, answer it in `wording.
 
 **A pick the old reader can't follow** ("es" as "you" where it takes it for "and") makes `both` take the new answer (`heeds` in `read.ts`).
 
+**Where the words go.** "Down", "up", "away", "back" and "out" stand by their verb, other adverbs stay last (`nearVerb`; the owner's choice). A place that belongs to a participle is said with it, not with the verb too (`ofParticiple`).
+
+**"Like the god runs".** Built with the joining word for "like", or the one for "as". With neither it's "like the god", and the verb is listed (`read.ts`, `aside`; the owner's choice). `unlisted` in `choose.ts` sees that "runs" is gone though "ran" is said: the comparison by words takes the two for one.
+
 **"Never saw".** A form that is "saw" and "has seen" reads "has never seen" beside never / already / just, as before, but the typed English decides when there is some (`plainPast`; the owner's choice). The plain past is picked by a number past the last meaning (2000 with two), since 0 also means "nothing picked".
 
 **Number words** are known by their English (`src/numbers.ts`), any of them. Standing alone they are plural ("twenty-two ran"), and beside another description they go with the noun ("the twenty-two houses are good"): `wording.ts` tells the old engine so.

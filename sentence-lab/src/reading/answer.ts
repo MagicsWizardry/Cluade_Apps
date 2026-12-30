@@ -5,7 +5,7 @@
  * counts where it ties the word to the same one.
  */
 import {
-  bundleLabel, coordinates, evaluate, genderOf, glossLines, initialChangeNotes, isCopula, isTimeWord, numberPerson, primaryGloss, spell, takesToDo, wordKind,
+  bundleLabel, coordinates, evaluate, genderOf, glossLines, governedCases, initialChangeNotes, isCopula, isTimeWord, numberPerson, primaryGloss, spell, takesToDo, wordKind,
   type CheckedClause, type CheckedToken, type CheckResult, type Choice, type OldParse, type ParseLink, type SentenceIssue, type TokenRole,
  TO_VERB,
 } from '../engine';
@@ -347,6 +347,14 @@ function warningsOf(g: Grammar, w: Words, r: Reading, p: Part, before: Part | un
   const own = [...a].filter(([t]) => t >= 0 && p.toks.includes(t)), differ = new Set<number>();
   for (const [t, x] of own) if (b.get(t) !== x) { differ.add(t); differ.add(parseInt(x, 10)); }
   for (const [t, x] of b) if (t >= 0 && a.get(t) !== x) { differ.add(t); differ.add(parseInt(x, 10)); }
+  // ("like the god running through the house": the old way sees no noun beside "like", the tree has it, in the right form)
+  const hasNoun = (t: number) => p.links.some((l) => {
+    const a = r.cands.get(t), n = r.cands.get(l.from);
+    if (l.to !== t || l.type !== 'adposition' || !a || !n) return false;
+    const cases = governedCases(a.word);
+    return !cases.length || cases.some((m) => Object.entries(m.bundle).every(([k, v]) => n.b[k] === undefined || n.b[k] === v));
+  });
+  e = { ...e, issues: e.issues.filter((x) => !(/ has no noun\b/.test(x.message) && hasNoun(x.token))) };
   if (!differ.size) {
     // (what ties this clause to another is only known here)
     const outer = p.links.filter((l) => !e.links.some((x) => x.from === l.from && x.to === l.to) && (l.type === 'relative' || l.type === 'clause' || l.type === 'headless' || l.shared || !p.toks.includes(l.to)));
