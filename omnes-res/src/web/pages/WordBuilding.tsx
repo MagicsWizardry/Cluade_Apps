@@ -182,12 +182,17 @@ function Builder() {
   const [gloss, setGloss] = useState('');
   const ctx = useMemo(() => lemmaContext(lang), [lang]);
   const inv = inventory(lang);
-  const rule = g.derivations.find((d) => d.id === ruleId);
-  const pat = g.compounds.find((c) => c.id === patId);
+  // the first one when none is chosen yet, or the chosen one was deleted (made or deleted while the page is open)
+  const rule = g.derivations.find((d) => d.id === ruleId) ?? g.derivations[0];
+  const pat = g.compounds.find((c) => c.id === patId) ?? g.compounds[0];
 
   let preview = '';
   if (mode === 'derive' && rule && src) preview = deriveLemma(rule, effectiveLemma(src, ctx), lang, inv, src).ipa;
   if (mode === 'compound' && pat && parts.length >= 2) preview = compoundLemma(pat.linker, parts.map((p) => effectiveLemma(p, ctx)), lang, inv);
+  /** what's still needed before there's a word to add */
+  const needs = mode === 'derive'
+    ? (!rule ? 'Add a derivation first' : !src ? 'Choose a word to build from' : '')
+    : !pat ? 'Add a compound pattern first' : parts.length === 0 ? 'Add two parts' : parts.length === 1 ? 'Add a second part' : '';
 
   const create = () => {
     let w: Word;
@@ -236,7 +241,7 @@ function Builder() {
       {mode === 'derive' ? (
         <>
           <Field label="Rule">
-            <select className="input sm" value={ruleId} onChange={(e) => setRuleId(e.target.value)}>
+            <select className="input sm" value={rule?.id ?? ''} onChange={(e) => setRuleId(e.target.value)}>
               {g.derivations.map((d) => (
                 <option key={d.id} value={d.id}>
                   {d.name}
@@ -260,7 +265,7 @@ function Builder() {
       ) : (
         <>
           <Field label="Pattern">
-            <select className="input sm" value={patId} onChange={(e) => setPatId(e.target.value)}>
+            <select className="input sm" value={pat?.id ?? ''} onChange={(e) => setPatId(e.target.value)}>
               {g.compounds.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
@@ -283,30 +288,33 @@ function Builder() {
           </Field>
         </>
       )}
-      {preview && (
-        <div className="rule-card stack tight">
-          <div className="lang" style={{ fontSize: '1.5rem', fontWeight: 700 }}>
-            {spell(preview, lang.orthography)}
-          </div>
-          <div className="ipa">/{preview}/</div>
-          {validate(preview, lang, inv).map((x) => (
-            <div key={x.message} className="err">
-              {x.message}
+      <div className="rule-card stack tight">
+        {preview && (
+          <>
+            <div className="lang" style={{ fontSize: '1.5rem', fontWeight: 700 }}>
+              {spell(preview, lang.orthography)}
             </div>
-          ))}
-          <Field label="Meaning">
-            <input
-              className="input sm"
-              value={gloss}
-              onChange={(e) => setGloss(e.target.value)}
-              placeholder={mode === 'derive' && rule && src ? rule.meaning.replace('{}', primaryGloss(src)) : parts.map(primaryGloss).join('-')}
-            />
-          </Field>
-          <button className="btn primary" onClick={create}>
-            <Plus /> Add to dictionary
-          </button>
-        </div>
-      )}
+            <div className="ipa">/{preview}/</div>
+            {validate(preview, lang, inv).map((x) => (
+              <div key={x.message} className="err">
+                {x.message}
+              </div>
+            ))}
+          </>
+        )}
+        <Field label="Meaning">
+          <input
+            className="input sm"
+            value={gloss}
+            onChange={(e) => setGloss(e.target.value)}
+            placeholder={mode === 'derive' ? (rule && src ? rule.meaning.replace('{}', primaryGloss(src)) : '') : parts.map(primaryGloss).join('-')}
+          />
+        </Field>
+        <button className="btn primary" onClick={create} disabled={!preview}>
+          <Plus /> Add to dictionary
+        </button>
+        {!preview && needs && <p className="hint">{needs}</p>}
+      </div>
     </div>
   );
 }

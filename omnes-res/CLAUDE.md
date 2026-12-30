@@ -158,10 +158,13 @@ Quick probes: write a throwaway `src/engine/zz.test.ts` that builds a fixture, c
 - **"Both", "most", "few" and numbers alone** (`bothAt`, `mostWord`, `counts`): own word first; "both" else "two" (and listed); "most" else the superlative of "many", else listed.
 - **"Than"** (`thanJoins`, `thanClause`, `thanLater`, `thanWords`): the word for "than" also starts a clause with a full verb ("bigger than I thought"); a language that compares by case alone lists the clause. "Nothing other than the house" (`otherOf`) hangs "other" on the word that stands alone.
 - **"He who runs is good, he who sings is great"** (`againWho`): the second relative word starts a new sentence half only after a comma, when the same word starts the sentence and two verbs of its own follow.
-- **"Happy to see the king"** (`sureThat`, `eitherSure`): with one person only in the object's case and an infinitive that takes an object, that's the object; "happy that the king sees" is a pick on the describing word.
-- **"Which boy", "what house"** (`asksWhich` in `pronMod`, `askedObject`): the question word agrees with the noun after it, if it has genders or cases; else "which" is listed. Not beside "to be": "Openo kor bono rit" is "who is the good boy".
+- **"Happy to see the king"** (`sureThat`, `eitherSure`): with one person only in the object's case and an infinitive that takes an object, that's the object; "happy that the king sees" is a pick on the describing word. With a person and a verb that isn't done to people (`NOT_TO_PEOPLE`: sing, eat, read …), "that the girl sang" comes first, unless "What is it done to?" says people. A noun that belongs to an adposition isn't counted (`byAdp`).
+- **"Which boy", "what house"** (`asksWhich` in `pronMod`, `askedObject`): the question word agrees with the noun after it, if it has genders or cases; else "which" is listed. Beside "to be", see `whichIs`.
 - **"The house where …"**: built as "in which". After "see", "know" and the like, the word for "where" starts a question as before.
-- **"Loves the girl more"** (`howMuch`, `muchOf`): "more" beside one person or thing says how much, in the object's case.
+- **"Loves the girl more"** (`howMuch`, `muchOf`): "more" beside one person or thing says how much, in the object's case: built in the neuter singular (`amount`), also in "runs more"; read in any gender or number that can't be the noun's own plural.
+- **"Which boy is good?"** (`whichIs`): the question word right before its noun, a describing word after it, "to be" and nothing else; "who is the good boy?" is a pick on the describing word. The parse stays the same, only the English differs.
+- **Forms that are two things at once**: a joining word whose "that" meaning needs a mood takes it over a future written the same (step 8; the tense rule is then only a note). A preposition that also joins ("cum") is one right before a word that can only be in its case (`governs`). `joinedForms` looks at both clauses: present or past after "when" follows a past main verb, and "how" that is also the comparison word is "than" after a comparative. An infinitive written like a passive command is the infinitive, unless there's "!" or a "by" phrase.
+- **Rendering uses words up** (`used`, `saidVerbs`): never call `adjPlain`, `np` … only to look at a word; test its gloss.
 - **"In the night", "at night"** (`inCase`): the case for "in the house", where no word says "in"; "on that day", "every night" stay in the instrument's case.
 - **"The others and the girl"** (`asNoun`, `subjNoun`): a word like "other" or "many" in the subject's or object's case is half of a pair.
 - **"In" with a describing word alone beside "to be"** (`pp`): "Puer in tuto est" reads "is safe".
@@ -199,7 +202,7 @@ helper per verb, tags (incl. "Don't use when translating"). Phonology: start-of-
 
 ## Testing
 
-- `src/engine/*.test.ts`: `round12`…`round27` are per version; fixtures: `telesbig.fixture.ts` (the next one with more words), `teleslive.fixture.ts` (a Teles-like
+- `src/engine/*.test.ts`: `round12`…`round28` are per version; fixtures: `telesbig.fixture.ts` (the next one with more words), `teleslive.fixture.ts` (a Teles-like
   conlang: kor boy, mater mother, pater father, dom house, ato and, case endings -m / -p), `latin.fixture.ts`,
   `reallangs.fixture.ts` (`latin`, `latinCases`, `russian`, `welsh`, `english`, `englishDo`, `german`).
 - On every change: run the whole suite, and probe the same sentence in the Teles-like fixture **and** a real
@@ -233,7 +236,8 @@ helper per verb, tags (incl. "Don't use when translating"). Phonology: start-of-
   adjective ending must be set by hand on each word.
 - "Saw the boy running" reads "saw the running boy", and "stood silent" / "left tired" read "the silent boy stood": the same words, so nothing tells them apart. "Knows how to run" reads "knows to run how".
 - "Might he have been" lists "have". "But" for "only" is listed when the language has no word for "only".
-- "Which boy is good?" is built right but reads "who is the good boy?". "The house where A sings and B runs is good" loses "is good" (listed). "Waited for the girl to come" isn't built; "Do what the king said!" reads back only "Do!".
+- "Twenty-two ran" (a number above ten standing alone) loses the number; "twenty-two houses are good" reads back "the houses are twenty-two and good"; "loves the girl and the king more" reads "the girl and more king". The owner left these for later.
+- "Which boy is good in the house?" reads "who is the good boy in the house?" (`whichIs` wants nothing else said). "You two" / "we two" is built "you" / "we", with "two" listed. "The house where A sings and B runs is good" loses "is good" (listed). "Waited for the girl to come" isn't built; "Do what the king said!" reads back only "Do!".
 - "The boy is like the good king" beside an adjective reads "as good as" (`likeNoun`): the same words.
 - Long Latin (Caesar, Cicero): about 1 in 4 sentences fully right. Main patterns: hyperbaton (adjective far
   from its noun), connecting relatives ("Cuius legationis…"), ellipsis, "quo"/"quae" forms, gerundive + "ad"

@@ -487,7 +487,12 @@ export function WordPicker({ onPick, posId, placeholder = 'Find a word…', excl
           placeholder={placeholder}
           onFocus={() => setOpen(true)}
           onBlur={() => setTimeout(() => setOpen(false), 150)}
-          onChange={(e) => setQ(e.target.value)}
+          // after a pick the box keeps the focus with its list closed: typing or clicking opens it for the next one
+          onClick={() => setOpen(true)}
+          onChange={(e) => {
+            setQ(e.target.value);
+            setOpen(true);
+          }}
         />
       </div>
       {open && (
