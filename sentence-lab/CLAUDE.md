@@ -107,7 +107,7 @@ To add one: find the line that guesses, add it to `ASKS`, answer it in `wording.
 
 The modes, everywhere: `old` is Omnes Res as it is in this branch (1.23.1 now; the scores to beat are still those of 1.22.0, commit 0ce176b); `reader` has only the new reader, `builder` only the new builder; `new` has both of
 them; `both` is the old answer unless the one of `new` is better, and is what this is meant to be used as. `LAB_MODE=both`,
-`reader` and `builder` must pass every test, but one of 1.23.1: "The boy saw twenty-three girls and three houses." expects "houses" to be listed as missing, and here it's said. `new` passes about nine in ten: the others are sentences only the new reading gets wrong,
+`reader` and `builder` pass every test of 1.22.0. Of those 1.23.1 added, `builder` passes all; `both` fails one, "The boy saw twenty-three girls and three houses.": it expects "houses" to be listed as missing, and here it's said (the old design, to change at the switch). `reader` fails that one and three more ("much like", "you two", "well-known"). `new` passes about nine in ten: the others are sentences only the new reading gets wrong,
 warnings the old reader words, and a few that check how the old one ties words. Look there for what to do next in reading.
 
 `test/short.test.ts` and `test/wording.test.ts` hold the everyday sentences the owner's text showed to be wrong. A language there has one form for "me", "you" and "it": most slips are about that.

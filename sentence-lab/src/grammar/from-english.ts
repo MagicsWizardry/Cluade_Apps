@@ -494,6 +494,9 @@ export function treeFromEnglish(lang: LanguageDoc, E: Clause[], english: string,
     const link = verb && !ec.fragment ? linkingOf(verb) : undefined;
     // "loves the girl more": how much; nobody is given anything
     const howMuch = objs.length === 2 && objs[1].text === 'more' && verb?.valency !== 'ditransitive' && link !== 'object' ? objs[1] : undefined;
+    // (as a thing, one: the neuter singular, as in "runs more")
+    const amount = howMuch ?? (objs.length === 1 && objs[0].text === 'more' && verb?.valency === 'intransitive' ? objs[0] : undefined);
+    if (amount?.pronWord) { amount.gen = 'n'; amount.plural = false; }
     const roleOf = new Map<EnglishNoun, Rel>();
     if (link === 'subject' && objs.length === 1) roleOf.set(objs[0], 'predicate');
     if (link === 'object' && objs.length === 2) roleOf.set(objs[1], 'objectComplement');
