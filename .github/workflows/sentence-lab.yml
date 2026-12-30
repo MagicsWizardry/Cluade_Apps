@@ -45,10 +45,21 @@ jobs:
           node-version: 22
       - run: npm ci --prefix omnes-res && npm ci --prefix sentence-lab
       - if: matrix.mode == 'both'
-        run: npm run test:old -- --shard ${{ matrix.part }}
+        run: npm run test:old -- --shard ${{ matrix.part }} --reporter=default --reporter=json --outputFile.json=${{ runner.temp }}/both.json 2>&1 | tee "$RUNNER_TEMP/both.txt" || true
         working-directory: sentence-lab
         env:
           LAB_MODE: both
+      # Any failure but the known ones fails the run, and so do no results at all, a file that doesn't load and a stray error.
+      # Known (allowed by the owner, by name): the test expects "houses" to be listed as missing, and the lab says it. It
+      # checks the old design; it's changed at the switch, and then this goes.
+      - if: matrix.mode == 'both'
+        env:
+          KNOWN: '["round28.test.ts: 1.23.1: words with a hyphen The boy saw twenty-three girls and three houses."]'
+        run: |
+          failed='[.testResults[] | (.name | split("/") | last) as $f | .assertionResults[] | select(.status == "failed") | "\($f): \(.fullName)"]'
+          jq -r --argjson known "$KNOWN" "$failed"' as $all | "### Beside the old way: \(.numPassedTests) of \(.numTotalTests) pass", "", ($all[] | "- " + . + (if IN($known[]) then " (known)" else "" end))' "$RUNNER_TEMP/both.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          jq -e --argjson known "$KNOWN" "$failed"' - $known == [] and .numTotalTests > 0 and ([.testResults[] | select(.status == "failed" and (.assertionResults | length) == 0)] | length) == 0' "$RUNNER_TEMP/both.json"
+          ! grep -q "Unhandled Error" "$RUNNER_TEMP/both.txt"
       # The new way alone doesn't pass them all yet: its failures are listed on the run's page and don't fail it.
       # Until stage 2, part 3 is done; then this goes back to one step for both modes.
       - if: matrix.mode == 'new'
